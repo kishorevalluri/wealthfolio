@@ -36,6 +36,7 @@ import ActivityTableMobile from "./components/activity-table/activity-table-mobi
 import { ActivityViewControls, type ActivityViewMode } from "./components/activity-view-controls";
 import { NeedsReviewBanner } from "./components/needs-review-banner";
 import { BulkHoldingsModal } from "./components/forms/bulk-holdings-modal";
+import { useIsIndia } from "@/lib/use-is-india";
 import { CorporateActionsDialog } from "./components/corporate-actions-dialog";
 import { MobileActivityForm } from "./components/mobile-forms/mobile-activity-form";
 import { TransferMatchDialog } from "./components/transfer-match-dialog";
@@ -97,6 +98,7 @@ const ActivityPage = ({ initialAction }: ActivityPageProps) => {
   );
   const [showAlternativeAssetModal, setShowAlternativeAssetModal] = useState(false);
   const [showCorporateActions, setShowCorporateActions] = useState(false);
+  const isIndia = useIsIndia();
   const [transferMatchDialog, setTransferMatchDialog] = useState<{
     open: boolean;
     mode: "link" | "unlink";
@@ -603,12 +605,16 @@ const ActivityPage = ({ initialAction }: ActivityPageProps) => {
             testId: "transfer-holdings-action",
             onClick: () => setShowBulkHoldingsForm(true),
           },
-          {
-            icon: Icons.Split,
-            label: t("activity:corporate_actions.menu"),
-            testId: "nse-corporate-actions-action",
-            onClick: () => setShowCorporateActions(true),
-          },
+          ...(isIndia
+            ? [
+                {
+                  icon: Icons.Split,
+                  label: t("activity:corporate_actions.menu"),
+                  testId: "nse-corporate-actions-action",
+                  onClick: () => setShowCorporateActions(true),
+                },
+              ]
+            : []),
           {
             icon: Icons.House,
             label: t("activity:page.add_personal_asset"),
@@ -628,7 +634,7 @@ const ActivityPage = ({ initialAction }: ActivityPageProps) => {
         ],
       },
     ],
-    [handleEdit, navigate, showConnectAccountLink, t],
+    [handleEdit, isIndia, navigate, showConnectAccountLink, t],
   );
 
   const investmentActions = (

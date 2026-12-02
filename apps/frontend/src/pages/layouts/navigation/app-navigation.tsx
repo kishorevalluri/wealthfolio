@@ -3,7 +3,7 @@ import { Icons } from "@wealthfolio/ui/components/ui/icons";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { getAddonNavPinKey, useAddonNavigationPins } from "./addon-navigation-pins";
-import { useSettingsContext } from "@/lib/settings-provider";
+import { useIsIndia } from "@/lib/use-is-india";
 
 export interface NavLink {
   id?: string;
@@ -109,8 +109,7 @@ export function useNavigation() {
 
   // Spending lives entirely on the dashboard tab (and its deep-linked pages);
   // no top-level nav entry. Combine static navigation items with addons.
-  const { settings } = useSettingsContext();
-  const isIndia = settings?.formattingRegion === "IN" || settings?.baseCurrency === "INR";
+  const isIndia = useIsIndia();
 
   const primary = useMemo(() => {
     const items = [...staticNavigation.primary];
@@ -121,7 +120,19 @@ export function useNavigation() {
         icon: <Icons.Receipt className="size-6" />,
         title: t("common:tax"),
         href: "/tax",
-        keywords: ["tax", "itr", "capital gains", "harvesting", "stcg", "ltcg", "india"],
+        keywords: [
+          "tax",
+          "itr",
+          "capital gains",
+          "harvesting",
+          "stcg",
+          "ltcg",
+          "india",
+          "cleartax",
+          "schedule cg",
+          "ais",
+          "26as",
+        ],
         label: t("common:nav.label_tax"),
       };
       if (assistantIndex !== -1) {

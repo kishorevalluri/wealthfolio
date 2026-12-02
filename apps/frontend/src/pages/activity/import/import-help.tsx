@@ -6,6 +6,7 @@ import { Button } from "@wealthfolio/ui/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@wealthfolio/ui/components/ui/popover";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@wealthfolio/ui/components/ui/tabs";
 import { usePlatform } from "@/hooks/use-platform";
+import { useIsIndia } from "@/lib/use-is-india";
 import {
   ScrollArea,
   Sheet,
@@ -333,11 +334,81 @@ function HoldingsHelpContent() {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
+// Indian Statements Help Content
+// ─────────────────────────────────────────────────────────────────────────────
+
+const INDIAN_SOURCES: { name: string; file: string; note: string }[] = [
+  {
+    name: "Broker contract notes",
+    file: "PDF · Zerodha, Upstox, Dhan",
+    note: "Best source for sales: each trade with its price, brokerage and STT. Select a whole year of notes at once. The password is usually your PAN in capitals.",
+  },
+  {
+    name: "Zerodha tradebook",
+    file: "CSV · Console → Reports → Tradebook",
+    note: "Pick the Zerodha Kite template. Trades only, without charges.",
+  },
+  {
+    name: "Upstox tradebook",
+    file: "Excel (.xlsx)",
+    note: "Pick the Upstox Tradebook template. Upstox leaves out ISINs, so check the symbols on the review step.",
+  },
+  {
+    name: "CDSL eCAS",
+    file: "PDF · monthly statement from CDSL",
+    note: "Quantities for every demat account and mutual fund folio. Trades already imported from your broker are matched, not doubled, and the closing balances are checked. Bonus credits come in automatically.",
+  },
+  {
+    name: "CAMS / KFintech CAS",
+    file: "PDF · detailed CAS from camsonline.com or kfintech.com",
+    note: "Mutual fund purchases, redemptions and switches with NAVs, for funds held outside a demat account.",
+  },
+];
+
+function IndianStatementsHelpContent() {
+  return (
+    <div className="space-y-4">
+      <div>
+        <h4 className="text-lg font-semibold">Indian statements</h4>
+        <p className="text-muted-foreground mt-2 text-sm">
+          Drop any of these files on the upload step. PDFs and Excel files are recognised
+          automatically, with no column mapping.
+        </p>
+      </div>
+      <div className="divide-y rounded-md border">
+        {INDIAN_SOURCES.map((source) => (
+          <div key={source.name} className="grid gap-1 p-3 md:grid-cols-3 md:gap-4">
+            <div>
+              <p className="font-semibold">{source.name}</p>
+              <p className="text-muted-foreground text-xs">{source.file}</p>
+            </div>
+            <p className="text-sm md:col-span-2">{source.note}</p>
+          </div>
+        ))}
+      </div>
+      <div className="border-info bg-info-subtle p-3">
+        <p className="text-sm">
+          <strong className="text-info-subtle-foreground">Capital gains need sales. </strong>
+          Import into an account in transactions mode for any account you sell from. Holdings-mode
+          accounts keep quantities and average cost only, so the Tax page cannot show their gains.
+        </p>
+      </div>
+      <ul className="text-muted-foreground list-disc space-y-1 ps-5 text-xs">
+        <li>
+          Bonuses, splits and dividends: Activities → Add Activities → Corporate actions from NSE.
+        </li>
+        <li>Capital gains, the ClearTax export and the AIS check are on the Tax &amp; ITR page.</li>
+      </ul>
+    </div>
+  );
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
 // Import Help Popover
 // ─────────────────────────────────────────────────────────────────────────────
 
 interface ImportHelpPopoverProps {
-  defaultTab?: "activities" | "holdings";
+  defaultTab?: "activities" | "holdings" | "india";
   transactionImport?: boolean;
 }
 
@@ -347,13 +418,20 @@ export function ImportHelpPopover({
 }: ImportHelpPopoverProps) {
   const { isMobile } = usePlatform();
   const { t } = useTranslation();
+  const isIndia = useIsIndia();
 
   const helpContent = (
-    <Tabs defaultValue={defaultTab}>
+    <Tabs defaultValue={isIndia ? "india" : defaultTab}>
       <TabsList className="mb-4 w-auto">
+        {isIndia && <TabsTrigger value="india">Indian statements</TabsTrigger>}
         <TabsTrigger value="activities">{t("activity:import.help.tabActivities")}</TabsTrigger>
         <TabsTrigger value="holdings">{t("activity:import.help.tabHoldings")}</TabsTrigger>
       </TabsList>
+      {isIndia && (
+        <TabsContent value="india" className="m-0">
+          <IndianStatementsHelpContent />
+        </TabsContent>
+      )}
       <TabsContent value="activities" className="m-0">
         <ActivitiesHelpContent transactionImport={transactionImport} />
       </TabsContent>

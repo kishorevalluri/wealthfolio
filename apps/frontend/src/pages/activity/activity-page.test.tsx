@@ -21,6 +21,7 @@ vi.mock("@/features/wealthfolio-connect/hooks/use-show-connect-account-link", ()
   useShowConnectAccountLink: () => false,
 }));
 vi.mock("@/hooks/use-portfolios", () => ({ usePortfolios: () => ({ data: [] }) }));
+vi.mock("@/lib/use-is-india", () => ({ useIsIndia: () => false }));
 vi.mock("@/hooks/use-platform", () => ({
   usePlatform: () => ({ platform: null, isMobile: false, isTauri: false, loading: false }),
   useIsMobileViewport: () => false,
