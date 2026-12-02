@@ -88,11 +88,11 @@
   },
   "empty": {
     "no_activity_title": "No activity yet",
-    "no_activity_desc": "Get started by adding your first transaction or importing activity from a CSV file.",
+    "no_activity_desc": "Get started by adding your first transaction or importing a broker statement or CSV file.",
     "no_holdings_title": "No holdings yet",
-    "no_holdings_manual_desc": "Add your current holdings snapshot or import from a CSV file to get started.",
+    "no_holdings_manual_desc": "Add your current holdings snapshot or import a statement or CSV file to get started.",
     "no_holdings_synced_desc": "Holdings will be synced from your connected account.",
-    "no_holdings_default_desc": "Get started by adding your first transaction or quickly import your existing holdings from a CSV file."
+    "no_holdings_default_desc": "Get started by adding your first transaction or quickly import your existing holdings from a statement or CSV file."
   },
   "actions_add_transaction": "Add Transaction",
   "actions_import_csv": "Import from CSV",

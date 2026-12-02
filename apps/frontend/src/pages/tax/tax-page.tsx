@@ -11,8 +11,21 @@ import type {
 import { Badge } from "@wealthfolio/ui/components/ui/badge";
 import { Button } from "@wealthfolio/ui/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@wealthfolio/ui/components/ui/card";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@wealthfolio/ui/components/ui/dropdown-menu";
 import { EmptyPlaceholder } from "@wealthfolio/ui/components/ui/empty-placeholder";
 import { Icons } from "@wealthfolio/ui/components/ui/icons";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@wealthfolio/ui/components/ui/select";
 import { Skeleton } from "@wealthfolio/ui/components/ui/skeleton";
 import {
   Table,
@@ -23,10 +36,18 @@ import {
   TableRow,
 } from "@wealthfolio/ui/components/ui/table";
 import { toast } from "@wealthfolio/ui/components/ui/use-toast";
-import { AmountDisplay, AnimatedToggleGroup, Progress } from "@wealthfolio/ui";
+import {
+  AmountDisplay,
+  buttonVariants,
+  Page,
+  PageContent,
+  PageHeader,
+  Progress,
+} from "@wealthfolio/ui";
 import { useQuery } from "@tanstack/react-query";
 import React, { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { Link } from "react-router-dom";
 import { useAccounts } from "@/hooks/use-accounts";
 import type { Account } from "@/lib/types";
 import { AisReconciliationCard } from "./components/ais-reconciliation-card";
@@ -45,13 +66,28 @@ function fyLabel(startYear: number): string {
   return `FY ${startYear}-${String(startYear + 1).slice(2)}`;
 }
 
-const FY_COUNT = 5; // show 5 years of history
+// FY 2017-18 is the last year of the Section 10(38) exemption, the oldest year
+// that still matters for carried-forward losses and grandfathering.
+const FIRST_FY = 2017;
 
-function buildFYOptions(currentFY: number) {
-  return Array.from({ length: FY_COUNT }, (_, i) => {
+export function buildFYOptions(currentFY: number) {
+  return Array.from({ length: Math.max(1, currentFY - FIRST_FY + 1) }, (_, i) => {
     const startYear = currentFY - i;
     return { value: String(startYear), label: fyLabel(startYear) };
   });
+}
+
+/**
+ * Section 112A sales of shares or units bought before 1 Feb 2018 use the
+ * higher of cost and the 31 Jan 2018 price (Section 55(2)(ac)). Without that
+ * price the gain is overstated. Same test as the engine's warning.
+ */
+export function needsFmv2018(calc: IndianCapitalGainCalculation): boolean {
+  return (
+    calc.taxSection === "sec112a" &&
+    calc.acquisitionDate.slice(0, 10) < "2018-02-01" &&
+    (calc.fmvPerUnit2018 == null || calc.fmvPerUnit2018 === "")
+  );
 }
 
 // ── Classification label ───────────────────────────────────────────────────────
@@ -292,7 +328,11 @@ function OtherSourcesCard({ summary }: { summary: IndianTaxYearSummary }) {
         <p className="text-muted-foreground pt-3 text-xs">
           From the dividend and interest activities recorded here; tax in their Tax field counts as
           TDS. Check the totals against your AIS and Form 26AS, and add them to other income in the
-          regime comparison below.
+          regime comparison below.{" "}
+          <Link to="/insights?tab=income" className="underline">
+            See each payment on the Income page
+          </Link>
+          .
         </p>
       </CardContent>
     </Card>
@@ -410,8 +450,12 @@ function DisposalTable({
     <Card>
       <CardHeader>
         <CardTitle className="text-sm font-medium">
-          Disposal Details ({calculations.length} transactions)
+          Sales in this year ({calculations.length} {calculations.length === 1 ? "lot" : "lots"})
         </CardTitle>
+        <p className="text-muted-foreground text-xs">
+          Each sale is matched to the oldest purchase first (FIFO), so one sale can show as several
+          lots. Open an asset to set its tax type or its 31 Jan 2018 price.
+        </p>
       </CardHeader>
       <CardContent className="p-0">
         <div className="overflow-x-auto">
@@ -419,16 +463,16 @@ function DisposalTable({
             <TableHeader>
               <TableRow>
                 <TableHead>Asset</TableHead>
-                <TableHead>Classification</TableHead>
-                <TableHead>Acquired</TableHead>
-                <TableHead>Disposed</TableHead>
-                <TableHead>Period</TableHead>
-                <TableHead className="text-end">Cost Basis</TableHead>
-                <TableHead className="text-end">Proceeds</TableHead>
-                <TableHead className="text-end">Gross Gain</TableHead>
-                <TableHead className="text-end">Taxable Gain</TableHead>
+                <TableHead>Tax type</TableHead>
+                <TableHead>Bought</TableHead>
+                <TableHead>Sold</TableHead>
+                <TableHead>Term · Section</TableHead>
+                <TableHead className="text-end">Cost</TableHead>
+                <TableHead className="text-end">Sale value</TableHead>
+                <TableHead className="text-end">Gain</TableHead>
+                <TableHead className="text-end">Taxable gain</TableHead>
                 <TableHead className="text-end">Rate</TableHead>
-                <TableHead className="text-end">Est. Tax</TableHead>
+                <TableHead className="text-end">Est. tax</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -442,14 +486,22 @@ function DisposalTable({
                 return (
                   <TableRow key={`${calc.disposalId}-${calc.lotId}`}>
                     <TableCell className="text-xs">
-                      <div className="flex flex-col">
-                        <span className="font-medium">
+                      <div className="flex flex-col items-start">
+                        <Link
+                          to={`/holdings/${encodeURIComponent(calc.assetId)}`}
+                          className="font-medium hover:underline"
+                        >
                           {calc.assetName || calc.assetSymbol || calc.assetId}
-                        </span>
+                        </Link>
                         {(calc.assetSymbol || calc.isin) && (
                           <span className="text-muted-foreground text-2xs">
                             {[calc.assetSymbol, calc.isin].filter(Boolean).join(" • ")}
                           </span>
+                        )}
+                        {needsFmv2018(calc) && (
+                          <Badge variant="destructive" className="text-2xs mt-1">
+                            No 31 Jan 2018 price
+                          </Badge>
                         )}
                       </div>
                     </TableCell>
@@ -560,7 +612,7 @@ function HoldingsModeNotice({ accounts }: { accounts: Account[] }) {
         Not included: {accounts.map((a) => a.name).join(", ")}.{" "}
         {accounts.length === 1 ? "This account uses" : "These accounts use"} holdings mode, which
         records holdings but not sales. To report capital gains, switch an account you sell from to
-        transactions mode and import its trades (broker tradebook or CDSL statement).
+        transactions mode and import its trades (contract notes, tradebook or CDSL statement).
       </p>
     </div>
   );
@@ -660,90 +712,94 @@ export default function TaxPage() {
     }
   };
 
-  const clearTaxButton = (
-    <Button
-      size="sm"
-      onClick={handleExportClearTax}
-      disabled={isExportingClearTax || isLoading || !summary?.cleartaxFiles}
-      className="gap-1.5 text-xs font-medium"
-    >
-      {isExportingClearTax ? (
-        <Icons.Loader className="h-3.5 w-3.5 animate-spin" />
-      ) : (
-        <Icons.Download className="h-3.5 w-3.5" />
-      )}
-      <span>Export for ClearTax</span>
-    </Button>
+  const isExportingAny = isExporting || isExportingClearTax;
+  const canExportClearTax = !isLoading && !!summary?.cleartaxFiles;
+  const canExportScheduleCg = !isLoading && !!summary?.calculations?.length;
+
+  const exportMenu = (
+    <DropdownMenu>
+      <DropdownMenuTrigger
+        render={
+          <Button
+            size="sm"
+            disabled={isExportingAny || (!canExportClearTax && !canExportScheduleCg)}
+            className="gap-1.5 text-xs font-medium"
+            data-testid="tax-export-button"
+            aria-label="Export"
+          >
+            {isExportingAny ? (
+              <Icons.Loader className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <Icons.Download className="h-3.5 w-3.5" />
+            )}
+            <span className="hidden sm:inline">Export</span>
+          </Button>
+        }
+      />
+      <DropdownMenuContent align="end" className="w-72">
+        <DropdownMenuItem disabled={!canExportClearTax} onClick={handleExportClearTax}>
+          <div className="flex flex-col">
+            <span className="font-medium">ClearTax workbook (.xlsx)</span>
+            <span className="text-muted-foreground text-xs">
+              Share and mutual fund sales, ready to upload under Capital Gains
+            </span>
+          </div>
+        </DropdownMenuItem>
+        <DropdownMenuItem disabled={!canExportScheduleCg} onClick={handleExportScheduleCg}>
+          <div className="flex flex-col">
+            <span className="font-medium">Schedule CG (.csv)</span>
+            <span className="text-muted-foreground text-xs">
+              Every sale with its section, for your CA or the ITR utility
+            </span>
+          </div>
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 
-  const exportButton = (
-    <Button
-      variant="outline"
-      size="sm"
-      onClick={handleExportScheduleCg}
-      disabled={isExporting || isLoading || !summary?.calculations?.length}
-      className="gap-1.5 text-xs font-medium"
-    >
-      {isExporting ? (
-        <Icons.Loader className="h-3.5 w-3.5 animate-spin" />
-      ) : (
-        <Icons.Download className="h-3.5 w-3.5" />
-      )}
-      <span>Schedule CG (CSV)</span>
-    </Button>
+  const fyItems = Object.fromEntries(fyOptions.map((o) => [o.value, o.label]));
+  const fySelect = (
+    <Select value={selectedFY} items={fyItems} onValueChange={(v) => v && setSelectedFY(String(v))}>
+      <SelectTrigger aria-label="Financial year" className="h-8 w-auto text-sm">
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent>
+        {fyOptions.map((o) => (
+          <SelectItem key={o.value} value={o.value}>
+            {o.label}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
   );
 
-  const filters = (
-    <>
-      <div className="pointer-events-auto fixed end-2 top-4 z-20 hidden items-center gap-2 md:flex lg:end-4">
-        {clearTaxButton}
-        {exportButton}
-        <AccountScopeSelector value={accountFilter} onChange={setAccountScope} />
-        <AnimatedToggleGroup
-          variant="secondary"
-          size="sm"
-          items={fyOptions}
-          value={selectedFY}
-          onValueChange={(v) => v && setSelectedFY(v)}
-        />
-      </div>
-      <div className="mb-6 flex flex-wrap items-center justify-end gap-2 md:hidden">
-        <AnimatedToggleGroup
-          variant="secondary"
-          size="xs"
-          items={fyOptions}
-          value={selectedFY}
-          onValueChange={(v) => v && setSelectedFY(v)}
-        />
-        <AccountScopeSelector value={accountFilter} onChange={setAccountScope} />
-        {clearTaxButton}
-        {exportButton}
-      </div>
-    </>
+  const headerActions = (
+    <div className="flex flex-wrap items-center gap-2">
+      {fySelect}
+      <AccountScopeSelector value={accountFilter} onChange={setAccountScope} />
+      {exportMenu}
+    </div>
+  );
+
+  const wrap = (content: React.ReactNode) => (
+    <Page>
+      <PageHeader heading={t("common:tax")} actions={headerActions} />
+      <PageContent>{content}</PageContent>
+    </Page>
   );
 
   if (isLoading) {
-    return (
-      <>
-        {filters}
-        <TaxPageSkeleton />
-      </>
-    );
+    return wrap(<TaxPageSkeleton />);
   }
 
   if (error || !summary) {
-    return (
-      <>
-        {filters}
-        <div className="p-4 md:p-6">
-          <div className="text-destructive text-sm">
-            {t("common:error.generic", {
-              defaultValue: "Failed to load tax summary: {{message}}",
-              message: error?.message ?? "unknown error",
-            })}
-          </div>
-        </div>
-      </>
+    return wrap(
+      <div className="text-destructive text-sm">
+        {t("common:error.generic", {
+          defaultValue: "Failed to load tax summary: {{message}}",
+          message: error?.message ?? "unknown error",
+        })}
+      </div>,
     );
   }
 
@@ -756,129 +812,140 @@ export default function TaxPage() {
   const stcgSlabNet = parseFloat(summary.stcgSlabNet) || 0;
 
   if (!hasData) {
-    return (
-      <>
-        {filters}
-        <div className="space-y-6">
-          <HoldingsModeNotice accounts={holdingsAccounts} />
-          <EmptyPlaceholder
-            className="mx-auto flex max-w-105 items-center justify-center pt-8 pb-4"
-            icon={<Icons.FileText className="h-10 w-10" />}
-            title="No disposals in this period"
-            description={`No capital gains or losses recorded for ${fyLabel(parseInt(selectedFY))}.`}
-          />
-
-          <CarryForwardCard summary={summary} />
-          <OtherSourcesCard summary={summary} />
-
-          <IntradayCard summary={summary} />
-
-          <AisReconciliationCard summary={summary} />
-
-          {/* Dual-Regime Optimizer */}
-          <DualRegimeOptimizer fyStartYear={parseInt(selectedFY)} stcgSlabTotal={0} />
-        </div>
-      </>
-    );
-  }
-
-  return (
-    <>
-      {filters}
+    return wrap(
       <div className="space-y-6">
         <HoldingsModeNotice accounts={holdingsAccounts} />
-        {/* Summary cards */}
-        <div className="grid gap-4 md:grid-cols-4">
-          <MetricCard
-            title="Total STCG"
-            value={summary.stcgTotal}
-            subtitle="Short-Term Capital Gains"
-            icon={<Icons.TrendingUp className="text-muted-foreground h-4 w-4" />}
-            accent={
-              stcgTotal >= 0
-                ? "border-gain-subtle-border bg-gain-subtle"
-                : "border-loss-subtle-border bg-loss-subtle"
-            }
-          />
-          <MetricCard
-            title="Total LTCG"
-            value={summary.ltcgTotal}
-            subtitle="Long-Term Capital Gains"
-            icon={<Icons.TrendingUp className="text-muted-foreground h-4 w-4" />}
-            accent={
-              ltcgTotal >= 0
-                ? "border-gain-subtle-border bg-gain-subtle"
-                : "border-loss-subtle-border bg-loss-subtle"
-            }
-          />
-          <MetricCard
-            title="Est. STCG Tax"
-            value={summary.estimatedStcgTax}
-            subtitle="Estimated tax on STCG"
-            icon={<Icons.Receipt className="text-muted-foreground h-4 w-4" />}
-            accent={estStcgTax > 0 ? "border-warning-subtle-border bg-warning-subtle" : undefined}
-          />
-          <MetricCard
-            title="Est. LTCG Tax"
-            value={summary.estimatedLtcgTax}
-            subtitle={`After set-off and exemption. Total with 4% cess: ₹${Math.round(
-              parseFloat(summary.estimatedTotalTax) || 0,
-            ).toLocaleString("en-IN")}`}
-            icon={<Icons.Receipt className="text-muted-foreground h-4 w-4" />}
-            accent={estLtcgTax > 0 ? "border-warning-subtle-border bg-warning-subtle" : undefined}
-          />
-        </div>
+        <EmptyPlaceholder
+          className="mx-auto flex max-w-xl items-center justify-center pt-8 pb-4"
+          icon={<Icons.FileText className="h-10 w-10" />}
+          title={`No sales in ${fyLabel(parseInt(selectedFY))}`}
+          description="Capital gains come from the sales recorded in your transactions-mode accounts. Import your trades to see STCG, LTCG, the estimated tax and the ClearTax export for this year."
+        >
+          <div className="flex flex-wrap justify-center gap-2">
+            <Link to="/import" className={buttonVariants({ size: "sm" })}>
+              <Icons.Import className="me-2 h-4 w-4" />
+              Import statements
+            </Link>
+            <Link to="/activities" className={buttonVariants({ size: "sm", variant: "outline" })}>
+              <Icons.Activity className="me-2 h-4 w-4" />
+              Go to activities
+            </Link>
+          </div>
+          <p className="text-muted-foreground max-w-md text-xs">
+            Works with Zerodha, Upstox and Dhan contract notes (PDF), Zerodha tradebooks (CSV),
+            Upstox tradebooks (Excel), CDSL eCAS and CAMS or KFintech CAS statements.
+          </p>
+        </EmptyPlaceholder>
 
-        {summary.warnings.length > 0 && (
-          <Card className="border-warning-subtle-border bg-warning-subtle">
-            <CardHeader className="pb-2">
-              <CardTitle className="flex items-center gap-2 text-sm font-medium">
-                <Icons.AlertTriangle className="text-warning h-4 w-4" />
-                Check before filing
-              </CardTitle>
-            </CardHeader>
-            <CardContent>
-              <ul className="list-disc space-y-1 ps-5 text-sm">
-                {summary.warnings.map((w, i) => (
-                  <li key={i}>{w}</li>
-                ))}
-              </ul>
-            </CardContent>
-          </Card>
-        )}
-
-        {/* Detail cards */}
-        <div className="grid gap-4 md:grid-cols-2">
-          <Sec112ACard summary={summary} />
-          <BudgetBreakdownCard summary={summary} />
-        </div>
-
-        {/* Carry-forward losses */}
         <CarryForwardCard summary={summary} />
-
         <OtherSourcesCard summary={summary} />
+
+        <IntradayCard summary={summary} />
 
         <AisReconciliationCard summary={summary} />
 
         {/* Dual-Regime Optimizer */}
-        <DualRegimeOptimizer
-          fyStartYear={summary.fyStartYear}
-          stcgSlabTotal={stcgSlabNet}
-          specialRateGains={parseSpecialRateGains(summary.specialRateGains)}
+        <DualRegimeOptimizer fyStartYear={parseInt(selectedFY)} stcgSlabTotal={0} />
+      </div>,
+    );
+  }
+
+  return wrap(
+    <div className="space-y-6">
+      <HoldingsModeNotice accounts={holdingsAccounts} />
+      {/* Summary cards */}
+      <div className="grid gap-4 md:grid-cols-4">
+        <MetricCard
+          title="Total STCG"
+          value={summary.stcgTotal}
+          subtitle="Short-Term Capital Gains"
+          icon={<Icons.TrendingUp className="text-muted-foreground h-4 w-4" />}
+          accent={
+            stcgTotal >= 0
+              ? "border-gain-subtle-border bg-gain-subtle"
+              : "border-loss-subtle-border bg-loss-subtle"
+          }
         />
-
-        {/* Disposal-level table */}
-        <DisposalTable calculations={summary.calculations} fyStartYear={summary.fyStartYear} />
-
-        <p className="text-muted-foreground text-xs">
-          * Estimates apply loss set-off (Section {sectionNumber("70", summary.fyStartYear)}) and
-          the Section {sectionNumber("112A", summary.fyStartYear)} exemption, and add 4% cess.
-          Section {sectionNumber("112", summary.fyStartYear)} sales before 23 Jul 2024 use indexed
-          cost. Slab-rate gains, surcharge and the basic exemption adjustment depend on your other
-          income, so they are worked out in the regime comparison above. Per-row tax is before
-          set-off. Consult a chartered accountant before filing your ITR.
-        </p>
+        <MetricCard
+          title="Total LTCG"
+          value={summary.ltcgTotal}
+          subtitle="Long-Term Capital Gains"
+          icon={<Icons.TrendingUp className="text-muted-foreground h-4 w-4" />}
+          accent={
+            ltcgTotal >= 0
+              ? "border-gain-subtle-border bg-gain-subtle"
+              : "border-loss-subtle-border bg-loss-subtle"
+          }
+        />
+        <MetricCard
+          title="Est. STCG Tax"
+          value={summary.estimatedStcgTax}
+          subtitle="Estimated tax on STCG"
+          icon={<Icons.Receipt className="text-muted-foreground h-4 w-4" />}
+          accent={estStcgTax > 0 ? "border-warning-subtle-border bg-warning-subtle" : undefined}
+        />
+        <MetricCard
+          title="Est. LTCG Tax"
+          value={summary.estimatedLtcgTax}
+          subtitle={`After set-off and exemption. Total with 4% cess: ₹${Math.round(
+            parseFloat(summary.estimatedTotalTax) || 0,
+          ).toLocaleString("en-IN")}`}
+          icon={<Icons.Receipt className="text-muted-foreground h-4 w-4" />}
+          accent={estLtcgTax > 0 ? "border-warning-subtle-border bg-warning-subtle" : undefined}
+        />
       </div>
-    </>
+
+      {summary.warnings.length > 0 && (
+        <Card className="border-warning-subtle-border bg-warning-subtle">
+          <CardHeader className="pb-2">
+            <CardTitle className="flex items-center gap-2 text-sm font-medium">
+              <Icons.AlertTriangle className="text-warning h-4 w-4" />
+              Check before filing
+            </CardTitle>
+          </CardHeader>
+          <CardContent>
+            <ul className="list-disc space-y-1 ps-5 text-sm">
+              {summary.warnings.map((w, i) => (
+                <li key={i}>{w}</li>
+              ))}
+            </ul>
+          </CardContent>
+        </Card>
+      )}
+
+      {/* Detail cards */}
+      <div className="grid gap-4 md:grid-cols-2">
+        <Sec112ACard summary={summary} />
+        <BudgetBreakdownCard summary={summary} />
+      </div>
+
+      {/* Carry-forward losses */}
+      <CarryForwardCard summary={summary} />
+
+      <OtherSourcesCard summary={summary} />
+
+      <IntradayCard summary={summary} />
+
+      <AisReconciliationCard summary={summary} />
+
+      {/* Dual-Regime Optimizer */}
+      <DualRegimeOptimizer
+        fyStartYear={summary.fyStartYear}
+        stcgSlabTotal={stcgSlabNet}
+        specialRateGains={parseSpecialRateGains(summary.specialRateGains)}
+      />
+
+      {/* Disposal-level table */}
+      <DisposalTable calculations={summary.calculations} fyStartYear={summary.fyStartYear} />
+
+      <p className="text-muted-foreground text-xs">
+        * Estimates apply loss set-off (Section {sectionNumber("70", summary.fyStartYear)}) and the
+        Section {sectionNumber("112A", summary.fyStartYear)} exemption, and add 4% cess. Section{" "}
+        {sectionNumber("112", summary.fyStartYear)} sales before 23 Jul 2024 use indexed cost.
+        Slab-rate gains, surcharge and the basic exemption adjustment depend on your other income,
+        so they are worked out in the regime comparison above. Per-row tax is before set-off.
+        Consult a chartered accountant before filing your ITR.
+      </p>
+    </div>,
   );
 }

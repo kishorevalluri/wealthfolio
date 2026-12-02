@@ -126,11 +126,11 @@ function DividendTable({
       <TableHeader>
         <TableRow>
           <TableHead>Company</TableHead>
-          <TableHead className="text-right">AIS gross</TableHead>
-          <TableHead className="text-right">App gross</TableHead>
-          <TableHead className="text-right">Difference</TableHead>
-          <TableHead className="text-right">AIS TDS</TableHead>
-          <TableHead className="text-right">App TDS</TableHead>
+          <TableHead className="text-end">AIS gross</TableHead>
+          <TableHead className="text-end">App gross</TableHead>
+          <TableHead className="text-end">Difference</TableHead>
+          <TableHead className="text-end">AIS TDS</TableHead>
+          <TableHead className="text-end">App TDS</TableHead>
           <TableHead>Status</TableHead>
         </TableRow>
       </TableHeader>
@@ -150,13 +150,13 @@ function DividendTable({
                     {row.name}
                   </span>
                 </TableCell>
-                <TableCell className="text-right">{inr(row.ais?.gross)}</TableCell>
-                <TableCell className="text-right">{inr(row.app?.gross)}</TableCell>
-                <TableCell className="text-right">
+                <TableCell className="text-end">{inr(row.ais?.gross)}</TableCell>
+                <TableCell className="text-end">{inr(row.app?.gross)}</TableCell>
+                <TableCell className="text-end">
                   <Diff ais={row.ais?.gross ?? 0} app={row.app?.gross ?? 0} />
                 </TableCell>
-                <TableCell className="text-right">{inr(row.ais?.tds)}</TableCell>
-                <TableCell className="text-right">{inr(row.app?.tds)}</TableCell>
+                <TableCell className="text-end">{inr(row.ais?.tds)}</TableCell>
+                <TableCell className="text-end">{inr(row.app?.tds)}</TableCell>
                 <TableCell>
                   <StatusBadge status={row.status} />
                 </TableCell>
@@ -312,12 +312,12 @@ function SalesTable({ scrips }: { scrips: ScripTotals[] }) {
       <TableHeader>
         <TableRow>
           <TableHead>Security</TableHead>
-          <TableHead className="text-right">AIS qty</TableHead>
-          <TableHead className="text-right">App qty</TableHead>
-          <TableHead className="text-right">AIS sale value</TableHead>
-          <TableHead className="text-right">App sale value</TableHead>
-          <TableHead className="text-right">Difference</TableHead>
-          <TableHead className="text-right">App gain</TableHead>
+          <TableHead className="text-end">AIS qty</TableHead>
+          <TableHead className="text-end">App qty</TableHead>
+          <TableHead className="text-end">AIS sale value</TableHead>
+          <TableHead className="text-end">App sale value</TableHead>
+          <TableHead className="text-end">Difference</TableHead>
+          <TableHead className="text-end">App gain</TableHead>
           <TableHead>Status</TableHead>
         </TableRow>
       </TableHeader>
@@ -342,14 +342,14 @@ function SalesTable({ scrips }: { scrips: ScripTotals[] }) {
                     </span>
                   </span>
                 </TableCell>
-                <TableCell className="text-right">{qty(s.aisQuantity)}</TableCell>
-                <TableCell className="text-right">{qty(s.appQuantity)}</TableCell>
-                <TableCell className="text-right">{inr(s.aisConsideration)}</TableCell>
-                <TableCell className="text-right">{inr(s.appConsideration)}</TableCell>
-                <TableCell className="text-right">
+                <TableCell className="text-end">{qty(s.aisQuantity)}</TableCell>
+                <TableCell className="text-end">{qty(s.appQuantity)}</TableCell>
+                <TableCell className="text-end">{inr(s.aisConsideration)}</TableCell>
+                <TableCell className="text-end">{inr(s.appConsideration)}</TableCell>
+                <TableCell className="text-end">
                   <Diff ais={s.aisConsideration} app={s.appConsideration} />
                 </TableCell>
-                <TableCell className="text-right">{inr(s.appGain)}</TableCell>
+                <TableCell className="text-end">{inr(s.appGain)}</TableCell>
                 <TableCell>
                   <StatusBadge status={s.status} />
                 </TableCell>

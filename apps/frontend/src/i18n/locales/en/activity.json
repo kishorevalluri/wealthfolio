@@ -1304,8 +1304,8 @@
       "affectingRows_other": " affecting {{count}} rows"
     },
     "help": {
-      "button": "How to Import CSV?",
-      "mobileTitle": "How to Import CSV",
+      "button": "Import help",
+      "mobileTitle": "How to import",
       "tabActivities": "Activities",
       "tabHoldings": "Holdings",
       "activitiesTitle": "Importing Account Activities",

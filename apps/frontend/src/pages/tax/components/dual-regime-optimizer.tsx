@@ -122,12 +122,12 @@ export function DualRegimeOptimizer({
           <div>
             <CardTitle className="flex items-center gap-2 text-base font-semibold">
               <Icons.Receipt className="text-primary h-5 w-5" />
-              Dual-Regime Tax Optimizer ({fyLabel})
+              Old vs new tax regime ({fyLabel})
             </CardTitle>
             <CardDescription className="text-xs">
-              Old vs. new regime for {fyLabel}: slabs, standard deduction, Section{" "}
-              {sectionNumber("87A", fyStartYear)} rebate, surcharge with marginal relief, and your
-              capital gains from this portfolio.
+              Enter your salary and other income to compare the regimes: slabs, standard deduction,
+              Section {sectionNumber("87A", fyStartYear)} rebate, surcharge with marginal relief,
+              and your capital gains from this portfolio.
             </CardDescription>
           </div>
           <Badge
