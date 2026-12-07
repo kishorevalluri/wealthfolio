@@ -117,7 +117,7 @@
   "empty_get_started_manual": "Get started by updating your holdings or importing from a CSV file.",
   "empty_get_started_transaction": "Get started by adding your first transaction or quickly import your existing holdings from a CSV file.",
   "update_holdings": "Update Holdings",
-  "import_from_csv": "Import from CSV",
+  "import_from_csv": "Import Statements",
   "add_transaction": "Add Transaction",
   "empty_no_assets_yet": "No assets yet",
   "empty_add_first_asset": "Add your first property, vehicle, collectible, or other asset.",

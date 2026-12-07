@@ -16,3 +16,8 @@ export function mergeDetectedParseConfig(
 export function shouldUseSavedHoldingsMapping(suppressLinkedTemplate: boolean): boolean {
   return !suppressLinkedTemplate;
 }
+
+/** PDF statements and Excel reports are parsed by the backend, not as CSV. */
+export function isStatementFile(name: string): boolean {
+  return /\.(pdf|xlsx|xls|ods)$/i.test(name);
+}

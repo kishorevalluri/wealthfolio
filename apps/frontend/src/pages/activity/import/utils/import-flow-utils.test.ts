@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { createDefaultParseConfig } from "./default-activity-template";
-import { mergeDetectedParseConfig, shouldUseSavedHoldingsMapping } from "./import-flow-utils";
+import {
+  isStatementFile,
+  mergeDetectedParseConfig,
+  shouldUseSavedHoldingsMapping,
+} from "./import-flow-utils";
 
 describe("import-flow-utils", () => {
   it("keeps the final detected parse config after a template re-parse", () => {
@@ -48,5 +52,13 @@ describe("import-flow-utils", () => {
   it("restores saved holdings mappings unless the user explicitly cleared templates", () => {
     expect(shouldUseSavedHoldingsMapping(false)).toBe(true);
     expect(shouldUseSavedHoldingsMapping(true)).toBe(false);
+  });
+});
+
+describe("isStatementFile", () => {
+  it("treats PDF and Excel files as statements, not CSV", () => {
+    expect(isStatementFile("CAS_2026.PDF")).toBe(true);
+    expect(isStatementFile("report.xlsx")).toBe(true);
+    expect(isStatementFile("trades.csv")).toBe(false);
   });
 });

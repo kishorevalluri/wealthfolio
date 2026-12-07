@@ -95,7 +95,7 @@
     "no_holdings_default_desc": "最初の取引を追加するか、既存の保有銘柄をCSVファイルからすばやくインポートして始めましょう。"
   },
   "actions_add_transaction": "取引を追加",
-  "actions_import_csv": "CSVからインポート",
+  "actions_import_csv": "明細書をインポート",
   "actions_add_holdings": "保有銘柄を追加",
   "actions_update_holdings": "保有銘柄を更新",
   "balance_label": "残高",

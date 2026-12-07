@@ -117,7 +117,7 @@
   "empty_get_started_manual": "보유 종목을 업데이트하거나 CSV 파일에서 가져와 시작하세요.",
   "empty_get_started_transaction": "첫 거래를 추가하거나 CSV 파일에서 기존 보유 종목을 빠르게 가져와 시작하세요.",
   "update_holdings": "보유 종목 업데이트",
-  "import_from_csv": "CSV에서 가져오기",
+  "import_from_csv": "명세서 가져오기",
   "add_transaction": "거래 추가",
   "empty_no_assets_yet": "아직 자산이 없습니다",
   "empty_add_first_asset": "첫 부동산, 차량, 수집품 또는 기타 자산을 추가하세요.",

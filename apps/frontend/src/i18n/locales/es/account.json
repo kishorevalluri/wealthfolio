@@ -95,7 +95,7 @@
     "no_holdings_default_desc": "Empieza añadiendo tu primera transacción o importa rápidamente tus posiciones existentes desde un archivo CSV."
   },
   "actions_add_transaction": "Añadir transacción",
-  "actions_import_csv": "Importar desde CSV",
+  "actions_import_csv": "Importar extractos",
   "actions_add_holdings": "Añadir posiciones",
   "actions_update_holdings": "Actualizar posiciones",
   "balance_label": "Saldo",

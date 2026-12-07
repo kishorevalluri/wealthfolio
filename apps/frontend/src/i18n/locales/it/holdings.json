@@ -117,7 +117,7 @@
   "empty_get_started_manual": "Inizia aggiornando le tue posizioni oppure importandole da un file CSV.",
   "empty_get_started_transaction": "Inizia aggiungendo la tua prima transazione oppure importa rapidamente le tue posizioni esistenti da un file CSV.",
   "update_holdings": "Aggiorna posizioni",
-  "import_from_csv": "Importa da CSV",
+  "import_from_csv": "Importa estratti conto",
   "add_transaction": "Aggiungi transazione",
   "empty_no_assets_yet": "Ancora nessun asset",
   "empty_add_first_asset": "Aggiungi il tuo primo immobile, veicolo, oggetto da collezione o altro asset.",

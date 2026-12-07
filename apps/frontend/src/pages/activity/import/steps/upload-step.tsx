@@ -68,7 +68,7 @@ import {
   mergeActivityMappingsForImportProfile,
   sanitizeImportMappingForProfile,
 } from "../utils/activity-import-profile";
-import { mergeDetectedParseConfig } from "../utils/import-flow-utils";
+import { isStatementFile, mergeDetectedParseConfig } from "../utils/import-flow-utils";
 import {
   rowsForStatementAccount,
   statementAccounts,
@@ -77,11 +77,6 @@ import {
   type StatementBalance,
 } from "../utils/statement-balances";
 import { badgeVariants } from "@wealthfolio/ui";
-
-/** PDF statements and Excel reports are parsed by the backend, not as CSV. */
-function isStatementFile(name: string): boolean {
-  return /\.(pdf|xlsx|xls|ods)$/i.test(name);
-}
 
 // ─────────────────────────────────────────────────────────────────────────────
 // CSV Preview Component
@@ -378,6 +373,8 @@ interface TemplateSelectorProps {
   config: ParseConfig;
   onConfigChange: (updates: Partial<ParseConfig>) => void;
   hasConfigErrors?: boolean;
+  /** False for PDF/Excel statements: delimiter and row options do not apply. */
+  showParseSettings?: boolean;
 }
 
 function TemplateSelector({
@@ -388,6 +385,7 @@ function TemplateSelector({
   config,
   onConfigChange,
   hasConfigErrors = false,
+  showParseSettings = true,
 }: TemplateSelectorProps) {
   const { t } = useTranslation();
   const [settingsOpen, setSettingsOpen] = useState(hasConfigErrors);
@@ -411,164 +409,172 @@ function TemplateSelector({
       </div>
 
       {/* Parse Settings — collapsible */}
-      <Collapsible open={settingsOpen} onOpenChange={setSettingsOpen}>
-        <CollapsibleTrigger
-          nativeButton={false}
-          render={
-            <div
+      {showParseSettings && (
+        <Collapsible open={settingsOpen} onOpenChange={setSettingsOpen}>
+          <CollapsibleTrigger
+            nativeButton={false}
+            render={
+              <div
+                className={cn(
+                  "hover:bg-muted/40 flex cursor-pointer items-center justify-between px-3 py-2 transition-colors",
+                  "border-t",
+                )}
+              />
+            }
+          >
+            <div className="flex items-center gap-2">
+              <Icons.Settings2 className="text-muted-foreground h-3.5 w-3.5" />
+              <span className="text-muted-foreground text-xs font-medium">
+                {t("activity:import.parseSettings.title")}
+              </span>
+              {hasConfigErrors && (
+                <span
+                  className={cn(
+                    badgeVariants({ variant: "destructive-subtle" }),
+                    "text-2xs py-px font-normal",
+                  )}
+                >
+                  {t("activity:import.parseSettings.adjustToFix")}
+                </span>
+              )}
+              {!settingsOpen && !hasConfigErrors && (
+                <span className="text-muted-foreground text-2xs">{configSummary}</span>
+              )}
+            </div>
+            <Icons.ChevronDown
               className={cn(
-                "hover:bg-muted/40 flex cursor-pointer items-center justify-between px-3 py-2 transition-colors",
-                "border-t",
+                "text-muted-foreground h-3.5 w-3.5 transition-transform duration-200",
+                settingsOpen && "rotate-180",
               )}
             />
-          }
-        >
-          <div className="flex items-center gap-2">
-            <Icons.Settings2 className="text-muted-foreground h-3.5 w-3.5" />
-            <span className="text-muted-foreground text-xs font-medium">
-              {t("activity:import.parseSettings.title")}
-            </span>
-            {hasConfigErrors && (
-              <span
-                className={cn(
-                  badgeVariants({ variant: "destructive-subtle" }),
-                  "text-2xs py-px font-normal",
-                )}
-              >
-                {t("activity:import.parseSettings.adjustToFix")}
-              </span>
-            )}
-            {!settingsOpen && !hasConfigErrors && (
-              <span className="text-muted-foreground text-2xs">{configSummary}</span>
-            )}
-          </div>
-          <Icons.ChevronDown
-            className={cn(
-              "text-muted-foreground h-3.5 w-3.5 transition-transform duration-200",
-              settingsOpen && "rotate-180",
-            )}
-          />
-        </CollapsibleTrigger>
-        <CollapsibleContent>
-          <div className="border-t px-3 pt-3 pb-4">
-            <div className="grid grid-cols-2 gap-x-4 gap-y-3 sm:grid-cols-3">
-              {/* Header row checkbox spans full width on mobile */}
-              <div className="col-span-2 flex items-center gap-2 sm:col-span-3">
-                <Checkbox
-                  id="hasHeaderRow"
-                  checked={config.hasHeaderRow}
-                  onCheckedChange={(checked) => onConfigChange({ hasHeaderRow: checked === true })}
-                />
-                <Label htmlFor="hasHeaderRow" className="cursor-pointer text-sm">
-                  {t("activity:import.parseSettings.firstRowHeader")}
-                </Label>
-              </div>
+          </CollapsibleTrigger>
+          <CollapsibleContent>
+            <div className="border-t px-3 pt-3 pb-4">
+              <div className="grid grid-cols-2 gap-x-4 gap-y-3 sm:grid-cols-3">
+                {/* Header row checkbox spans full width on mobile */}
+                <div className="col-span-2 flex items-center gap-2 sm:col-span-3">
+                  <Checkbox
+                    id="hasHeaderRow"
+                    checked={config.hasHeaderRow}
+                    onCheckedChange={(checked) =>
+                      onConfigChange({ hasHeaderRow: checked === true })
+                    }
+                  />
+                  <Label htmlFor="hasHeaderRow" className="cursor-pointer text-sm">
+                    {t("activity:import.parseSettings.firstRowHeader")}
+                  </Label>
+                </div>
 
-              <div className="space-y-1.5">
-                <Label htmlFor="skipTopRows" className="text-muted-foreground text-xs">
-                  {t("activity:import.parseSettings.skipTopRows")}
-                </Label>
-                <Input
-                  id="skipTopRows"
-                  type="number"
-                  min={0}
-                  value={config.skipTopRows}
-                  onChange={(e) =>
-                    onConfigChange({ skipTopRows: Math.max(0, parseInt(e.target.value) || 0) })
-                  }
-                  className="h-8 text-sm"
-                />
-              </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="skipTopRows" className="text-muted-foreground text-xs">
+                    {t("activity:import.parseSettings.skipTopRows")}
+                  </Label>
+                  <Input
+                    id="skipTopRows"
+                    type="number"
+                    min={0}
+                    value={config.skipTopRows}
+                    onChange={(e) =>
+                      onConfigChange({ skipTopRows: Math.max(0, parseInt(e.target.value) || 0) })
+                    }
+                    className="h-8 text-sm"
+                  />
+                </div>
 
-              <div className="space-y-1.5">
-                <Label htmlFor="skipBottomRows" className="text-muted-foreground text-xs">
-                  {t("activity:import.parseSettings.skipBottomRows")}
-                </Label>
-                <Input
-                  id="skipBottomRows"
-                  type="number"
-                  min={0}
-                  value={config.skipBottomRows}
-                  onChange={(e) =>
-                    onConfigChange({ skipBottomRows: Math.max(0, parseInt(e.target.value) || 0) })
-                  }
-                  className="h-8 text-sm"
-                />
-              </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="skipBottomRows" className="text-muted-foreground text-xs">
+                    {t("activity:import.parseSettings.skipBottomRows")}
+                  </Label>
+                  <Input
+                    id="skipBottomRows"
+                    type="number"
+                    min={0}
+                    value={config.skipBottomRows}
+                    onChange={(e) =>
+                      onConfigChange({ skipBottomRows: Math.max(0, parseInt(e.target.value) || 0) })
+                    }
+                    className="h-8 text-sm"
+                  />
+                </div>
 
-              <div className="space-y-1.5">
-                <Label htmlFor="delimiter" className="text-muted-foreground text-xs">
-                  {t("activity:import.parseSettings.delimiter")}
-                </Label>
-                <Select
-                  value={config.delimiter}
-                  items={{
-                    auto: t("activity:import.parseSettings.delimiterAuto"),
-                    ",": t("activity:import.parseSettings.delimiterComma"),
-                    ";": t("activity:import.parseSettings.delimiterSemicolon"),
-                    "\\t": t("activity:import.parseSettings.delimiterTab"),
-                  }}
-                  onValueChange={(value) => {
-                    if (value !== null) onConfigChange({ delimiter: value });
-                  }}
-                >
-                  <SelectTrigger id="delimiter" className="h-8 text-sm">
-                    <SelectValue placeholder={t("activity:import.parseSettings.selectDelimiter")} />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="auto">
-                      {t("activity:import.parseSettings.delimiterAuto")}
-                    </SelectItem>
-                    <SelectItem value=",">
-                      {t("activity:import.parseSettings.delimiterComma")}
-                    </SelectItem>
-                    <SelectItem value=";">
-                      {t("activity:import.parseSettings.delimiterSemicolon")}
-                    </SelectItem>
-                    <SelectItem value="\t">
-                      {t("activity:import.parseSettings.delimiterTab")}
-                    </SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="delimiter" className="text-muted-foreground text-xs">
+                    {t("activity:import.parseSettings.delimiter")}
+                  </Label>
+                  <Select
+                    value={config.delimiter}
+                    items={{
+                      auto: t("activity:import.parseSettings.delimiterAuto"),
+                      ",": t("activity:import.parseSettings.delimiterComma"),
+                      ";": t("activity:import.parseSettings.delimiterSemicolon"),
+                      "\\t": t("activity:import.parseSettings.delimiterTab"),
+                    }}
+                    onValueChange={(value) => {
+                      if (value !== null) onConfigChange({ delimiter: value });
+                    }}
+                  >
+                    <SelectTrigger id="delimiter" className="h-8 text-sm">
+                      <SelectValue
+                        placeholder={t("activity:import.parseSettings.selectDelimiter")}
+                      />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="auto">
+                        {t("activity:import.parseSettings.delimiterAuto")}
+                      </SelectItem>
+                      <SelectItem value=",">
+                        {t("activity:import.parseSettings.delimiterComma")}
+                      </SelectItem>
+                      <SelectItem value=";">
+                        {t("activity:import.parseSettings.delimiterSemicolon")}
+                      </SelectItem>
+                      <SelectItem value="\t">
+                        {t("activity:import.parseSettings.delimiterTab")}
+                      </SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
 
-              <DateFormatPicker value={config.dateFormat} onChange={onConfigChange} />
+                <DateFormatPicker value={config.dateFormat} onChange={onConfigChange} />
 
-              <div className="space-y-1.5">
-                <Label htmlFor="decimalSeparator" className="text-muted-foreground text-xs">
-                  {t("activity:import.parseSettings.decimalSeparator")}
-                </Label>
-                <Select
-                  value={config.decimalSeparator}
-                  items={{
-                    auto: t("activity:import.parseSettings.decimalAuto"),
-                    ".": t("activity:import.parseSettings.decimalPeriod"),
-                    ",": t("activity:import.parseSettings.decimalComma"),
-                  }}
-                  onValueChange={(value) => {
-                    if (value !== null) onConfigChange({ decimalSeparator: value });
-                  }}
-                >
-                  <SelectTrigger id="decimalSeparator" className="h-8 text-sm">
-                    <SelectValue placeholder={t("activity:import.parseSettings.selectSeparator")} />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="auto">
-                      {t("activity:import.parseSettings.decimalAuto")}
-                    </SelectItem>
-                    <SelectItem value=".">
-                      {t("activity:import.parseSettings.decimalPeriod")}
-                    </SelectItem>
-                    <SelectItem value=",">
-                      {t("activity:import.parseSettings.decimalComma")}
-                    </SelectItem>
-                  </SelectContent>
-                </Select>
+                <div className="space-y-1.5">
+                  <Label htmlFor="decimalSeparator" className="text-muted-foreground text-xs">
+                    {t("activity:import.parseSettings.decimalSeparator")}
+                  </Label>
+                  <Select
+                    value={config.decimalSeparator}
+                    items={{
+                      auto: t("activity:import.parseSettings.decimalAuto"),
+                      ".": t("activity:import.parseSettings.decimalPeriod"),
+                      ",": t("activity:import.parseSettings.decimalComma"),
+                    }}
+                    onValueChange={(value) => {
+                      if (value !== null) onConfigChange({ decimalSeparator: value });
+                    }}
+                  >
+                    <SelectTrigger id="decimalSeparator" className="h-8 text-sm">
+                      <SelectValue
+                        placeholder={t("activity:import.parseSettings.selectSeparator")}
+                      />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="auto">
+                        {t("activity:import.parseSettings.decimalAuto")}
+                      </SelectItem>
+                      <SelectItem value=".">
+                        {t("activity:import.parseSettings.decimalPeriod")}
+                      </SelectItem>
+                      <SelectItem value=",">
+                        {t("activity:import.parseSettings.decimalComma")}
+                      </SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
               </div>
             </div>
-          </div>
-        </CollapsibleContent>
-      </Collapsible>
+          </CollapsibleContent>
+        </Collapsible>
+      )}
     </div>
   );
 }
@@ -1140,6 +1146,7 @@ export function UploadStep() {
           config={state.parseConfig}
           onConfigChange={handleConfigChange}
           hasConfigErrors={hasParseErrors}
+          showParseSettings={!state.file || !isStatementFile(state.file.name)}
         />
       </div>
 

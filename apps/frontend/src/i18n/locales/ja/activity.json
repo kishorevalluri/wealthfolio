@@ -861,7 +861,7 @@
       "selectAccount": "口座を選択",
       "selectAccountHelp": "インポートする取引のデフォルト口座を選択してください。CSVに有効な口座IDを含むAccount列がある場合は、行ごとにそちらが優先されます。",
       "noAccountSelected": "口座が選択されていません",
-      "uploadCsv": "CSVファイルをアップロード",
+      "uploadCsv": "明細書またはCSVをアップロード",
       "uploadCsvHelp": "アップロード後、下の解析設定を再確認してください。区切り文字、日付形式、スキップする行数がファイルと一致していることを確認します。",
       "selectFormat": "形式を選択",
       "optional": "任意",

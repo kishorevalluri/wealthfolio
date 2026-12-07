@@ -117,7 +117,7 @@
   "empty_get_started_manual": "保有銘柄を更新するか、CSVファイルからインポートして始めましょう。",
   "empty_get_started_transaction": "最初の取引を追加するか、既存の保有銘柄をCSVファイルからインポートして始めましょう。",
   "update_holdings": "保有銘柄を更新",
-  "import_from_csv": "CSVからインポート",
+  "import_from_csv": "明細書をインポート",
   "add_transaction": "取引を追加",
   "empty_no_assets_yet": "資産はまだありません",
   "empty_add_first_asset": "不動産、車両、コレクションなどの資産を追加しましょう。",
