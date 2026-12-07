@@ -868,7 +868,7 @@
       "selectAccount": "Konto auswählen",
       "selectAccountHelp": "Wählen Sie das Standardkonto für importierte Aktivitäten. Wenn Ihre CSV eine Kontospalte mit gültigen Konto-IDs enthält, haben diese für jede Zeile Vorrang.",
       "noAccountSelected": "Kein Konto ausgewählt",
-      "uploadCsv": "CSV-Datei hochladen",
+      "uploadCsv": "Auszug oder CSV hochladen",
       "uploadCsvHelp": "Überprüfen Sie nach dem Hochladen die Analyseeinstellungen unten — stellen Sie sicher, dass Trennzeichen, Datumsformat und zu überspringende Zeilen zu Ihrer Datei passen.",
       "selectFormat": "Format auswählen",
       "optional": "optional",

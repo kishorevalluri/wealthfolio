@@ -112,7 +112,7 @@
   "holdings_in_currency": "الحيازات بعملة {{currency}}",
   "holdings_in_sector": "الحيازات في القطاع: {{sector}}",
   "holdings_updated_success": "تم تحديث الحيازات بنجاح",
-  "import_from_csv": "استيراد من ملف CSV",
+  "import_from_csv": "استيراد الكشوفات",
   "income": "الدخل",
   "insights": "الرؤى",
   "instrument_types": {

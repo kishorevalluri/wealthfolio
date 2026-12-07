@@ -883,7 +883,7 @@
       "selectAccount": "Seleziona conto",
       "selectAccountHelp": "Scegli il conto predefinito per i movimenti importati. Se il tuo CSV include una colonna Conto con id di conto validi, questi avranno la priorità per ogni riga.",
       "noAccountSelected": "Nessun conto selezionato",
-      "uploadCsv": "Carica file CSV",
+      "uploadCsv": "Carica estratto conto o CSV",
       "uploadCsvHelp": "Dopo il caricamento, controlla di nuovo le Impostazioni di analisi qui sotto: assicurati che il delimitatore, il formato data e le righe da saltare corrispondano al tuo file.",
       "selectFormat": "Seleziona formato",
       "optional": "facoltativo",

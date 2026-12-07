@@ -40,7 +40,7 @@ import {
   isDefaultActivityTemplateId,
   prependDefaultActivityTemplate,
 } from "../utils/default-activity-template";
-import { mergeDetectedParseConfig } from "../utils/import-flow-utils";
+import { isStatementFile, mergeDetectedParseConfig } from "../utils/import-flow-utils";
 import {
   activityTypeAllowedForImportProfile,
   getActivityImportProfileForImportContext,
@@ -746,7 +746,8 @@ export function MappingStepUnified() {
         dispatch(setParseConfig(nextParseConfig));
         dispatch(setSuppressLinkedTemplate(false));
 
-        if (state.file) {
+        // PDF/Excel statements were already parsed by the backend at upload.
+        if (state.file && !isStatementFile(state.file.name)) {
           const parsed = await parseCsv(state.file, nextParseConfig);
           nextHeaders = parsed.headers;
           nextRows = parsed.rows;

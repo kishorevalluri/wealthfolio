@@ -95,7 +95,7 @@
     "no_holdings_default_desc": "通过添加您的第一笔交易或从 CSV 文件快速导入现有持仓来开始。"
   },
   "actions_add_transaction": "添加交易",
-  "actions_import_csv": "从 CSV 导入",
+  "actions_import_csv": "导入对账单",
   "actions_add_holdings": "添加持仓",
   "actions_update_holdings": "更新持仓",
   "balance_label": "余额",

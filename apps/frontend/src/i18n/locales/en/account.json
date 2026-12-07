@@ -95,7 +95,7 @@
     "no_holdings_default_desc": "Get started by adding your first transaction or quickly import your existing holdings from a statement or CSV file."
   },
   "actions_add_transaction": "Add Transaction",
-  "actions_import_csv": "Import from CSV",
+  "actions_import_csv": "Import Statements",
   "actions_add_holdings": "Add Holdings",
   "actions_update_holdings": "Update holdings",
   "balance_label": "Balance",

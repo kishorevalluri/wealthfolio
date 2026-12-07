@@ -9,6 +9,7 @@ import { ImportHelpPopover } from "@/pages/activity/import/import-help";
 
 const openUrl = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
 vi.mock("@/adapters", () => ({ openUrlInBrowser: openUrl }));
+vi.mock("@/lib/use-is-india", () => ({ useIsIndia: () => false }));
 vi.mock("@/hooks/use-platform", () => ({ usePlatform: () => ({ isMobile: false }) }));
 
 function GridUrl({ url }: { url: string }) {

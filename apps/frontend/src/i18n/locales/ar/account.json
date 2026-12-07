@@ -27,7 +27,7 @@
   "action_transfer_holdings": "نقل الحيازات",
   "actions_add_holdings": "إضافة حيازات",
   "actions_add_transaction": "إضافة معاملة",
-  "actions_import_csv": "الاستيراد من CSV",
+  "actions_import_csv": "استيراد الكشوفات",
   "actions_update_holdings": "تحديث الحيازات",
   "add_account": "إضافة حساب",
   "all_time_return": "العائد منذ البداية",

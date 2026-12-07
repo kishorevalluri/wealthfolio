@@ -117,7 +117,7 @@
   "empty_get_started_manual": "通过更新您的持仓或从 CSV 文件导入来开始。",
   "empty_get_started_transaction": "通过添加您的第一笔交易或从 CSV 文件快速导入现有持仓来开始。",
   "update_holdings": "更新持仓",
-  "import_from_csv": "从 CSV 导入",
+  "import_from_csv": "导入对账单",
   "add_transaction": "添加交易",
   "empty_no_assets_yet": "尚无资产",
   "empty_add_first_asset": "添加您的第一处房产、车辆、收藏品或其他资产。",

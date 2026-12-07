@@ -883,7 +883,7 @@
       "selectAccount": "Sélectionner un compte",
       "selectAccountHelp": "Choisissez le compte par défaut pour les activités importées. Si votre CSV contient une colonne Compte avec des identifiants de compte valides, ceux-ci seront prioritaires pour chaque ligne.",
       "noAccountSelected": "Aucun compte sélectionné",
-      "uploadCsv": "Téléverser un fichier CSV",
+      "uploadCsv": "Téléverser un relevé ou un CSV",
       "uploadCsvHelp": "Après le téléversement, vérifiez les paramètres d'analyse ci-dessous — assurez-vous que le séparateur, le format de date et les lignes à ignorer correspondent à votre fichier.",
       "selectFormat": "Sélectionner un format",
       "optional": "facultatif",

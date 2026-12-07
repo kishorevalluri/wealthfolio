@@ -883,7 +883,7 @@
       "selectAccount": "Seleccionar cuenta",
       "selectAccountHelp": "Elige la cuenta predeterminada para las actividades importadas. Si tu CSV incluye una columna de cuenta con ids de cuenta válidos, estos tendrán prioridad para cada fila.",
       "noAccountSelected": "Ninguna cuenta seleccionada",
-      "uploadCsv": "Subir archivo CSV",
+      "uploadCsv": "Subir extracto o CSV",
       "uploadCsvHelp": "Después de subir el archivo, revisa la configuración de análisis a continuación: asegúrate de que el delimitador, el formato de fecha y las filas que se omiten coincidan con tu archivo.",
       "selectFormat": "Seleccionar formato",
       "optional": "opcional",

@@ -95,7 +95,7 @@
     "no_holdings_default_desc": "첫 거래를 추가하거나 CSV 파일에서 기존 보유 종목을 빠르게 가져와 시작하세요."
   },
   "actions_add_transaction": "거래 추가",
-  "actions_import_csv": "CSV에서 가져오기",
+  "actions_import_csv": "명세서 가져오기",
   "actions_add_holdings": "보유 종목 추가",
   "actions_update_holdings": "보유 종목 수정",
   "balance_label": "잔액",

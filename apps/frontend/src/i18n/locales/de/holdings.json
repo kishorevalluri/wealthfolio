@@ -117,7 +117,7 @@
   "empty_get_started_manual": "Beginnen Sie, indem Sie Ihre Bestände aktualisieren oder aus einer CSV-Datei importieren.",
   "empty_get_started_transaction": "Beginnen Sie, indem Sie Ihre erste Transaktion hinzufügen oder Ihre vorhandenen Bestände schnell aus einer CSV-Datei importieren.",
   "update_holdings": "Bestände aktualisieren",
-  "import_from_csv": "Aus CSV importieren",
+  "import_from_csv": "Auszüge importieren",
   "add_transaction": "Transaktion hinzufügen",
   "empty_no_assets_yet": "Noch keine Vermögenswerte",
   "empty_add_first_asset": "Fügen Sie Ihre erste Immobilie, Ihr Fahrzeug, Ihr Sammlerstück oder einen anderen Vermögenswert hinzu.",

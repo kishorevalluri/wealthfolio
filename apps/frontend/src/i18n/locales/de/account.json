@@ -62,7 +62,7 @@
     "no_holdings_default_desc": "Fügen Sie Ihre erste Transaktion hinzu oder importieren Sie Ihre bestehenden Bestände schnell aus einer CSV-Datei."
   },
   "actions_add_transaction": "Transaktion hinzufügen",
-  "actions_import_csv": "Aus CSV importieren",
+  "actions_import_csv": "Auszüge importieren",
   "actions_add_holdings": "Bestände hinzufügen",
   "actions_update_holdings": "Bestände aktualisieren",
   "balance_label": "Saldo",

@@ -861,7 +861,7 @@
       "selectAccount": "选择账户",
       "selectAccountHelp": "为导入的活动选择默认账户。如果您的 CSV 包含带有有效账户 ID 的账户列，则每一行将优先使用这些账户。",
       "noAccountSelected": "未选择账户",
-      "uploadCsv": "上传 CSV 文件",
+      "uploadCsv": "上传对账单或 CSV",
       "uploadCsvHelp": "上传后，请仔细检查下方的解析设置——确保分隔符、日期格式和跳过的行数与您的文件相匹配。",
       "selectFormat": "选择格式",
       "optional": "选填",

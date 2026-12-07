@@ -868,7 +868,7 @@
       "selectAccount": "Select Account",
       "selectAccountHelp": "Choose the default account for imported activities. If your CSV includes an Account column with valid account ids, those will take priority for each row.",
       "noAccountSelected": "No account selected",
-      "uploadCsv": "Upload CSV File",
+      "uploadCsv": "Upload Statement or CSV",
       "uploadCsvHelp": "After uploading, double-check the Parse Settings below — make sure the delimiter, date format, and rows to skip match your file.",
       "selectFormat": "Select Format",
       "optional": "optional",
