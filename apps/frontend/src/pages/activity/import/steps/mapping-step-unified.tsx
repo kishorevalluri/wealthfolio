@@ -372,11 +372,14 @@ export function MappingStepUnified() {
   }, [keptData, effectiveActivityMappings, getMappedValue, importProfile]);
 
   // Count unmapped items
+  // Corporate-action legs pair by ISIN on review, so they need no type only
+  // when an ISIN column is mapped.
+  const isinMapped = isFieldMapped(localMapping.fieldMappings[ImportFormat.ISIN], headers);
   const activitiesToMapCount = useMemo(() => {
     return distinctActivityTypes.filter(
-      (activity) => !activity.appType && !isCorporateActionLabel(activity.csvType),
+      (activity) => !activity.appType && !(isinMapped && isCorporateActionLabel(activity.csvType)),
     ).length;
-  }, [distinctActivityTypes]);
+  }, [distinctActivityTypes, isinMapped]);
 
   const accountsToMapCount = useMemo(() => {
     if (!localMapping.fieldMappings[ImportFormat.ACCOUNT]) return 0;
@@ -524,7 +527,7 @@ export function MappingStepUnified() {
 
     distinctActivityTypes.forEach(({ row, appType, csvType }) => {
       processedRows.add(row);
-      if (!appType && !isCorporateActionLabel(csvType)) {
+      if (!appType && !(isinMapped && isCorporateActionLabel(csvType))) {
         rowsNeedingMapping.add(row);
       }
     });
@@ -568,6 +571,7 @@ export function MappingStepUnified() {
     });
   }, [
     distinctActivityTypes,
+    isinMapped,
     distinctSymbolRows,
     distinctAccountRows,
     missingAccountRows,

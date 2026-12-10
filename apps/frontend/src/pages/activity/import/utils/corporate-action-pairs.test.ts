@@ -151,6 +151,18 @@ describe("CDSL corporate actions with an ISIN change", () => {
     expect(alone[0].sourceGroupId).toBeUndefined();
   });
 
+  it("keeps mapped rows of different companies out of the one-debit-one-credit guess", () => {
+    const drafts = draftsFor(
+      [
+        row("01-07-2026", "CORPORATE ACTION DEBIT", "EXAMPLE BANK LTD", "INE000B01015", "100"),
+        row("01-07-2026", "CORPORATE ACTION CREDIT", "EXAMPLE HOLDINGS LTD", "INE000C01013", "42"),
+      ],
+      { ...mapping.activityMappings, [ActivityType.SELL]: ["SELL", "CORPORATE ACTION DEBIT"] },
+    );
+    expect(drafts[0].activityType).toBe(ActivityType.SELL);
+    expect(drafts.every((d) => d.sourceGroupId === undefined)).toBe(true);
+  });
+
   it("does not guess for a demerger that credits two companies", () => {
     const drafts = draftsFor([
       row("15-10-2026", "CORPORATE ACTION DEBIT", "PARENT LTD", "INE000F01010", "20"),
@@ -354,5 +366,31 @@ describe("Mutual fund scheme mergers in a CAMS / KFintech CAS", () => {
     expect(drafts[0].sourceGroupId).toBe(drafts[3].sourceGroupId);
     expect(drafts[1].sourceGroupId).toBe(drafts[2].sourceGroupId);
     expect(drafts[0].sourceGroupId).not.toBe(drafts[1].sourceGroupId);
+  });
+
+  it("pairs by value when one leg has no amount and units x NAV is a paisa off", () => {
+    const drafts = casDrafts([
+      leg(
+        "CORPORATE ACTION DEBIT",
+        "Example Balanced Fund",
+        "INF000K01BB9",
+        "266.532",
+        "154.425",
+        "",
+      ),
+      leg("CORPORATE ACTION DEBIT", "Example Growth Fund", "INF000K01CC7", "100", "50", "5000"),
+      leg("CORPORATE ACTION CREDIT", "Example Large Cap Fund", "INF000K01DD5", "200", "25", "5000"),
+      leg(
+        "CORPORATE ACTION CREDIT",
+        "Example Hybrid Fund",
+        "INF000K01AA1",
+        "777.851",
+        "52.914",
+        "41159.21",
+      ),
+    ]);
+    expect(drafts.every((d) => d.activityType === ActivityType.ADJUSTMENT)).toBe(true);
+    expect(drafts[0].sourceGroupId).toBe(drafts[3].sourceGroupId);
+    expect(drafts[1].sourceGroupId).toBe(drafts[2].sourceGroupId);
   });
 });
