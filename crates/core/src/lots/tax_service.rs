@@ -75,6 +75,10 @@ pub fn classify_asset_for_indian_tax(asset: &Asset) -> IndianAssetTaxClassificat
                 IndianAssetTaxClassification::ReitInvIt
             } else if mic == "AMFI"
                 || mic == "MF"
+                // A fund's ISIN starts INF. Yahoo lists Indian mutual funds by
+                // Morningstar id on BSE with short names ("Mirae Asset Large &
+                // Midcap Dir Gr") that never say "fund".
+                || asset_isin(asset).is_some_and(|isin| isin.starts_with("INF"))
                 || name_lower.contains("fund")
                 || name_lower.contains("mutual")
                 || name_lower.contains("etf")
@@ -91,8 +95,22 @@ pub fn classify_asset_for_indian_tax(asset: &Asset) -> IndianAssetTaxClassificat
     }
 }
 
-/// Words in a fund's name that mark it as a debt fund.
-const DEBT_FUND_WORDS: [&str; 14] = [
+/// The ISIN stored on an asset, upper-cased.
+fn asset_isin(asset: &Asset) -> Option<String> {
+    asset
+        .metadata
+        .as_ref()?
+        .get("identifiers")?
+        .get("isin")?
+        .as_str()
+        .map(|isin| isin.trim().to_uppercase())
+        .filter(|isin| !isin.is_empty())
+}
+
+/// Words in a fund's name that mark it as a debt fund. "dbt" is Yahoo's
+/// short name for debt ("Bandhan Bkg & PSU Dbt Dir Gr").
+const DEBT_FUND_WORDS: [&str; 15] = [
+    "dbt",
     "liquid",
     "1d rate",
     "overnight",
@@ -140,7 +158,8 @@ fn has_word(name: &str, word: &str) -> bool {
 /// summary asks for it to be checked.
 fn guess_fund_classification(name: &str) -> IndianAssetTaxClassification {
     let listed = has_word(name, "etf") || name.contains("bees");
-    if NON_EQUITY_FUND_WORDS.iter().any(|w| has_word(name, w)) {
+    // "nasdaq" also inside run-together short names ("InvcEQQQNASDAQ100").
+    if name.contains("nasdaq") || NON_EQUITY_FUND_WORDS.iter().any(|w| has_word(name, w)) {
         if listed {
             IndianAssetTaxClassification::NonEquityEtf
         } else {
@@ -893,6 +912,37 @@ mod tests {
         );
         assert_eq!(guess("Sovereign Gold Bond 2.50% Aug 2028", "XNSE"), GoldSgb);
         assert_eq!(guess("Reliance Industries", "XNSE"), EquityListed);
+    }
+
+    #[test]
+    fn a_fund_isin_marks_a_yahoo_short_named_fund_as_a_fund() {
+        // Yahoo lists Indian funds by Morningstar id on BSE with short names.
+        let guess = |name: &str, isin: &str| {
+            let asset = Asset {
+                name: Some(name.to_string()),
+                instrument_type: Some(InstrumentType::Equity),
+                instrument_exchange_mic: Some("XBOM".to_string()),
+                metadata: Some(serde_json::json!({"identifiers": {"isin": isin}})),
+                ..Asset::default()
+            };
+            classify_asset_for_indian_tax(&asset)
+        };
+        use IndianAssetTaxClassification::*;
+        assert_eq!(
+            guess("Mirae Asset Large & Midcap Dir Gr", "INF769K01BI1"),
+            EquityMf
+        );
+        assert_eq!(guess("Axis Short Term Dir Gr", "INF846K01EI1"), DebtMf);
+        assert_eq!(
+            guess("Bandhan Bkg & PSU Dbt Dir Gr", "INF194K015G8"),
+            DebtMf
+        );
+        assert_eq!(
+            guess("Invesco Ind InvcEQQQNASDAQ100 ETFFoFDrGr", "INF205KA1585"),
+            NonEquityFund
+        );
+        // A share's ISIN (INE) changes nothing.
+        assert_eq!(guess("Reliance Industries", "INE002A01018"), EquityListed);
     }
 
     #[test]
