@@ -25,7 +25,7 @@ import {
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { findMappedActivityType } from "../utils/activity-type-mapping";
-import { ACTIVITY_SKIP } from "../utils/draft-utils";
+import { ACTIVITY_SKIP, isCorporateActionLabel } from "../utils/draft-utils";
 
 const SKIP_FIELD_VALUE = "__skip__";
 
@@ -151,20 +151,28 @@ function ActivityTypeDisplayCell({
     trimmedCsvType.length > 27 ? `${trimmedCsvType.substring(0, 27)}...` : trimmedCsvType;
   // Show subtype when it differs from the resolved activity type (provides context)
   const showSubtype = subtype && subtype.toUpperCase() !== trimmedCsvType;
+  // Corporate-action legs need no mapping: review pairs them into conversions.
+  const isAutoPaired = !appType && isCorporateActionLabel(trimmedCsvType);
 
   return (
     <div className="flex items-center gap-2">
       <div className="shrink-0">
         <span
           title={trimmedCsvType}
-          className={cn("truncate text-xs font-medium", !appType && "text-destructive")}
+          className={cn(
+            "truncate text-xs font-medium",
+            !appType && !isAutoPaired && "text-destructive",
+          )}
         >
           {displayValue}
         </span>
         {showSubtype && <span className="text-muted-foreground text-2xs ms-1">{subtype}</span>}
       </div>
       <span className="text-muted-foreground shrink-0">→</span>
-      <div className="ms-auto">
+      <div
+        className="ms-auto"
+        title={isAutoPaired ? t("activity:import.mapping.autoConversionHint") : undefined}
+      >
         {appType ? (
           <Badge
             variant={appType === ACTIVITY_SKIP ? "outline" : "secondary"}
@@ -200,8 +208,13 @@ function ActivityTypeDisplayCell({
             onValueChange={(newType) =>
               handleActivityTypeMapping(trimmedCsvType, newType as ActivityType)
             }
-            placeholder={t("activity:import.mapping.mapType")}
-            className={cn(MAPPING_TRIGGER_UNMAPPED_CLASS, "w-35")}
+            placeholder={
+              isAutoPaired
+                ? t("activity:import.mapping.autoConversion")
+                : t("activity:import.mapping.mapType")
+            }
+            aria-label={isAutoPaired ? t("activity:import.mapping.autoConversionHint") : undefined}
+            className={cn(!isAutoPaired && MAPPING_TRIGGER_UNMAPPED_CLASS, "w-35")}
             contentClassName="w-55"
           />
         )}

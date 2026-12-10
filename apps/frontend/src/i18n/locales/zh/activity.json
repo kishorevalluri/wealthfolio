@@ -984,6 +984,8 @@
       "skipped": "已跳过",
       "skip": "跳过",
       "mapType": "映射类型",
+      "autoConversion": "自动：转换",
+      "autoConversionHint": "审核时会与对应的交易（ISIN 变更或基金合并）配对，保留成本和买入日期。仅需为未配对的行映射类型。",
       "mapSymbol": "映射代码",
       "missingAccount": "缺少账户",
       "emptySymbol": "空代码",

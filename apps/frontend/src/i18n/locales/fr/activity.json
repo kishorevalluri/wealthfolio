@@ -1013,6 +1013,8 @@
       "skipped": "Ignoré",
       "skip": "IGNORER",
       "mapType": "Associer le type",
+      "autoConversion": "Auto : conversion",
+      "autoConversionHint": "Associé lors de la revue au mouvement correspondant (changement d'ISIN ou fusion de fonds) pour conserver le coût et les dates d'achat. N'associez un type qu'aux lignes restées seules.",
       "mapSymbol": "Associer le symbole",
       "missingAccount": "Compte manquant",
       "emptySymbol": "Symbole vide",

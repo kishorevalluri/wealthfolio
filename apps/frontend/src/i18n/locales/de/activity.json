@@ -993,6 +993,8 @@
       "skipped": "Übersprungen",
       "skip": "ÜBERSPRINGEN",
       "mapType": "Typ zuordnen",
+      "autoConversion": "Auto: Umwandlung",
+      "autoConversionHint": "Wird bei der Prüfung mit dem passenden Gegenstück (ISIN-Wechsel oder Fondsfusion) verbunden, damit Kosten und Kaufdaten erhalten bleiben. Ordnen Sie nur ungepaarten Zeilen einen Typ zu.",
       "mapSymbol": "Symbol zuordnen",
       "missingAccount": "Fehlendes Konto",
       "emptySymbol": "Leeres Symbol",

@@ -984,6 +984,8 @@
       "skipped": "건너뜀",
       "skip": "건너뛰기",
       "mapType": "유형 매핑",
+      "autoConversion": "자동: 전환",
+      "autoConversionHint": "검토 단계에서 짝이 되는 거래(ISIN 변경 또는 펀드 합병)와 연결되어 취득원가와 매수일이 이어집니다. 짝이 없는 행에만 유형을 매핑하세요.",
       "mapSymbol": "종목 코드 매핑",
       "missingAccount": "계좌 없음",
       "emptySymbol": "종목 코드 없음",

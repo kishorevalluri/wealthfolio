@@ -58,8 +58,13 @@ import {
   holdingsImportHasAssets,
 } from "./utils/asset-review-utils";
 import { autoMatchAccountMappings, collectCsvAccountValues } from "./utils/account-matching";
-import { ACTIVITY_SKIP, isFieldMapped, primaryHeader } from "./utils/draft-utils";
-import { findMappedActivityType, validateTickerSymbol } from "./utils/validation-utils";
+import {
+  ACTIVITY_SKIP,
+  isCorporateActionLabel,
+  isFieldMapped,
+  primaryHeader,
+} from "./utils/draft-utils";
+import { findMappedActivityType, symbolIsIdentified } from "./utils/validation-utils";
 import {
   activityTypeAllowedForImportProfile,
   getActivityImportProfileForImportContext,
@@ -189,6 +194,8 @@ function useStepValidation(
             });
 
             for (const value of uniqueValues) {
+              // Corporate-action legs are paired into conversions on review.
+              if (isCorporateActionLabel(value)) continue;
               const mappedType = findMappedActivityType(value, activityMappings) as string | null;
               if (
                 !mappedType ||
@@ -223,6 +230,9 @@ function useStepValidation(
                 .map((h) => headers.indexOf(h))
                 .filter((i) => i !== -1)
             : [];
+
+          const isinColumn = primaryHeader(mapping.fieldMappings[ImportFormat.ISIN]);
+          const isinHeaderIndex = isinColumn ? headers.indexOf(isinColumn) : -1;
 
           if (symbolHeaderIndex !== -1) {
             const symbolsNeedingResolution = new Set<string>();
@@ -259,11 +269,13 @@ function useStepValidation(
                 }
               }
 
+              const isin = isinHeaderIndex !== -1 ? row[isinHeaderIndex] : undefined;
+              if (symbolIsIdentified(symbol, isin)) return;
               symbolsNeedingResolution.add(symbol);
             });
 
             for (const symbol of symbolsNeedingResolution) {
-              if (!mapping.symbolMappings?.[symbol] && !validateTickerSymbol(symbol)) {
+              if (!mapping.symbolMappings?.[symbol]) {
                 return false;
               }
             }

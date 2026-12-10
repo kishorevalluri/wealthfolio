@@ -1013,6 +1013,8 @@
       "skipped": "Saltata",
       "skip": "SALTA",
       "mapType": "Associa tipo",
+      "autoConversion": "Auto: conversione",
+      "autoConversionHint": "Viene abbinato in revisione al movimento corrispondente (cambio di ISIN o fusione di fondi) per mantenere costo e date di acquisto. Associa un tipo solo alle righe non abbinate.",
       "mapSymbol": "Associa simbolo",
       "missingAccount": "Conto mancante",
       "emptySymbol": "Simbolo vuoto",

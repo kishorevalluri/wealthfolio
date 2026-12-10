@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { validateTickerSymbol } from "./validation-utils";
+import { symbolIsIdentified, validateTickerSymbol } from "./validation-utils";
 
 describe("validateTickerSymbol", () => {
   it("accepts supported ticker formats", () => {
@@ -24,5 +24,17 @@ describe("validateTickerSymbol", () => {
   it("rejects free text and whitespace", () => {
     expect(validateTickerSymbol("bad symbol")).toBe(false);
     expect(validateTickerSymbol("Some Company Inc.")).toBe(false);
+  });
+});
+
+describe("symbolIsIdentified", () => {
+  it("needs no symbol mapping for a fund named in full when the row has its ISIN", () => {
+    const scheme = "Axis Liquid Fund - Direct Growth";
+    expect(validateTickerSymbol(scheme)).toBe(false);
+    expect(symbolIsIdentified(scheme, "INF846K01CX4")).toBe(true);
+    expect(symbolIsIdentified(scheme, " inf846k01cx4 ")).toBe(true);
+    expect(symbolIsIdentified(scheme, "")).toBe(false);
+    expect(symbolIsIdentified(scheme, "NOT-AN-ISIN")).toBe(false);
+    expect(symbolIsIdentified("AAPL")).toBe(true);
   });
 });

@@ -1013,6 +1013,8 @@
       "skipped": "Ignorada",
       "skip": "IGNORAR",
       "mapType": "Mapear tipo",
+      "autoConversion": "Auto: conversão",
+      "autoConversionHint": "É emparelhado na revisão com o movimento correspondente (mudança de ISIN ou fusão de fundos) para manter o custo e as datas de compra. Mapeie um tipo apenas para linhas sem par.",
       "mapSymbol": "Mapear símbolo",
       "missingAccount": "Conta faltante",
       "emptySymbol": "Símbolo vazio",

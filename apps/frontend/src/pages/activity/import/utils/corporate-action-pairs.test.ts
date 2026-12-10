@@ -112,7 +112,7 @@ describe("CDSL corporate actions with an ISIN change", () => {
     expect(drafts[0].sourceGroupId).not.toBe(drafts[1].sourceGroupId);
   });
 
-  it("leaves bonuses, other days, other accounts and mapped rows alone", () => {
+  it("leaves bonuses, other days and other accounts alone", () => {
     const bonus = draftsFor([
       row("01-07-2026", "CORPORATE ACTION CREDIT", "EXAMPLE BANK LTD", "INE000B01015", "100"),
     ]);
@@ -125,16 +125,30 @@ describe("CDSL corporate actions with an ISIN change", () => {
       row("01-07-2026", "CORPORATE ACTION CREDIT", "EXAMPLE BANK LTD", "INE000B01023", "100", "2"),
     ]);
     expect(apart.every((d) => d.sourceGroupId === undefined)).toBe(true);
+  });
 
-    const mapped = draftsFor(
+  it("pairs legs the user mapped to a type, and keeps that type for an unpaired leg", () => {
+    const mappings = {
+      ...mapping.activityMappings,
+      [ActivityType.TRANSFER_IN]: ["CORPORATE ACTION CREDIT"],
+    };
+    const paired = draftsFor(
       [
         row("01-07-2026", "CORPORATE ACTION DEBIT", "EXAMPLE BANK LTD", "INE000B01015", "100"),
         row("01-07-2026", "CORPORATE ACTION CREDIT", "EXAMPLE BANK LTD", "INE000B01023", "100"),
       ],
-      { ...mapping.activityMappings, [ActivityType.TRANSFER_IN]: ["CORPORATE ACTION CREDIT"] },
+      mappings,
     );
-    expect(mapped[1].activityType).toBe(ActivityType.TRANSFER_IN);
-    expect(mapped.every((d) => d.sourceGroupId === undefined)).toBe(true);
+    expect(paired.map((d) => d.subtype)).toEqual([
+      ACTIVITY_SUBTYPES.CONVERSION_OUT,
+      ACTIVITY_SUBTYPES.CONVERSION_IN,
+    ]);
+    const alone = draftsFor(
+      [row("01-07-2026", "CORPORATE ACTION CREDIT", "EXAMPLE BANK LTD", "INE000B01023", "100")],
+      mappings,
+    );
+    expect(alone[0].activityType).toBe(ActivityType.TRANSFER_IN);
+    expect(alone[0].sourceGroupId).toBeUndefined();
   });
 
   it("does not guess for a demerger that credits two companies", () => {
@@ -218,5 +232,127 @@ describe("CDSL bonus credits", () => {
     expect(leaving.subtype).toBe(ACTIVITY_SUBTYPES.CONVERSION_OUT);
     expect(arriving.subtype).toBe(ACTIVITY_SUBTYPES.CONVERSION_IN);
     expect(bonus.activityType).toBe(ActivityType.BUY);
+  });
+});
+
+// Columns as the CAMS / KFintech CAS parser writes them (synthetic data only).
+describe("Mutual fund scheme mergers in a CAMS / KFintech CAS", () => {
+  const casHeaders = [
+    "Date",
+    "Transaction Description",
+    "Scheme Name",
+    "ISIN",
+    "Units",
+    "NAV",
+    "Amount",
+    "Folio No",
+    "Comment",
+  ];
+  const casMapping = {
+    fieldMappings: {
+      [ImportFormat.DATE]: "Date",
+      [ImportFormat.ACTIVITY_TYPE]: "Transaction Description",
+      [ImportFormat.SYMBOL]: "Scheme Name",
+      [ImportFormat.ISIN]: "ISIN",
+      [ImportFormat.QUANTITY]: "Units",
+      [ImportFormat.UNIT_PRICE]: "NAV",
+      [ImportFormat.AMOUNT]: "Amount",
+      [ImportFormat.ACCOUNT]: "Folio No",
+      [ImportFormat.COMMENT]: "Comment",
+    },
+    activityMappings: {
+      [ActivityType.BUY]: ["PURCHASE", "SWITCH IN", "REINVESTMENT"],
+      [ActivityType.SELL]: ["REDEMPTION", "SWITCH OUT"],
+    } as Record<string, string[]>,
+    symbolMappings: {},
+    accountMappings: { "1000001/01": "acc-1" },
+  };
+  const leg = (
+    label: string,
+    scheme: string,
+    isin: string,
+    units: string,
+    nav: string,
+    amount: string,
+  ) => ["01-Jun-2018", label, scheme, isin, units, nav, amount, "1000001/01", `CAS: ${label}`];
+  const casDrafts = (rows: string[][], activityMappings = casMapping.activityMappings) =>
+    createDraftActivities(
+      rows,
+      casHeaders,
+      { ...casMapping, activityMappings },
+      { ...parseConfig, dateFormat: "auto" },
+      "acc-1",
+      new Set(["acc-1"]),
+    );
+
+  it("turns a merger's switch-out and switch-in into one conversion", () => {
+    const drafts = casDrafts([
+      leg(
+        "CORPORATE ACTION CREDIT",
+        "Example Hybrid Fund - Direct - Growth",
+        "INF000K01AA1",
+        "777.851",
+        "52.914",
+        "41159.21",
+      ),
+      leg(
+        "CORPORATE ACTION DEBIT",
+        "Example Balanced Fund - Direct - Growth",
+        "INF000K01BB9",
+        "266.532",
+        "154.425",
+        "41159.21",
+      ),
+    ]);
+    expect(drafts.map((d) => [d.activityType, d.subtype])).toEqual([
+      [ActivityType.ADJUSTMENT, ACTIVITY_SUBTYPES.CONVERSION_IN],
+      [ActivityType.ADJUSTMENT, ACTIVITY_SUBTYPES.CONVERSION_OUT],
+    ]);
+    expect(drafts[0].sourceGroupId).toBe(drafts[1].sourceGroupId);
+    // No price: the conversion carries the old units' cost, not the merger NAV.
+    expect(drafts[0].unitPrice).toBeUndefined();
+    expect(drafts.every((d) => d.status !== "error")).toBe(true);
+  });
+
+  it("pairs by value when one fund house merges several schemes the same day", () => {
+    const drafts = casDrafts(
+      [
+        leg(
+          "CORPORATE ACTION DEBIT",
+          "Example Balanced Fund",
+          "INF000K01BB9",
+          "266.532",
+          "154.425",
+          "41159.21",
+        ),
+        leg("CORPORATE ACTION DEBIT", "Example Growth Fund", "INF000K01CC7", "100", "50", "5000"),
+        leg(
+          "CORPORATE ACTION CREDIT",
+          "Example Large Cap Fund",
+          "INF000K01DD5",
+          "200",
+          "25",
+          "5000",
+        ),
+        leg(
+          "CORPORATE ACTION CREDIT",
+          "Example Hybrid Fund",
+          "INF000K01AA1",
+          "777.851",
+          "52.914",
+          "41159.21",
+        ),
+      ],
+      // A mapping saved before mergers were paired doesn't turn them into trades.
+      {
+        ...casMapping.activityMappings,
+        [ActivityType.SELL]: ["REDEMPTION", "SWITCH OUT", "CORPORATE ACTION DEBIT"],
+        [ActivityType.BUY]: ["PURCHASE", "CORPORATE ACTION CREDIT"],
+      },
+    );
+    expect(drafts.every((d) => d.activityType === ActivityType.ADJUSTMENT)).toBe(true);
+    expect(drafts[0].sourceGroupId).toBe(drafts[3].sourceGroupId);
+    expect(drafts[1].sourceGroupId).toBe(drafts[2].sourceGroupId);
+    expect(drafts[0].sourceGroupId).not.toBe(drafts[1].sourceGroupId);
   });
 });
