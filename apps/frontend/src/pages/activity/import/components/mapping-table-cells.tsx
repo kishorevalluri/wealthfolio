@@ -133,6 +133,8 @@ interface ActivityTypeDisplayCellProps {
   csvType: string;
   appType: string | null;
   subtype?: string;
+  /** The row has an ISIN, which corporate-action pairing needs. */
+  hasIsin?: boolean;
   allowedActivityTypes?: readonly ActivityType[];
   getActivityTypeLabel?: (activityType: ActivityType) => string;
   handleActivityTypeMapping: (csvActivity: string, activityType: string) => void;
@@ -141,6 +143,7 @@ function ActivityTypeDisplayCell({
   csvType,
   appType,
   subtype,
+  hasIsin = false,
   allowedActivityTypes,
   getActivityTypeLabel = (activityType) => activityType,
   handleActivityTypeMapping,
@@ -152,7 +155,7 @@ function ActivityTypeDisplayCell({
   // Show subtype when it differs from the resolved activity type (provides context)
   const showSubtype = subtype && subtype.toUpperCase() !== trimmedCsvType;
   // Corporate-action legs need no mapping: review pairs them into conversions.
-  const isAutoPaired = !appType && isCorporateActionLabel(trimmedCsvType);
+  const isAutoPaired = !appType && hasIsin && isCorporateActionLabel(trimmedCsvType);
 
   return (
     <div className="flex items-center gap-2">
@@ -445,6 +448,7 @@ export function MappingCell({
         csvType={value}
         appType={appType}
         subtype={subtype}
+        hasIsin={!!getMappedValue(row, ImportFormat.ISIN)?.trim()}
         allowedActivityTypes={allowedActivityTypes}
         getActivityTypeLabel={getActivityTypeLabel}
         handleActivityTypeMapping={handleActivityTypeMapping}

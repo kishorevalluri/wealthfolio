@@ -180,6 +180,9 @@ function useStepValidation(
             ? activityTypeMapping
             : [activityTypeMapping];
           const atIndices = atHeaders.map((h) => headers.indexOf(h)).filter((i) => i !== -1);
+          // Corporate-action legs pair by ISIN, so they need no type only
+          // when an ISIN column is mapped.
+          const isinMapped = isFieldMapped(mapping.fieldMappings[ImportFormat.ISIN], headers);
 
           if (atIndices.length > 0) {
             const uniqueValues = new Set<string>();
@@ -195,7 +198,7 @@ function useStepValidation(
 
             for (const value of uniqueValues) {
               // Corporate-action legs are paired into conversions on review.
-              if (isCorporateActionLabel(value)) continue;
+              if (isinMapped && isCorporateActionLabel(value)) continue;
               const mappedType = findMappedActivityType(value, activityMappings) as string | null;
               if (
                 !mappedType ||
@@ -231,8 +234,13 @@ function useStepValidation(
                 .filter((i) => i !== -1)
             : [];
 
-          const isinColumn = primaryHeader(mapping.fieldMappings[ImportFormat.ISIN]);
-          const isinHeaderIndex = isinColumn ? headers.indexOf(isinColumn) : -1;
+          // Every ISIN column, in order, as the mapping step reads them.
+          const isinMapping = mapping.fieldMappings[ImportFormat.ISIN];
+          const isinCols = isinMapping
+            ? (Array.isArray(isinMapping) ? isinMapping : [isinMapping])
+                .map((h) => headers.indexOf(h))
+                .filter((i) => i !== -1)
+            : [];
 
           if (symbolHeaderIndex !== -1) {
             const symbolsNeedingResolution = new Set<string>();
@@ -269,7 +277,7 @@ function useStepValidation(
                 }
               }
 
-              const isin = isinHeaderIndex !== -1 ? row[isinHeaderIndex] : undefined;
+              const isin = isinCols.map((idx) => row[idx]?.trim()).find(Boolean);
               if (symbolIsIdentified(symbol, isin)) return;
               symbolsNeedingResolution.add(symbol);
             });

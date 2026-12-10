@@ -1049,8 +1049,9 @@ function indianIssuerCode(isin: string | undefined): string | undefined {
  * and a credit of the same issuer pair first, by value when the issuer has
  * several on that day (one fund house merging several schemes at once); if
  * exactly one debit and one credit are then left, they pair too (a merger
- * into another company). A type the user mapped for these labels applies only
- * to rows left unpaired. Rows left over (a buyback or redemption debit, a
+ * into another company) unless the user mapped a type for either row. A type
+ * the user mapped for these labels otherwise applies only to rows left
+ * unpaired. Rows left over (a buyback or redemption debit, a
  * demerger credit) stay as they are, except an unmapped credit the statement
  * calls a bonus, which becomes a buy at a price of 0.
  */
@@ -1060,15 +1061,19 @@ export function pairCorporateActionConversions(
   accountTypeById?: Map<string, string>,
 ): DraftActivity[] {
   const label = (draft: DraftActivity) => rawTypeOf(draft)?.trim().toUpperCase();
-  // The value moved, in paise, from the amount or else units × price.
+  // The value moved, from the amount or else units × price.
   const valueOf = (draft: DraftActivity): number | undefined => {
     const amount = Number(draft.amount);
     const value =
       Number.isFinite(amount) && amount > 0
         ? amount
         : Number(draft.quantity) * Number(draft.unitPrice);
-    return Number.isFinite(value) && value > 0 ? Math.round(value * 100) : undefined;
+    return Number.isFinite(value) && value > 0 ? value : undefined;
   };
+  // Legs of one merger agree to within rounding: units are rounded to three
+  // decimals and amounts to paise, so allow a paisa or 0.01% of the value.
+  const sameValue = (a: number | undefined, b: number | undefined) =>
+    a !== undefined && b !== undefined && Math.abs(a - b) <= Math.max(0.01, a * 0.0001);
   const groups = new Map<string, { debits: number[]; credits: number[] }>();
   drafts.forEach((draft, index) => {
     if (draft.status === "skipped" || !draft.isin) return;
@@ -1105,18 +1110,27 @@ export function pairCorporateActionConversions(
         // when no other debit has that value.
         const value = valueOf(drafts[debit]);
         if (value === undefined) continue;
-        const sameValue = sameIssuer.filter((other) => valueOf(drafts[other]) === value);
-        const debitsOfValue = debitsOfIssuer.filter((other) => valueOf(drafts[other]) === value);
-        if (sameValue.length === 1 && debitsOfValue.length === 1) credit = sameValue[0];
+        const creditsOfValue = sameIssuer.filter((other) =>
+          sameValue(valueOf(drafts[other]), value),
+        );
+        const debitsOfValue = debitsOfIssuer.filter((other) =>
+          sameValue(valueOf(drafts[other]), value),
+        );
+        if (creditsOfValue.length === 1 && debitsOfValue.length === 1) credit = creditsOfValue[0];
       }
       if (credit === undefined) continue;
       pairs.push([debit, credit]);
       openDebits.splice(openDebits.indexOf(debit), 1);
       openCredits.splice(openCredits.indexOf(credit), 1);
     }
+    // The cross-issuer fallback has no issuer to go on, so a type the user
+    // mapped keeps the row out of it (a buyback debit mapped to SELL next to
+    // a demerger credit is no merger).
     if (
       openDebits.length === 1 &&
       openCredits.length === 1 &&
+      !drafts[openDebits[0]].activityType &&
+      !drafts[openCredits[0]].activityType &&
       isinOf(openDebits[0]) !== isinOf(openCredits[0])
     ) {
       pairs.push([openDebits[0], openCredits[0]]);

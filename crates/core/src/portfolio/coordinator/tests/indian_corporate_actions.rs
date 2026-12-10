@@ -387,3 +387,85 @@ async fn a_merger_before_the_cutoff_uses_the_new_schemes_nav() {
         .expect("merged units sold");
     assert_eq!(merged.deemed_cost, dec!(18000));
 }
+
+/// A chain: A's ISIN changes in 2019 (A2, which did not exist on 31 Jan
+/// 2018), and A2 is amalgamated into B in 2022 at 1 B for 2 A2. The B units
+/// still stand for A's 2017 shares, so A's 31 Jan 2018 price grandfathers
+/// them: ₹1,400 an A, ₹2,800 a B. A2 has no value of its own.
+#[tokio::test]
+async fn a_chain_of_conversions_goes_back_to_the_asset_held_on_31_jan_2018() {
+    let chain = r#"
+id: IN-CA-04
+title: ISIN change, then amalgamation
+policy: { base_currency: INR, timezone: Asia/Kolkata, as_of: 2025-06-30 }
+accounts:
+  - { id: demat, name: Demat, currency: INR }
+assets:
+  - { id: a, quote_ccy: INR }
+  - { id: a2, quote_ccy: INR }
+  - { id: b, quote_ccy: INR }
+activities:
+  - { id: dep, account: demat, type: DEPOSIT, date: 2017-05-31, amount: 100000 }
+  - { id: buy, account: demat, type: BUY, date: 2017-06-01, asset: a, quantity: 100, unit_price: 1000, amount: 100000 }
+  - { id: isin-out, account: demat, type: ADJUSTMENT, subtype: CONVERSION_OUT, date: 2019-03-01, asset: a, quantity: 100, source_group_id: isin }
+  - { id: isin-in, account: demat, type: ADJUSTMENT, subtype: CONVERSION_IN, date: 2019-03-01, asset: a2, quantity: 100, source_group_id: isin }
+  - { id: out, account: demat, type: ADJUSTMENT, subtype: CONVERSION_OUT, date: 2022-03-01, asset: a2, quantity: 100, source_group_id: merger }
+  - { id: in, account: demat, type: ADJUSTMENT, subtype: CONVERSION_IN, date: 2022-03-01, asset: b, quantity: 50, source_group_id: merger }
+  - { id: sell, account: demat, type: SELL, date: 2025-06-02, asset: b, quantity: 50, unit_price: 6000, amount: 300000 }
+quotes:
+  - { asset: a, day: 2017-06-01, close: 1000 }
+  - { asset: a2, day: 2019-03-01, close: 1200 }
+  - { asset: b, day: 2022-03-01, close: 5000 }
+  - { asset: b, day: 2025-06-02, close: 6000 }
+"#;
+    let summary = tax_year(chain, &[("a", dec!(1400)), ("b", dec!(9999))], 2025).await;
+    assert_eq!(summary.calculations.len(), 1, "{:#?}", summary.calculations);
+    let sale = &summary.calculations[0];
+    assert_eq!(sale.acquisition_date, date(2017, 6, 1));
+    assert_eq!(sale.actual_cost, dec!(100000));
+    // max(1,00,000, min(2,800 x 50, 3,00,000))
+    assert_eq!(sale.deemed_cost, dec!(140000));
+    assert!(
+        summary.warnings.iter().all(|w| !w.contains("31 Jan")),
+        "{:?}",
+        summary.warnings
+    );
+}
+
+/// Merged units moved to another folio keep the old scheme's NAV.
+#[tokio::test]
+async fn merged_units_moved_to_another_folio_keep_the_old_schemes_nav() {
+    let moved = FUND_MERGER
+        .replace(
+            "  - { id: folio, name: Folio, currency: INR }",
+            "  - { id: folio, name: Folio, currency: INR }\n  - { id: folio2, name: Folio 2, currency: INR }",
+        )
+        .replace(
+            "  - { id: sell, account: folio, type: SELL, date: 2025-06-02, asset: hybrid, quantity: 400, unit_price: 120, amount: 48000 }",
+            "  - { id: move-out, account: folio, type: TRANSFER_OUT, date: 2020-01-10, asset: hybrid, quantity: 400, unit_price: 60, amount: 24000, source_group_id: move }\n  - { id: move-in, account: folio2, type: TRANSFER_IN, date: 2020-01-10, asset: hybrid, quantity: 400, unit_price: 60, amount: 24000, source_group_id: move }\n  - { id: sell, account: folio2, type: SELL, date: 2025-06-02, asset: hybrid, quantity: 400, unit_price: 120, amount: 48000 }",
+        )
+        .replace(
+            "  - { asset: hybrid, day: 2025-06-02, close: 120 }",
+            "  - { asset: hybrid, day: 2020-01-10, close: 60 }\n  - { asset: hybrid, day: 2025-06-02, close: 120 }",
+        );
+    let summary = tax_year(
+        &moved,
+        &[("balanced", dec!(160)), ("hybrid", dec!(50))],
+        2025,
+    )
+    .await;
+    assert_eq!(summary.calculations.len(), 2, "{:#?}", summary.calculations);
+    let merged = summary
+        .calculations
+        .iter()
+        .find(|c| c.quantity == dec!(300))
+        .expect("merged units sold");
+    assert_eq!(merged.acquisition_date, date(2017, 9, 11));
+    assert_eq!(merged.deemed_cost, dec!(16000));
+    let own = summary
+        .calculations
+        .iter()
+        .find(|c| c.quantity == dec!(100))
+        .expect("own units sold");
+    assert_eq!(own.deemed_cost, dec!(5000));
+}

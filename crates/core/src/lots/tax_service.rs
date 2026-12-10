@@ -13,7 +13,7 @@ use super::{
 use crate::activities::{
     is_conversion_row, spin_off_cost_share, Activity, ActivityServiceTrait,
     ConversionPairResolution, ACTIVITY_SUBTYPE_BUYBACK, ACTIVITY_TYPE_SPLIT,
-    ACTIVITY_TYPE_TRANSFER_OUT,
+    ACTIVITY_TYPE_TRANSFER_IN, ACTIVITY_TYPE_TRANSFER_OUT,
 };
 use crate::assets::{Asset, AssetServiceTrait, InstrumentType};
 use crate::errors::{Result, ValidationError};
@@ -179,6 +179,18 @@ pub fn extract_fmv_2018(asset: &Asset) -> Option<Decimal> {
 /// leaving units over its arriving units, less the old asset's splits after
 /// 31 Jan 2018. A conversion on or before 31 Jan 2018 is left out: the new
 /// asset existed then, and its own value applies. Spin-offs are left out too.
+///
+/// The value follows the lot, not the asset it left:
+/// - a chain of conversions (an ISIN change, then a merger) goes back to the
+///   asset that held the units on 31 Jan 2018. The old lot is the one the
+///   conversion's leaving account held in the old asset with the same
+///   purchase date; when that lot was itself carried in, its value is used.
+/// - a carried lot moved to another account (TRANSFER_IN) keeps its value,
+///   found the same way in the transfer's source account.
+///
+/// Only posted activities count. Pass every account's activities and lots, so
+/// a conversion or transfer in an account outside the summary is still seen.
+/// Days are Indian (Asia/Kolkata): the 31 Jan 2018 cutoff is an Indian date.
 pub fn merger_lot_fmv_2018(
     activities: &[Activity],
     lots: &[LotRecord],
@@ -190,8 +202,16 @@ pub fn merger_lot_fmv_2018(
     let Some(cutoff) = NaiveDate::from_ymd_opt(2018, 1, 31) else {
         return HashMap::new();
     };
-    let resolution = ConversionPairResolution::from_activities(activities, timezone);
-    let mut per_conversion: HashMap<&str, LotFmv2018> = HashMap::new();
+    let posted: Vec<Activity> = activities
+        .iter()
+        .filter(|a| a.is_posted())
+        .cloned()
+        .collect();
+    let resolution = ConversionPairResolution::from_activities(&posted, timezone);
+
+    // Arriving activity id -> where its units came from and how many old
+    // units each new unit stands for.
+    let mut conversions: HashMap<String, CarriedFrom> = HashMap::new();
     for pair in resolution.pairs() {
         let (leaving, arriving) = (&pair.leaving, &pair.arriving);
         if spin_off_cost_share(leaving).is_some() {
@@ -208,7 +228,7 @@ pub fn merger_lot_fmv_2018(
         if day <= cutoff || out_qty.is_zero() || in_qty.is_zero() {
             continue;
         }
-        let splits: Decimal = activities
+        let splits: Decimal = posted
             .iter()
             .filter(|a| {
                 a.account_id == leaving.account_id
@@ -227,22 +247,151 @@ pub fn merger_lot_fmv_2018(
                     .filter(|r| !r.is_zero())
             })
             .product();
-        per_conversion.insert(
-            arriving.id.as_str(),
-            LotFmv2018 {
-                fmv_per_unit: asset_fmv_2018
-                    .get(from_asset)
-                    .map(|fmv| *fmv * out_qty / in_qty / splits),
-                source_asset_id: from_asset.to_string(),
+        conversions.insert(
+            arriving.id.clone(),
+            CarriedFrom {
+                account_id: Some(leaving.account_id.clone()),
+                asset_id: from_asset.to_string(),
+                ratio: Some((out_qty, in_qty * splits)),
             },
         );
     }
+    // Moves into an account: the source account when the pair is known.
+    for arriving in posted
+        .iter()
+        .filter(|a| a.effective_type().trim() == ACTIVITY_TYPE_TRANSFER_IN)
+    {
+        let (Some(asset_id), false) = (arriving.asset_id.as_deref(), arriving.quantity.is_none())
+        else {
+            continue;
+        };
+        let source_account = arriving.source_group_id.as_deref().and_then(|group| {
+            posted
+                .iter()
+                .find(|a| {
+                    a.source_group_id.as_deref() == Some(group)
+                        && a.effective_type().trim() == ACTIVITY_TYPE_TRANSFER_OUT
+                        && a.asset_id.as_deref() == Some(asset_id)
+                })
+                .map(|a| a.account_id.clone())
+        });
+        conversions.insert(
+            arriving.id.clone(),
+            CarriedFrom {
+                account_id: source_account,
+                asset_id: asset_id.to_string(),
+                ratio: None,
+            },
+        );
+    }
+
+    let open_day =
+        |lot: &LotRecord| NaiveDate::parse_from_str(lot.open_date.get(..10)?, "%Y-%m-%d").ok();
+    let resolver = CarriedResolver {
+        conversions: &conversions,
+        lots,
+        asset_fmv_2018,
+        cutoff,
+        open_day: &open_day,
+    };
+    let mut memo: HashMap<&str, Option<LotFmv2018>> = HashMap::new();
     lots.iter()
         .filter_map(|lot| {
-            let carried = per_conversion.get(lot.open_activity_id.as_deref()?)?;
-            Some((lot.id.clone(), carried.clone()))
+            let carried = resolver.resolve(lot, &mut memo, 0)?;
+            Some((lot.id.clone(), carried))
         })
         .collect()
+}
+
+/// Where the units of a lot opened by a conversion or a move came from.
+struct CarriedFrom {
+    /// The account that gave up the units; `None` when a move's source is
+    /// not known (any other account is searched).
+    account_id: Option<String>,
+    asset_id: String,
+    /// Old units per new unit for a conversion, as numerator and denominator
+    /// (dividing last keeps ₹160 x 100 / 300 x 300 at ₹16,000); `None` for a
+    /// move (1 to 1, and the asset's own value is no fallback: the units did
+    /// not change).
+    ratio: Option<(Decimal, Decimal)>,
+}
+
+struct CarriedResolver<'a, F: Fn(&LotRecord) -> Option<NaiveDate>> {
+    conversions: &'a HashMap<String, CarriedFrom>,
+    lots: &'a [LotRecord],
+    asset_fmv_2018: &'a HashMap<String, Decimal>,
+    cutoff: NaiveDate,
+    open_day: &'a F,
+}
+
+impl<'a, F: Fn(&LotRecord) -> Option<NaiveDate>> CarriedResolver<'a, F> {
+    /// The carried 31 Jan 2018 value of `lot`, or `None` when its asset's own
+    /// value applies.
+    fn resolve(
+        &self,
+        lot: &'a LotRecord,
+        memo: &mut HashMap<&'a str, Option<LotFmv2018>>,
+        depth: usize,
+    ) -> Option<LotFmv2018> {
+        if let Some(known) = memo.get(lot.id.as_str()) {
+            return known.clone();
+        }
+        // Each step goes to an earlier lot; the bound only guards bad data.
+        if depth > 32 {
+            return None;
+        }
+        memo.insert(lot.id.as_str(), None);
+        let result = self.compute(lot, memo, depth);
+        memo.insert(lot.id.as_str(), result.clone());
+        result
+    }
+
+    fn compute(
+        &self,
+        lot: &'a LotRecord,
+        memo: &mut HashMap<&'a str, Option<LotFmv2018>>,
+        depth: usize,
+    ) -> Option<LotFmv2018> {
+        let from = self.conversions.get(lot.open_activity_id.as_deref()?)?;
+        let day = (self.open_day)(lot);
+        // The lots the units left: same purchase date, in the old asset.
+        let mut sources = self.lots.iter().filter(|other| {
+            other.id != lot.id
+                && other.asset_id == from.asset_id
+                && match &from.account_id {
+                    Some(account) => &other.account_id == account,
+                    None => other.account_id != lot.account_id,
+                }
+                && (self.open_day)(other) == day
+        });
+        let carried: Vec<Option<LotFmv2018>> = match day {
+            Some(day) if day <= self.cutoff => sources
+                .by_ref()
+                .map(|other| self.resolve(other, memo, depth + 1))
+                .collect(),
+            _ => Vec::new(),
+        };
+        // Only when every matching old lot agrees: a mix leaves it unknown.
+        let inherited = match carried.split_first() {
+            Some((first @ Some(_), rest)) if rest.iter().all(|c| c == first) => first.clone(),
+            _ => None,
+        };
+        match (inherited, from.ratio) {
+            (Some(prev), Some(ratio)) => Some(LotFmv2018 {
+                fmv_per_unit: prev.fmv_per_unit.map(|fmv| fmv * ratio.0 / ratio.1),
+                source_asset_id: prev.source_asset_id,
+            }),
+            (Some(prev), None) => Some(prev),
+            (None, Some(ratio)) => Some(LotFmv2018 {
+                fmv_per_unit: self
+                    .asset_fmv_2018
+                    .get(&from.asset_id)
+                    .map(|fmv| *fmv * ratio.0 / ratio.1),
+                source_asset_id: from.asset_id.clone(),
+            }),
+            (None, None) => None,
+        }
+    }
 }
 
 /// Computes Indian Tax Summary for the specified accounts and financial year.
@@ -449,7 +598,13 @@ pub async fn compute_indian_tax_summary(
     }
 
     let activities = activity_service.get_activities_by_account_ids(account_ids)?;
-    let lot_fmv_2018 = merger_lot_fmv_2018(&activities, &all_lots, &asset_fmv_2018);
+    // Every account: a merger or a move before the units reached these
+    // accounts still decides their 31 Jan 2018 value.
+    let lot_fmv_2018 = merger_lot_fmv_2018(
+        &activity_service.get_activities()?,
+        &all_lots,
+        &asset_fmv_2018,
+    );
 
     // Section 74: a loss is carried forward for eight years. Work through the
     // earlier years in order, so each year's unabsorbed loss reaches this one.
