@@ -56,7 +56,9 @@ pub use cash_balances::{
     ActivityCashBalance, CashLedgerActivity,
 };
 pub use compiler::{ActivityCompiler, DefaultActivityCompiler};
-pub use conversion_pairs::{is_conversion_row, ConversionPair, ConversionPairResolution};
+pub use conversion_pairs::{
+    is_conversion_row, spin_off_cost_share, ConversionPair, ConversionPairResolution,
+};
 pub use csv_parser::{parse_csv, ParseConfig, ParseError, ParsedCsvResult};
 pub use idempotency::{
     compute_activity_idempotency_key, compute_idempotency_key, generate_manual_idempotency_key,
