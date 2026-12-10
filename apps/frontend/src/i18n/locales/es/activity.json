@@ -1013,6 +1013,8 @@
       "skipped": "Omitida",
       "skip": "OMITIR",
       "mapType": "Asignar tipo",
+      "autoConversion": "Auto: conversión",
+      "autoConversionHint": "Se empareja en la revisión con el movimiento correspondiente (cambio de ISIN o fusión de fondos) para conservar el coste y las fechas de compra. Asigne un tipo solo a las filas sin pareja.",
       "mapSymbol": "Asignar símbolo",
       "missingAccount": "Cuenta faltante",
       "emptySymbol": "Símbolo vacío",

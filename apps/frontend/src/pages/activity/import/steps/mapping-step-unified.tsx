@@ -32,8 +32,8 @@ import {
 import { TemplatePicker } from "../components/template-picker";
 import { computeFieldMappings, useImportMapping } from "../hooks/use-import-mapping";
 import { autoMatchAccountMappings, collectCsvAccountValues } from "../utils/account-matching";
-import { ACTIVITY_SKIP, isFieldMapped } from "../utils/draft-utils";
-import { validateTickerSymbol, findMappedActivityType } from "../utils/validation-utils";
+import { ACTIVITY_SKIP, isCorporateActionLabel, isFieldMapped } from "../utils/draft-utils";
+import { symbolIsIdentified, findMappedActivityType } from "../utils/validation-utils";
 import {
   createDefaultActivityMapping,
   createDefaultParseConfig,
@@ -270,7 +270,7 @@ export function MappingStepUnified() {
       }
 
       needed.add(symbol);
-      if (!validateTickerSymbol(symbol)) invalid.add(symbol);
+      if (!symbolIsIdentified(symbol, getMappedValue(row, ImportFormat.ISIN))) invalid.add(symbol);
     });
 
     return {
@@ -373,7 +373,9 @@ export function MappingStepUnified() {
 
   // Count unmapped items
   const activitiesToMapCount = useMemo(() => {
-    return distinctActivityTypes.filter((activity) => !activity.appType).length;
+    return distinctActivityTypes.filter(
+      (activity) => !activity.appType && !isCorporateActionLabel(activity.csvType),
+    ).length;
   }, [distinctActivityTypes]);
 
   const accountsToMapCount = useMemo(() => {
@@ -441,7 +443,12 @@ export function MappingStepUnified() {
       if (appType && !shouldResolveImportAsset(appType, csvSubtype, symbol)) {
         return;
       }
-      if (validateTickerSymbol(symbol) || localMapping.symbolMappings?.[symbol]) return;
+      if (
+        symbolIsIdentified(symbol, getMappedValue(row, ImportFormat.ISIN)) ||
+        localMapping.symbolMappings?.[symbol]
+      ) {
+        return;
+      }
       unresolved.add(symbol);
     });
     return unresolved.size;
@@ -515,9 +522,9 @@ export function MappingStepUnified() {
     const rowsNeedingMapping = new Set<CsvRowData>();
     const processedRows = new Set<CsvRowData>();
 
-    distinctActivityTypes.forEach(({ row, appType }) => {
+    distinctActivityTypes.forEach(({ row, appType, csvType }) => {
       processedRows.add(row);
-      if (!appType) {
+      if (!appType && !isCorporateActionLabel(csvType)) {
         rowsNeedingMapping.add(row);
       }
     });

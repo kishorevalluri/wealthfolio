@@ -818,6 +818,8 @@
       "ignore": "تجاهل",
       "mapSymbol": "تعيين الرمز",
       "mapType": "تعيين النوع",
+      "autoConversion": "تلقائي: تحويل",
+      "autoConversionHint": "يُقرن عند المراجعة بالحركة المقابلة (تغيير رمز ISIN أو دمج صناديق) للاحتفاظ بالتكلفة وتواريخ الشراء. عيّن نوعًا فقط للصفوف غير المقترنة.",
       "mappedCount": "تم ربط {{mapped}} من {{total}}",
       "missingAccount": "حساب مفقود",
       "missingAccountRows_few": "{{count}} صفوف بلا حساب",

@@ -984,6 +984,8 @@
       "skipped": "スキップ済み",
       "skip": "スキップ",
       "mapType": "タイプをマッピング",
+      "autoConversion": "自動: 転換",
+      "autoConversionHint": "確認時に対応する取引（ISIN変更またはファンド合併）と組み合わされ、取得費と購入日が引き継がれます。対応のない行のみタイプをマッピングしてください。",
       "mapSymbol": "銘柄をマッピング",
       "missingAccount": "口座が未設定",
       "emptySymbol": "銘柄が空",

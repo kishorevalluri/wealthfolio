@@ -1015,6 +1015,17 @@ export function createDraftActivities(
 export const CORPORATE_ACTION_CREDIT_LABEL = "CORPORATE ACTION CREDIT";
 export const CORPORATE_ACTION_DEBIT_LABEL = "CORPORATE ACTION DEBIT";
 
+/**
+ * Whether a raw activity label is a corporate-action leg (a depository's
+ * ISIN-change debit or credit, or a mutual fund merger's switch-out or
+ * switch-in). The review step pairs these into conversions, so they need no
+ * type mapping; a type mapped for one only applies when it stays unpaired.
+ */
+export function isCorporateActionLabel(value: string | undefined): boolean {
+  const label = value?.trim().toUpperCase();
+  return label === CORPORATE_ACTION_DEBIT_LABEL || label === CORPORATE_ACTION_CREDIT_LABEL;
+}
+
 /** Issuer part of an Indian ISIN (country, issuer type and issuer code). */
 function indianIssuerCode(isin: string | undefined): string | undefined {
   const value = isin?.trim().toUpperCase();
@@ -1030,11 +1041,17 @@ function indianIssuerCode(isin: string | undefined): string | undefined {
  * CONVERSION_IN, sharing a group id), which carries cost and date to the new
  * ISIN.
  *
+ * A mutual fund CAS shows a scheme merger the same way: a switch-out of the
+ * merged scheme and a switch-in of the surviving one, for the same value.
+ * That is not a sale (Section 47(xviii)): cost and purchase dates carry over.
+ *
  * Rows pair only within one account and day, for different ISINs. A debit
- * and a credit of the same issuer pair first; if exactly one debit and one
- * credit are then left, they pair too (a merger into another company). Rows
- * the user mapped to a type, and anything left over (a buyback or redemption
- * debit, a demerger credit), stay as they are, except a credit the statement
+ * and a credit of the same issuer pair first, by value when the issuer has
+ * several on that day (one fund house merging several schemes at once); if
+ * exactly one debit and one credit are then left, they pair too (a merger
+ * into another company). A type the user mapped for these labels applies only
+ * to rows left unpaired. Rows left over (a buyback or redemption debit, a
+ * demerger credit) stay as they are, except an unmapped credit the statement
  * calls a bonus, which becomes a buy at a price of 0.
  */
 export function pairCorporateActionConversions(
@@ -1043,9 +1060,18 @@ export function pairCorporateActionConversions(
   accountTypeById?: Map<string, string>,
 ): DraftActivity[] {
   const label = (draft: DraftActivity) => rawTypeOf(draft)?.trim().toUpperCase();
+  // The value moved, in paise, from the amount or else units × price.
+  const valueOf = (draft: DraftActivity): number | undefined => {
+    const amount = Number(draft.amount);
+    const value =
+      Number.isFinite(amount) && amount > 0
+        ? amount
+        : Number(draft.quantity) * Number(draft.unitPrice);
+    return Number.isFinite(value) && value > 0 ? Math.round(value * 100) : undefined;
+  };
   const groups = new Map<string, { debits: number[]; credits: number[] }>();
   drafts.forEach((draft, index) => {
-    if (draft.activityType || draft.status === "skipped" || !draft.isin) return;
+    if (draft.status === "skipped" || !draft.isin) return;
     const kind = label(draft);
     if (kind !== CORPORATE_ACTION_DEBIT_LABEL && kind !== CORPORATE_ACTION_CREDIT_LABEL) return;
     if (!hasPositiveValue(draft.quantity)) return;
@@ -1070,10 +1096,23 @@ export function pairCorporateActionConversions(
       const debitsOfIssuer = openDebits.filter(
         (other) => indianIssuerCode(drafts[other].isin) === issuer,
       );
-      if (sameIssuer.length !== 1 || debitsOfIssuer.length !== 1) continue;
-      pairs.push([debit, sameIssuer[0]]);
+      let credit: number | undefined;
+      if (sameIssuer.length === 1 && debitsOfIssuer.length === 1) {
+        credit = sameIssuer[0];
+      } else {
+        // Several legs of one issuer on a day: a merger moves the same value
+        // out and in, so a debit pairs with the one credit of equal value
+        // when no other debit has that value.
+        const value = valueOf(drafts[debit]);
+        if (value === undefined) continue;
+        const sameValue = sameIssuer.filter((other) => valueOf(drafts[other]) === value);
+        const debitsOfValue = debitsOfIssuer.filter((other) => valueOf(drafts[other]) === value);
+        if (sameValue.length === 1 && debitsOfValue.length === 1) credit = sameValue[0];
+      }
+      if (credit === undefined) continue;
+      pairs.push([debit, credit]);
       openDebits.splice(openDebits.indexOf(debit), 1);
-      openCredits.splice(openCredits.indexOf(sameIssuer[0]), 1);
+      openCredits.splice(openCredits.indexOf(credit), 1);
     }
     if (
       openDebits.length === 1 &&
@@ -1090,7 +1129,11 @@ export function pairCorporateActionConversions(
   const bonuses: number[] = [];
   for (const { credits } of groups.values()) {
     for (const credit of credits) {
-      if (!paired.has(credit) && /BONUS/i.test(drafts[credit].comment ?? "")) {
+      if (
+        !paired.has(credit) &&
+        !drafts[credit].activityType &&
+        /BONUS/i.test(drafts[credit].comment ?? "")
+      ) {
         bonuses.push(credit);
       }
     }

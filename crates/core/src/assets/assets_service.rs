@@ -584,6 +584,31 @@ impl AssetService {
         candidates
     }
 
+    /// Adds the row's ISIN to the symbols an import searches for. Statements
+    /// name a mutual fund by its full scheme name, which no provider finds,
+    /// while AMFI looks funds up by ISIN: an Indian fund's ISIN (`INF...`) is
+    /// searched first. Any other ISIN is tried after the names.
+    fn with_isin_search(isin: Option<&str>, mut symbols: Vec<String>) -> Vec<String> {
+        let Some(isin) = isin
+            .map(|isin| isin.trim().to_uppercase())
+            .filter(|isin| looks_like_isin(isin))
+        else {
+            return symbols;
+        };
+        if symbols
+            .iter()
+            .any(|symbol| symbol.eq_ignore_ascii_case(&isin))
+        {
+            return symbols;
+        }
+        if isin.starts_with("INF") {
+            symbols.insert(0, isin);
+        } else {
+            symbols.push(isin);
+        }
+        symbols
+    }
+
     fn kind_from_instrument_type(instrument_type: &InstrumentType) -> AssetKind {
         match instrument_type {
             InstrumentType::Fx => AssetKind::Fx,
@@ -1752,13 +1777,17 @@ impl AssetServiceTrait for AssetService {
                     && has_unrecognized_dotted_suffix(&resolution_symbol),
             };
             let mut provider_result = None;
-            for search_symbol in Self::import_provider_search_symbols(
-                &resolution_symbol,
-                &local_canonical_symbol,
-                exchange_mic.as_deref(),
-                local_quote_ccy,
-                local_instrument_type.as_ref(),
-            ) {
+            let search_symbols = Self::with_isin_search(
+                input.isin.as_deref(),
+                Self::import_provider_search_symbols(
+                    &resolution_symbol,
+                    &local_canonical_symbol,
+                    exchange_mic.as_deref(),
+                    local_quote_ccy,
+                    local_instrument_type.as_ref(),
+                ),
+            );
+            for search_symbol in search_symbols {
                 provider_result = self
                     .quote_service
                     .search_symbol_with_currency(&search_symbol, Some(&terminal_currency))
@@ -3472,6 +3501,35 @@ mod tests {
     }
 
     #[test]
+    fn import_searches_an_indian_fund_by_its_isin_first() {
+        let names = vec!["Axis Liquid Fund - Direct Growth".to_string()];
+        assert_eq!(
+            AssetService::with_isin_search(Some(" inf846k01cx4 "), names.clone()),
+            vec![
+                "INF846K01CX4".to_string(),
+                "Axis Liquid Fund - Direct Growth".to_string()
+            ]
+        );
+        // Other ISINs are a fallback after the names.
+        assert_eq!(
+            AssetService::with_isin_search(Some("INE002A01018"), vec!["RELIANCE.NS".into()]),
+            vec!["RELIANCE.NS".to_string(), "INE002A01018".to_string()]
+        );
+        assert_eq!(
+            AssetService::with_isin_search(None, names.clone()),
+            names.clone()
+        );
+        assert_eq!(
+            AssetService::with_isin_search(Some("not an isin"), names.clone()),
+            names
+        );
+        assert_eq!(
+            AssetService::with_isin_search(Some("INF846K01CX4"), vec!["INF846K01CX4".into()]),
+            vec!["INF846K01CX4".to_string()]
+        );
+    }
+
+    #[test]
     fn bond_profile_fills_missing_fields_and_preserves_unknown_fields() {
         let mut metadata = Some(serde_json::json!({"custom": true, "bond": {"customBond": true}}));
         merge_bond_profile(
@@ -5123,6 +5181,34 @@ mod tests {
             assert_eq!(output.provider_symbol.as_deref(), Some("0P0000YWL1.BO"));
             assert_eq!(output.exchange_mic.as_deref(), Some("XBOM"));
         }
+    }
+
+    #[tokio::test]
+    async fn test_resolve_import_finds_a_fund_named_in_full_by_its_isin() {
+        // A CAS names the fund by its scheme name, which no provider finds,
+        // and gives its ISIN, which AMFI looks up.
+        let name = "Axis Liquid Fund - Direct Growth";
+        let quote_service = TestQuoteService::default()
+            .with_result("INF846K01CX4", vec![amfi_search_result("120389", name)]);
+        let search_calls = Arc::clone(&quote_service.search_calls);
+        let service = test_asset_service(Vec::new(), quote_service);
+
+        let output = service
+            .resolve_import_asset_inputs(vec![AssetResolutionInput {
+                isin: Some("INF846K01CX4".to_string()),
+                ..import_input(name, "INR")
+            }])
+            .await
+            .unwrap()
+            .pop()
+            .unwrap();
+
+        assert_eq!(
+            search_calls.lock().unwrap().first().map(String::as_str),
+            Some("INF846K01CX4")
+        );
+        assert_eq!(output.provider_id.as_deref(), Some("AMFI"));
+        assert_eq!(output.provider_symbol.as_deref(), Some("120389"));
     }
 
     #[tokio::test]

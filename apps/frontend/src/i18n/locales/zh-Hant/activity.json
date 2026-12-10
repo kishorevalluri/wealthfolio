@@ -993,6 +993,8 @@
       "skipped": "已跳過",
       "skip": "跳過",
       "mapType": "對應類型",
+      "autoConversion": "自動：轉換",
+      "autoConversionHint": "審閱時會與對應的交易（ISIN 變更或基金合併）配對，保留成本與買入日期。僅需為未配對的列對應類型。",
       "mapSymbol": "對應代號",
       "missingAccount": "缺少帳戶",
       "emptySymbol": "空代號",

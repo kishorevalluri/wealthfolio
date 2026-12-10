@@ -993,6 +993,8 @@
       "skipped": "Skipped",
       "skip": "SKIP",
       "mapType": "Map type",
+      "autoConversion": "Auto: conversion",
+      "autoConversionHint": "Paired on review with the matching leg (ISIN change or fund merger) so cost and purchase dates carry over. Map a type only for rows left unpaired.",
       "mapSymbol": "Map symbol",
       "missingAccount": "Missing account",
       "emptySymbol": "Empty symbol",

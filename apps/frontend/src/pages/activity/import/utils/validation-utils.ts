@@ -22,4 +22,14 @@ export function validateTickerSymbol(symbol: string): boolean {
   );
 }
 
+/**
+ * Whether the import can look the row's security up without a symbol
+ * mapping: the symbol is a ticker-like code, or the row carries a valid ISIN.
+ * Statements such as a mutual fund CAS name each fund by its scheme name and
+ * give its ISIN, which asset resolution searches by.
+ */
+export function symbolIsIdentified(symbol: string, isin?: string): boolean {
+  return validateTickerSymbol(symbol) || (!!isin && looksLikeIsin(isin.trim()));
+}
+
 export { findMappedActivityType };
