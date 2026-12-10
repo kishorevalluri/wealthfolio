@@ -851,7 +851,7 @@ impl AssetService {
     fn provider_result_import_rank(
         result: &SymbolSearchResult,
         constraints: &ImportProviderSelectionConstraints<'_>,
-    ) -> (u8, u8, u8, u8, u8, u8, u8, u8) {
+    ) -> (u8, u8, u8, u8, u8, u8, u8, u8, u8) {
         let actual_type = InstrumentType::from_external_str(&result.quote_type);
         let type_exact = constraints
             .instrument_type
@@ -881,7 +881,79 @@ impl AssetService {
             canonical_match as u8,
             quote_match as u8,
             has_provider_mic as u8,
+            // An Indian share found by ISIN is listed on both NSE and BSE;
+            // take NSE so a row named by ISIN lands on the same listing as a
+            // row named by its NSE ticker.
+            Self::provider_result_mic(result).is_some_and(|mic| mic.eq_ignore_ascii_case("XNSE"))
+                as u8,
         )
+    }
+
+    /// The ISIN an import input carries, for grouping rows of one security.
+    /// Bonds keep their own identity rules.
+    fn batch_isin(input: &AssetResolutionInput) -> Option<String> {
+        if input.instrument_type == Some(InstrumentType::Bond) {
+            return None;
+        }
+        input
+            .isin
+            .as_deref()
+            .map(|isin| isin.trim().to_uppercase())
+            .filter(|isin| crate::utils::isin::parse_isin(isin).is_ok())
+    }
+
+    /// Rows of one import that carry the same ISIN are one security, even when
+    /// one row names it by ticker and another by ISIN and the two searches land
+    /// on different exchanges (NSE and BSE). Without this the import creates
+    /// two assets and a sale on one has no lots from buys on the other. Every
+    /// row of the ISIN takes one resolution: an existing asset first, then an
+    /// NSE listing, then the first row that resolved to an exchange. Rows that
+    /// resolved to nothing are left alone when no row of the ISIN resolved.
+    fn unify_batch_isin_resolutions(
+        outputs: &mut [AssetResolutionOutput],
+        isins: &[Option<String>],
+    ) {
+        let mut groups: HashMap<&str, Vec<usize>> = HashMap::new();
+        for (idx, isin) in isins.iter().enumerate().take(outputs.len()) {
+            if let Some(isin) = isin.as_deref() {
+                groups.entry(isin).or_default().push(idx);
+            }
+        }
+        for indices in groups.values().filter(|indices| indices.len() > 1) {
+            let chosen = indices
+                .iter()
+                .copied()
+                .filter(|&idx| {
+                    outputs[idx].existing_asset_id.is_some()
+                        || (outputs[idx].canonical_symbol.is_some()
+                            && outputs[idx].exchange_mic.is_some())
+                })
+                .min_by_key(|&idx| {
+                    (
+                        outputs[idx].existing_asset_id.is_none(),
+                        !outputs[idx]
+                            .exchange_mic
+                            .as_deref()
+                            .is_some_and(|mic| mic.eq_ignore_ascii_case("XNSE")),
+                        idx,
+                    )
+                });
+            let Some(chosen) = chosen else {
+                continue;
+            };
+            let template = outputs[chosen].clone();
+            for &idx in indices {
+                if idx == chosen {
+                    continue;
+                }
+                let output = &mut outputs[idx];
+                *output = AssetResolutionOutput {
+                    key: std::mem::take(&mut output.key),
+                    source_symbol: std::mem::take(&mut output.source_symbol),
+                    ..template.clone()
+                };
+            }
+        }
     }
 
     fn select_provider_result_for_import(
@@ -1589,6 +1661,7 @@ impl AssetServiceTrait for AssetService {
             .zip(bond_resolutions)
             .map(|(input, resolution)| (input.key.clone(), resolution.asset_id))
             .collect();
+        let batch_isins: Vec<Option<String>> = inputs.iter().map(Self::batch_isin).collect();
         let mut outputs = Vec::with_capacity(inputs.len());
 
         for input in inputs {
@@ -1999,6 +2072,7 @@ impl AssetServiceTrait for AssetService {
             });
         }
 
+        Self::unify_batch_isin_resolutions(&mut outputs, &batch_isins);
         Ok(outputs)
     }
 
@@ -5209,6 +5283,98 @@ mod tests {
         );
         assert_eq!(output.provider_id.as_deref(), Some("AMFI"));
         assert_eq!(output.provider_symbol.as_deref(), Some("120389"));
+    }
+
+    #[tokio::test]
+    async fn resolve_import_gives_rows_of_one_isin_one_listing() {
+        // A Dhan contract note names a share by ISIN in older notes and by
+        // ticker in newer ones. The ISIN search finds only the BSE listing and
+        // the ticker search the NSE one; both rows must land on one asset.
+        let isin = "INE397D01024";
+        let bse = yahoo_search_result(
+            "BHARTIARTL.BO",
+            "BHARTIARTL",
+            "XBOM",
+            "Bharti Airtel Limited",
+            "INR",
+            "BHARTIARTL.BO",
+        );
+        let nse = yahoo_search_result(
+            "BHARTIARTL.NS",
+            "BHARTIARTL",
+            "XNSE",
+            "Bharti Airtel Limited",
+            "INR",
+            "BHARTIARTL.NS",
+        );
+        let service = test_asset_service(
+            Vec::new(),
+            TestQuoteService::default()
+                .with_result(isin, vec![bse])
+                .with_result("BHARTIARTL", vec![nse.clone()])
+                .with_result("BHARTIARTL.NS", vec![nse]),
+        );
+
+        let outputs = service
+            .resolve_import_asset_inputs(vec![
+                AssetResolutionInput {
+                    isin: Some(isin.to_string()),
+                    ..import_input(isin, "INR")
+                },
+                AssetResolutionInput {
+                    isin: Some(isin.to_string()),
+                    ..import_input("BHARTIARTL", "INR")
+                },
+            ])
+            .await
+            .unwrap();
+
+        assert_eq!(outputs.len(), 2);
+        assert_eq!(outputs[0].key, isin);
+        assert_eq!(outputs[1].key, "BHARTIARTL");
+        for output in &outputs {
+            assert_eq!(output.exchange_mic.as_deref(), Some("XNSE"));
+            assert_eq!(output.canonical_symbol.as_deref(), Some("BHARTIARTL"));
+            let draft = output.draft.as_ref().expect("new asset draft");
+            assert_eq!(draft.instrument_exchange_mic.as_deref(), Some("XNSE"));
+        }
+    }
+
+    #[tokio::test]
+    async fn resolve_import_prefers_nse_when_an_isin_search_finds_both_listings() {
+        let isin = "INE089A01031";
+        let bse = yahoo_search_result(
+            "DRREDDY.BO",
+            "DRREDDY",
+            "XBOM",
+            "Dr. Reddy's Laboratories Limited",
+            "INR",
+            "DRREDDY.BO",
+        );
+        let nse = yahoo_search_result(
+            "DRREDDY.NS",
+            "DRREDDY",
+            "XNSE",
+            "Dr. Reddy's Laboratories Limited",
+            "INR",
+            "DRREDDY.NS",
+        );
+        let service = test_asset_service(
+            Vec::new(),
+            TestQuoteService::default().with_result(isin, vec![bse, nse]),
+        );
+
+        let output = service
+            .resolve_import_asset_inputs(vec![AssetResolutionInput {
+                isin: Some(isin.to_string()),
+                ..import_input(isin, "INR")
+            }])
+            .await
+            .unwrap()
+            .pop()
+            .unwrap();
+
+        assert_eq!(output.exchange_mic.as_deref(), Some("XNSE"));
     }
 
     #[tokio::test]

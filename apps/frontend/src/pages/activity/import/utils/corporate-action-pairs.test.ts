@@ -216,6 +216,13 @@ describe("CDSL bonus credits", () => {
     expect(draftToActivityImport(bonus).amount).toBe("0");
   });
 
+  it("sends each row's ISIN with the import so the asset keeps it", () => {
+    const [buy] = drafts([
+      [...row("10-03-2026", "BUY", "EXAMPLE STEEL LTD", "INE000A01011", "17"), "Buy"],
+    ]);
+    expect(draftToActivityImport(buy).isin).toBe("INE000A01011");
+  });
+
   it("leaves a credit that is not called a bonus for the user to map", () => {
     const [credit] = drafts([
       [

@@ -1239,6 +1239,9 @@ export function draftToActivityImport(draft: DraftActivity): ActivityImport {
     quoteMode: draft.quoteMode as ActivityImport["quoteMode"],
     providerId: draft.providerId,
     providerSymbol: draft.providerSymbol,
+    // The backend keeps a row's ISIN on its asset (ClearTax 112A, AIS check)
+    // and finds an existing asset by it on later imports.
+    isin: draft.isin?.trim() || undefined,
     errors: draft.errors,
     isValid:
       draft.status === "valid" ||
