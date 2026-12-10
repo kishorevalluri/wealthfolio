@@ -84,7 +84,11 @@ pub fn classify_asset_for_indian_tax(asset: &Asset) -> IndianAssetTaxClassificat
                 || name_lower.contains("etf")
                 || name_lower.contains("bees")
             {
-                guess_fund_classification(&name_lower)
+                // An exchange listing that isn't Yahoo's Morningstar fund id
+                // (0P...) is an ETF, whatever its name says.
+                let exchange_listed =
+                    matches!(mic, "XNSE" | "XBOM") && !symbol_lower.starts_with("0p");
+                guess_fund_classification(&name_lower, exchange_listed)
             } else {
                 IndianAssetTaxClassification::EquityListed
             }
@@ -156,8 +160,11 @@ fn has_word(name: &str, word: &str) -> bool {
 /// A fund's tax type guessed from its name (lower case): debt, gold or
 /// international (listed when an ETF), else equity. Only a guess, so the tax
 /// summary asks for it to be checked.
-fn guess_fund_classification(name: &str) -> IndianAssetTaxClassification {
-    let listed = has_word(name, "etf") || name.contains("bees");
+fn guess_fund_classification(name: &str, exchange_listed: bool) -> IndianAssetTaxClassification {
+    let listed = exchange_listed
+        || has_word(name, "etf")
+        || name.contains("bees")
+        || name.contains("exchange traded");
     // "nasdaq" also inside run-together short names ("InvcEQQQNASDAQ100").
     if name.contains("nasdaq") || NON_EQUITY_FUND_WORDS.iter().any(|w| has_word(name, w)) {
         if listed {
@@ -921,6 +928,7 @@ mod tests {
             let asset = Asset {
                 name: Some(name.to_string()),
                 instrument_type: Some(InstrumentType::Equity),
+                instrument_symbol: Some("0P0000XVUL".to_string()),
                 instrument_exchange_mic: Some("XBOM".to_string()),
                 metadata: Some(serde_json::json!({"identifiers": {"isin": isin}})),
                 ..Asset::default()
@@ -941,6 +949,16 @@ mod tests {
             guess("Invesco Ind InvcEQQQNASDAQ100 ETFFoFDrGr", "INF205KA1585"),
             NonEquityFund
         );
+        // An exchange-listed fund ISIN is an ETF even without "ETF" in its name.
+        let gold = Asset {
+            name: Some("HDFC Gold Exchange Traded Fund".to_string()),
+            instrument_type: Some(InstrumentType::Equity),
+            instrument_symbol: Some("HDFCGOLD".to_string()),
+            instrument_exchange_mic: Some("XNSE".to_string()),
+            metadata: Some(serde_json::json!({"identifiers": {"isin": "INF179KC1981"}})),
+            ..Asset::default()
+        };
+        assert_eq!(classify_asset_for_indian_tax(&gold), NonEquityEtf);
         // A share's ISIN (INE) changes nothing.
         assert_eq!(guess("Reliance Industries", "INE002A01018"), EquityListed);
     }
