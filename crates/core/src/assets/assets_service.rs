@@ -429,6 +429,9 @@ struct ImportProviderSelectionConstraints<'a> {
     instrument_type: Option<&'a InstrumentType>,
     instrument_type_is_explicit: bool,
     require_exact_provider_symbol: bool,
+    /// The row carries an Indian ISIN: only an INR listing can be it, and of
+    /// an NSE and a BSE listing, take NSE.
+    indian_isin: bool,
 }
 
 /// Service for managing assets
@@ -827,6 +830,19 @@ impl AssetService {
             }
         }
 
+        // An Indian ISIN is an Indian security. A ticker search for a renamed
+        // or delisted Indian share can find a foreign one with the same
+        // ticker (MERCK on NYSE, PEL in Canada); that row needs fixing rather
+        // than a foreign asset.
+        if constraints.indian_isin
+            && result
+                .currency
+                .as_deref()
+                .is_some_and(|ccy| !ccy.trim().is_empty() && !ccy.eq_ignore_ascii_case("INR"))
+        {
+            return false;
+        }
+
         Self::provider_result_matches_import_instrument_type(
             result,
             constraints.instrument_type,
@@ -881,34 +897,50 @@ impl AssetService {
             canonical_match as u8,
             quote_match as u8,
             has_provider_mic as u8,
-            // An Indian share found by ISIN is listed on both NSE and BSE;
+            // An Indian share is often listed on both NSE and BSE;
             // take NSE so a row named by ISIN lands on the same listing as a
             // row named by its NSE ticker.
-            Self::provider_result_mic(result).is_some_and(|mic| mic.eq_ignore_ascii_case("XNSE"))
-                as u8,
+            (constraints.indian_isin
+                && Self::provider_result_mic(result)
+                    .is_some_and(|mic| mic.eq_ignore_ascii_case("XNSE"))) as u8,
         )
     }
 
-    /// The ISIN an import input carries, for grouping rows of one security.
-    /// Bonds keep their own identity rules.
+    /// A valid Indian (IN) ISIN, upper-cased.
+    fn indian_isin(value: Option<&str>) -> Option<String> {
+        value
+            .map(|isin| isin.trim().to_uppercase())
+            .filter(|isin| isin.starts_with("IN"))
+            .filter(|isin| crate::utils::isin::parse_isin(isin).is_ok())
+    }
+
+    /// The Indian ISIN of an import input that leaves its listing to search,
+    /// for grouping rows of one security. Rows that name a venue, currency,
+    /// provider, asset or manual quotes keep their own identity, and so do
+    /// bonds.
     fn batch_isin(input: &AssetResolutionInput) -> Option<String> {
-        if input.instrument_type == Some(InstrumentType::Bond) {
+        let explicit = |value: Option<&str>| value.is_some_and(|v| !v.trim().is_empty());
+        if input.instrument_type == Some(InstrumentType::Bond)
+            || input.quote_mode == Some(QuoteMode::Manual)
+            || explicit(input.exchange_mic.as_deref())
+            || explicit(input.quote_ccy.as_deref())
+            || explicit(input.provider_id.as_deref())
+            || explicit(input.provider_symbol.as_deref())
+            || explicit(input.asset_id.as_deref())
+        {
             return None;
         }
-        input
-            .isin
-            .as_deref()
-            .map(|isin| isin.trim().to_uppercase())
-            .filter(|isin| crate::utils::isin::parse_isin(isin).is_ok())
+        Self::indian_isin(input.isin.as_deref())
     }
 
     /// Rows of one import that carry the same ISIN are one security, even when
     /// one row names it by ticker and another by ISIN and the two searches land
     /// on different exchanges (NSE and BSE). Without this the import creates
-    /// two assets and a sale on one has no lots from buys on the other. Every
-    /// row of the ISIN takes one resolution: an existing asset first, then an
-    /// NSE listing, then the first row that resolved to an exchange. Rows that
-    /// resolved to nothing are left alone when no row of the ISIN resolved.
+    /// two assets and a sale on one has no lots from buys on the other. Rows
+    /// that would create a new asset take one resolution: the existing asset
+    /// when the group's rows matched exactly one, else an NSE listing, else
+    /// the first row that resolved to an exchange. Rows already matched to an
+    /// existing asset keep it, and a group matching two assets is left alone.
     fn unify_batch_isin_resolutions(
         outputs: &mut [AssetResolutionOutput],
         isins: &[Option<String>],
@@ -920,6 +952,15 @@ impl AssetService {
             }
         }
         for indices in groups.values().filter(|indices| indices.len() > 1) {
+            let mut existing: Vec<&str> = indices
+                .iter()
+                .filter_map(|&idx| outputs[idx].existing_asset_id.as_deref())
+                .collect();
+            existing.sort_unstable();
+            existing.dedup();
+            if existing.len() > 1 {
+                continue;
+            }
             let chosen = indices
                 .iter()
                 .copied()
@@ -943,7 +984,7 @@ impl AssetService {
             };
             let template = outputs[chosen].clone();
             for &idx in indices {
-                if idx == chosen {
+                if idx == chosen || outputs[idx].existing_asset_id.is_some() {
                     continue;
                 }
                 let output = &mut outputs[idx];
@@ -1848,6 +1889,8 @@ impl AssetServiceTrait for AssetService {
                     .is_none_or(str::is_empty)
                     && exchange_mic.is_none()
                     && has_unrecognized_dotted_suffix(&resolution_symbol),
+                indian_isin: Self::indian_isin(input.isin.as_deref()).is_some()
+                    || Self::indian_isin(Some(&resolution_symbol)).is_some(),
             };
             let mut provider_result = None;
             let search_symbols = Self::with_isin_search(
@@ -5338,6 +5381,64 @@ mod tests {
             let draft = output.draft.as_ref().expect("new asset draft");
             assert_eq!(draft.instrument_exchange_mic.as_deref(), Some("XNSE"));
         }
+    }
+
+    #[tokio::test]
+    async fn resolve_import_keeps_listings_of_a_non_indian_isin_apart() {
+        // A UCITS ETF bought on LSE in GBP and on XETRA in EUR is two listings.
+        let isin = "IE00B4L5Y983";
+        let lse = yahoo_search_result("SWDA.L", "SWDA", "XLON", "iShares", "GBP", "SWDA.L");
+        let xetra = yahoo_search_result("EUNL.DE", "EUNL", "XETR", "iShares", "EUR", "EUNL.DE");
+        let service = test_asset_service(
+            Vec::new(),
+            TestQuoteService::default()
+                .with_result("SWDA.L", vec![lse])
+                .with_result("EUNL.DE", vec![xetra]),
+        );
+
+        let outputs = service
+            .resolve_import_asset_inputs(vec![
+                AssetResolutionInput {
+                    isin: Some(isin.to_string()),
+                    ..import_input("SWDA.L", "GBP")
+                },
+                AssetResolutionInput {
+                    isin: Some(isin.to_string()),
+                    ..import_input("EUNL.DE", "EUR")
+                },
+            ])
+            .await
+            .unwrap();
+
+        assert_eq!(outputs[0].exchange_mic.as_deref(), Some("XLON"));
+        assert_eq!(outputs[1].exchange_mic.as_deref(), Some("XETR"));
+    }
+
+    #[tokio::test]
+    async fn resolve_import_never_takes_a_foreign_listing_for_an_indian_isin() {
+        // Merck Ltd (India) was delisted; a ticker search finds Merck & Co.
+        let nyse = yahoo_search_result("MRK", "MRK", "XNYS", "Merck & Co., Inc.", "USD", "MRK");
+        let service = test_asset_service(
+            Vec::new(),
+            TestQuoteService::default()
+                .with_result("MERCK", vec![nyse.clone()])
+                .with_result("MERCK.NS", vec![nyse.clone()])
+                .with_result("MERCK.BO", vec![nyse.clone()])
+                .with_result("INE199A01012", vec![nyse]),
+        );
+
+        let output = service
+            .resolve_import_asset_inputs(vec![AssetResolutionInput {
+                isin: Some("INE199A01012".to_string()),
+                ..import_input("MERCK", "INR")
+            }])
+            .await
+            .unwrap()
+            .pop()
+            .unwrap();
+
+        assert_ne!(output.exchange_mic.as_deref(), Some("XNYS"));
+        assert_ne!(output.quote_ccy.as_deref(), Some("USD"));
     }
 
     #[tokio::test]

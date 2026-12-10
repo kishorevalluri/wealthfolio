@@ -221,6 +221,7 @@ describe("CDSL bonus credits", () => {
       [...row("10-03-2026", "BUY", "EXAMPLE STEEL LTD", "INE000A01011", "17"), "Buy"],
     ]);
     expect(draftToActivityImport(buy).isin).toBe("INE000A01011");
+    expect(draftToActivityImport({ ...buy, isin: "not an isin" }).isin).toBeUndefined();
   });
 
   it("leaves a credit that is not called a bonus for the user to map", () => {
