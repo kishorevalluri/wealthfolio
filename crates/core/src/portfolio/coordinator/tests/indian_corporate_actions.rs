@@ -10,8 +10,9 @@ use rust_decimal_macros::dec;
 
 use super::{harness, request};
 use crate::lots::{
-    calculate_indian_capital_gains, is_lot_carried_on, IndianAssetTaxClassification,
-    IndianLossesBroughtForward, IndianTaxSection, IndianTaxYearSummary,
+    calculate_indian_capital_gains, is_lot_carried_on, merger_lot_fmv_2018,
+    IndianAssetTaxClassification, IndianLossesBroughtForward, IndianTaxSection,
+    IndianTaxYearSummary,
 };
 use crate::portfolio::coordinator::SilentObserver;
 use crate::test_support::scenario::Scenario;
@@ -43,6 +44,7 @@ async fn tax_year(
         .iter()
         .map(|a| (a.id.clone(), IndianAssetTaxClassification::EquityListed))
         .collect();
+    let activities = facts.activities.clone();
     let harness = harness(facts).await;
     let report = harness
         .coordinator
@@ -86,11 +88,13 @@ async fn tax_year(
     });
     let fmv: HashMap<String, rust_decimal::Decimal> =
         fmv.iter().map(|(id, v)| (id.to_string(), *v)).collect();
+    let lot_fmv = merger_lot_fmv_2018(&activities, &lots, &fmv);
     calculate_indian_capital_gains(
         &disposals,
         &open_dates,
         &classes,
         &fmv,
+        &lot_fmv,
         &HashMap::new(),
         &HashMap::new(),
         IndianLossesBroughtForward::default(),
@@ -130,13 +134,19 @@ quotes:
 /// FIFO takes the 50 B that came from the 2017 purchase, then 25 of the 50
 /// bonus B. Section 2(42A) counts the amalgamating company's shares in the
 /// holding period and Section 49(2) keeps their cost, so the first 50 are a
-/// 2017 purchase at ₹1,00,000, grandfathered at the 31 Jan 2018 price. That
-/// price was ₹1,400 for a share of A as it then was; one B stands for two of
-/// those, so it is ₹2,800 a B. Bonus shares cost nil and run from allotment
+/// 2017 purchase at ₹1,00,000, grandfathered at A's 31 Jan 2018 price: B
+/// did not hold them then. That price was ₹1,400 for a share of A as it then
+/// was; one B stands for two of those, so it is ₹2,800 a B. B's own price
+/// that day plays no part. Bonus shares cost nil and run from allotment
 /// (Section 55(2)(aa)(iiia)).
 #[tokio::test]
 async fn split_bonus_and_amalgamation_keep_dates_and_cost() {
-    let summary = tax_year(SPLIT_BONUS_MERGER, &[("b", dec!(2800))], 2025).await;
+    let summary = tax_year(
+        SPLIT_BONUS_MERGER,
+        &[("a", dec!(1400)), ("b", dec!(9999))],
+        2025,
+    )
+    .await;
 
     assert_eq!(summary.calculations.len(), 2, "{:#?}", summary.calculations);
     let bought = &summary.calculations[0];
@@ -268,4 +278,112 @@ async fn a_demerger_splits_cost_and_keeps_the_purchase_date() {
     assert_eq!(parent.gross_gain, dec!(15000));
 
     assert_eq!(sold.sec_112a_ltcg_gross, dec!(30000));
+}
+
+const FUND_MERGER: &str = r#"
+id: IN-CA-MF-01
+title: Fund scheme merged into another after 31 Jan 2018
+policy: { base_currency: INR, timezone: Asia/Kolkata, as_of: 2025-06-30 }
+accounts:
+  - { id: folio, name: Folio, currency: INR }
+assets:
+  - { id: balanced, quote_ccy: INR }
+  - { id: hybrid, quote_ccy: INR }
+activities:
+  - { id: dep, account: folio, type: DEPOSIT, date: 2017-09-01, amount: 100000 }
+  - { id: sip, account: folio, type: BUY, date: 2017-09-11, asset: balanced, quantity: 100, unit_price: 150, amount: 15000 }
+  - { id: own, account: folio, type: BUY, date: 2017-10-09, asset: hybrid, quantity: 100, unit_price: 45, amount: 4500 }
+  - { id: out, account: folio, type: ADJUSTMENT, subtype: CONVERSION_OUT, date: 2018-06-01, asset: balanced, quantity: 100, source_group_id: merger }
+  - { id: in, account: folio, type: ADJUSTMENT, subtype: CONVERSION_IN, date: 2018-06-01, asset: hybrid, quantity: 300, source_group_id: merger }
+  - { id: sell, account: folio, type: SELL, date: 2025-06-02, asset: hybrid, quantity: 400, unit_price: 120, amount: 48000 }
+quotes:
+  - { asset: balanced, day: 2017-09-11, close: 150 }
+  - { asset: hybrid, day: 2017-10-09, close: 45 }
+  - { asset: hybrid, day: 2018-06-01, close: 52 }
+  - { asset: hybrid, day: 2025-06-02, close: 120 }
+"#;
+
+/// A scheme merger after 31 Jan 2018 (HDFC Balanced into HDFC Hybrid Equity
+/// on 1 Jun 2018): 100 Balanced units bought in 2017 for ₹15,000 became 300
+/// Hybrid units. On 31 Jan 2018 Balanced's NAV was ₹160 and Hybrid's ₹50.
+/// The merged units' cost is the Balanced units' cost (Section 49(2AD)),
+/// grandfathered at Balanced's NAV: ₹160 x 100 = ₹16,000, i.e. ₹53.33 a
+/// Hybrid unit. Hybrid units bought directly in 2017 use Hybrid's own NAV.
+#[tokio::test]
+async fn a_fund_merger_grandfathers_at_the_old_schemes_nav() {
+    let summary = tax_year(
+        FUND_MERGER,
+        &[("balanced", dec!(160)), ("hybrid", dec!(50))],
+        2025,
+    )
+    .await;
+    assert_eq!(summary.calculations.len(), 2, "{:#?}", summary.calculations);
+    let merged = summary
+        .calculations
+        .iter()
+        .find(|c| c.quantity == dec!(300))
+        .expect("merged units sold");
+    assert_eq!(merged.acquisition_date, date(2017, 9, 11));
+    assert_eq!(merged.actual_cost, dec!(15000));
+    // max(15,000, min(16,000, 36,000))
+    assert_eq!(merged.deemed_cost, dec!(16000));
+    let own = summary
+        .calculations
+        .iter()
+        .find(|c| c.quantity == dec!(100))
+        .expect("own units sold");
+    // max(4,500, min(50 x 100, 12,000))
+    assert_eq!(own.deemed_cost, dec!(5000));
+    assert!(
+        summary.warnings.iter().all(|w| !w.contains("31 Jan")),
+        "{:?}",
+        summary.warnings
+    );
+
+    // Without Balanced's NAV, the merged units are not grandfathered at
+    // Hybrid's, and the warning names Balanced.
+    let missing = tax_year(FUND_MERGER, &[("hybrid", dec!(50))], 2025).await;
+    let merged = missing
+        .calculations
+        .iter()
+        .find(|c| c.quantity == dec!(300))
+        .expect("merged units sold");
+    assert_eq!(merged.deemed_cost, dec!(15000));
+    assert!(
+        missing.warnings.iter().any(|w| w.contains("balanced")),
+        "{:?}",
+        missing.warnings
+    );
+}
+
+/// A merger on or before 31 Jan 2018: the new scheme held the units on that
+/// day, so its own NAV applies.
+#[tokio::test]
+async fn a_merger_before_the_cutoff_uses_the_new_schemes_nav() {
+    let before = FUND_MERGER.replace("2018-06-01", "2018-01-15");
+    let summary = tax_year(
+        &before,
+        &[("balanced", dec!(160)), ("hybrid", dec!(50))],
+        2025,
+    )
+    .await;
+    let merged = summary
+        .calculations
+        .iter()
+        .find(|c| c.quantity == dec!(300))
+        .expect("merged units sold");
+    // max(15,000, min(50 x 300, 36,000))
+    assert_eq!(merged.deemed_cost, dec!(15000));
+    let summary = tax_year(
+        &before,
+        &[("balanced", dec!(160)), ("hybrid", dec!(60))],
+        2025,
+    )
+    .await;
+    let merged = summary
+        .calculations
+        .iter()
+        .find(|c| c.quantity == dec!(300))
+        .expect("merged units sold");
+    assert_eq!(merged.deemed_cost, dec!(18000));
 }

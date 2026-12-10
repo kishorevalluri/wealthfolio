@@ -588,17 +588,33 @@ fn parse_date(value: &str) -> Option<NaiveDate> {
     NaiveDate::parse_from_str(value.get(..10)?, "%Y-%m-%d").ok()
 }
 
+/// The 31 Jan 2018 value of a lot that a merger or amalgamation after that
+/// day carried into another asset. Section 49(2AD) (fund schemes) and 49(2)
+/// (companies) make the new units' cost the cost of the old ones, which
+/// Section 55(2)(ac) works out from the old asset's 31 Jan 2018 value: the
+/// asset the lot is in now did not hold it then.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LotFmv2018 {
+    /// The old asset's value per unit, restated per unit of the lot's asset;
+    /// `None` when the old asset has no 31 Jan 2018 value set.
+    pub fmv_per_unit: Option<Decimal>,
+    /// The asset the lot was in on 31 Jan 2018, whose value is needed.
+    pub source_asset_id: String,
+}
+
 /// Calculates Indian capital gains for one financial year of lot disposals.
 ///
 /// `asset_fmv_2018_per_unit` holds the 31 Jan 2018 fair market value per
 /// unit (highest listed price that day for shares, NAV for funds), as the ITR
-/// and ClearTax ask for it.
+/// and ClearTax ask for it. `lot_fmv_2018` overrides it for lots a merger
+/// carried in from another asset (see [`LotFmv2018`]).
 #[allow(clippy::too_many_arguments)]
 pub fn calculate_indian_capital_gains(
     disposals: &[LotDisposal],
     lot_open_dates: &HashMap<String, NaiveDate>,
     asset_classifications: &HashMap<String, IndianAssetTaxClassification>,
     asset_fmv_2018_per_unit: &HashMap<String, Decimal>,
+    lot_fmv_2018: &HashMap<String, LotFmv2018>,
     asset_info: &HashMap<String, IndianTaxAssetInfo>,
     charges: &HashMap<String, IndianDisposalCharges>,
     brought_forward: IndianLossesBroughtForward,
@@ -666,7 +682,13 @@ pub fn calculate_indian_capital_gains(
         } else {
             (Decimal::ZERO, Decimal::ZERO)
         };
-        let fmv_per_unit_2018 = asset_fmv_2018_per_unit.get(&d.asset_id).copied();
+        let (fmv_per_unit_2018, fmv_asset_id) = match lot_fmv_2018.get(&d.lot_id) {
+            Some(carried) => (carried.fmv_per_unit, carried.source_asset_id.as_str()),
+            None => (
+                asset_fmv_2018_per_unit.get(&d.asset_id).copied(),
+                d.asset_id.as_str(),
+            ),
+        };
 
         let info = asset_info.get(&d.asset_id);
         if acq_date == disp_date
@@ -697,9 +719,11 @@ pub fn calculate_indian_capital_gains(
             && fmv_per_unit_2018.is_none()
         {
             missing_fmv.insert(
-                info.map(|i| i.name.clone())
+                asset_info
+                    .get(fmv_asset_id)
+                    .map(|i| i.name.clone())
                     .filter(|n| !n.is_empty())
-                    .unwrap_or_else(|| d.asset_id.clone()),
+                    .unwrap_or_else(|| fmv_asset_id.to_string()),
             );
         }
 
@@ -1112,6 +1136,7 @@ mod tests {
             &open_dates,
             &classes,
             &fmvs,
+            &HashMap::new(),
             &HashMap::new(),
             charges,
             brought_forward,
@@ -1612,6 +1637,7 @@ mod tests {
             &HashMap::new(),
             &HashMap::new(),
             &HashMap::new(),
+            &HashMap::new(),
             IndianLossesBroughtForward::default(),
             2025,
         );
@@ -1622,6 +1648,7 @@ mod tests {
         let summary = calculate_indian_capital_gains(
             &disposals,
             &HashMap::from([("l".to_string(), date(2025, 5, 1))]),
+            &HashMap::new(),
             &HashMap::new(),
             &HashMap::new(),
             &HashMap::new(),
