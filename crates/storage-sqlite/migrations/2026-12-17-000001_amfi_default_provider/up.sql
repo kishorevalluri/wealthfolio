@@ -1,0 +1,49 @@
+-- AMFI is the default price source for unlisted Indian mutual funds, so it is
+-- switched on, and funds that were left on Yahoo move over to it.
+UPDATE market_data_providers SET enabled = TRUE WHERE id = 'AMFI';
+
+-- An unlisted fund has an ISIN starting INF, in its symbol or its identifiers,
+-- and no exchange. Funds that name a provider other than Yahoo keep it, and so
+-- do funds on Yahoo that already have a price from it.
+CREATE TEMP TABLE amfi_default_funds AS
+SELECT id
+FROM assets
+WHERE kind = 'INVESTMENT'
+  AND quote_mode = 'MARKET'
+  AND instrument_type = 'EQUITY'
+  AND upper(trim(quote_ccy)) = 'INR'
+  AND (instrument_exchange_mic IS NULL OR trim(instrument_exchange_mic) = '')
+  AND (
+        upper(trim(coalesce(instrument_symbol, '')))
+            GLOB 'INF[0-9A-Z][0-9A-Z][0-9A-Z][0-9A-Z][0-9A-Z][0-9A-Z][0-9A-Z][0-9A-Z][0-9A-Z]'
+     OR upper(trim(coalesce(
+            CASE WHEN json_valid(metadata) THEN json_extract(metadata, '$.identifiers.isin') END, '')))
+            GLOB 'INF[0-9A-Z][0-9A-Z][0-9A-Z][0-9A-Z][0-9A-Z][0-9A-Z][0-9A-Z][0-9A-Z][0-9A-Z]'
+      )
+  AND (provider_config IS NULL OR json_type(provider_config) = 'object')
+  AND (
+        json_extract(provider_config, '$.preferred_provider') IS NULL
+     OR (
+            upper(json_extract(provider_config, '$.preferred_provider')) = 'YAHOO'
+        AND NOT EXISTS (
+                SELECT 1 FROM quotes
+                WHERE quotes.asset_id = assets.id AND quotes.source = 'YAHOO')
+        )
+      );
+
+UPDATE assets
+SET provider_config = json_set(coalesce(provider_config, '{}'), '$.preferred_provider', 'AMFI'),
+    updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+WHERE id IN (SELECT id FROM amfi_default_funds);
+
+-- A sync state names the provider it last used and wins over the asset's
+-- choice; an empty name sends the next sync to the asset's provider.
+UPDATE quote_sync_state
+SET data_source = '',
+    error_count = 0,
+    last_error = NULL,
+    updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+WHERE asset_id IN (SELECT id FROM amfi_default_funds)
+  AND upper(data_source) IN ('', 'YAHOO');
+
+DROP TABLE amfi_default_funds;
