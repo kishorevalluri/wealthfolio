@@ -247,6 +247,21 @@ pub fn value_harvest_lot(
     })
 }
 
+/// The first `quantity` units of `lots`, oldest first.
+fn take_oldest(lots: &[IndianHarvestLot], quantity: Decimal) -> IndianHarvestSale {
+    let mut sale = IndianHarvestSale::default();
+    let mut left = quantity;
+    for lot in lots {
+        if left <= Decimal::ZERO {
+            break;
+        }
+        let units = left.min(lot.quantity);
+        add_units(&mut sale, lot, units);
+        left -= units;
+    }
+    sale
+}
+
 fn add_units(sale: &mut IndianHarvestSale, lot: &IndianHarvestLot, units: Decimal) {
     if lot.quantity.is_zero() {
         return;
@@ -262,7 +277,9 @@ fn add_units(sale: &mut IndianHarvestSale, lot: &IndianHarvestLot, units: Decima
 
 /// The oldest units to sell to book long-term Section 112A gain up to
 /// `room`. Stops at the first lot that isn't a long-term 112A lot, since
-/// selling further would book a short-term gain.
+/// selling further would book a short-term gain. A long-term lot at a loss
+/// on the way is sold too: its loss is netted against the other lots' gain
+/// in the year's long-term gain, so the net is what counts against the room.
 pub fn suggest_gain_sale(
     lots: &[IndianHarvestLot],
     room: Decimal,
@@ -288,20 +305,7 @@ pub fn suggest_gain_sale(
         }
     }
     // Whole lots taken can leave a fraction only a fund sale can place.
-    let quantity = tradable(sale.quantity, fractional);
-    if quantity < sale.quantity {
-        let mut trimmed = IndianHarvestSale::default();
-        let mut left = quantity;
-        for lot in lots {
-            if left <= Decimal::ZERO {
-                break;
-            }
-            let units = left.min(lot.quantity);
-            add_units(&mut trimmed, lot, units);
-            left -= units;
-        }
-        sale = trimmed;
-    }
+    let sale = take_oldest(lots, tradable(sale.quantity, fractional));
     (sale.quantity > Decimal::ZERO && sale.long_term_gain > Decimal::ZERO).then_some(sale)
 }
 
@@ -318,11 +322,8 @@ pub fn suggest_loss_sale(lots: &[IndianHarvestLot], fractional: bool) -> Option<
         }
     }
     // A fraction of a share left by a split cannot be sold on the exchange.
-    best.map(|mut sale| {
-        sale.quantity = tradable(sale.quantity, fractional);
-        sale
-    })
-    .filter(|sale| sale.quantity > Decimal::ZERO)
+    let sale = take_oldest(lots, tradable(best?.quantity, fractional));
+    (sale.quantity > Decimal::ZERO && sale.gain() < Decimal::ZERO).then_some(sale)
 }
 
 /// Splits the room across holdings, the largest available gain first, so the
@@ -424,7 +425,10 @@ pub async fn compute_indian_harvest_plan(
     for account_id in account_ids {
         open_lots.extend(lots_repo.get_open_lots_for_account(account_id).await?);
     }
-    open_lots.retain(|lot| lot.currency.eq_ignore_ascii_case("INR"));
+    // Cost is in the base currency and value in the lot's: both must be rupees.
+    open_lots.retain(|lot| {
+        lot.currency.eq_ignore_ascii_case("INR") && lot.base_currency.eq_ignore_ascii_case("INR")
+    });
     if open_lots.is_empty() {
         return Ok(plan);
     }

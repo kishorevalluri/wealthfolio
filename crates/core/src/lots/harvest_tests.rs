@@ -202,3 +202,15 @@ fn the_plan_shares_the_room_largest_gain_first() {
     assert_eq!(plan[1].quantity, dec!(2));
     assert_eq!(plan[1].long_term_gain, dec!(100));
 }
+
+#[test]
+fn a_loss_sale_of_whole_shares_counts_only_those_shares() {
+    // 10.5 shares after a split, each at a loss of 100: sell 10, book 1,000.
+    let mut l = lot("a", "2024-01-01", "10.5", "3150");
+    l.split_ratio = "1".into();
+    let lots = valued(&[l], dec!(200), "2026-01-15");
+    let sale = suggest_loss_sale(&lots, false).expect("a sale");
+    assert_eq!(sale.quantity, dec!(10));
+    assert_eq!(sale.gain(), dec!(-1000));
+    assert_eq!(sale.value, dec!(2000));
+}

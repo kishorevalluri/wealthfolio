@@ -1,5 +1,6 @@
 import { getIndianHarvestPlan } from "@/adapters";
 import { useAccounts } from "@/hooks/use-accounts";
+import { useBalancePrivacy } from "@/hooks/use-balance-privacy";
 import { QueryKeys } from "@/lib/query-keys";
 import type { AccountScope, IndianHarvestHolding, IndianHarvestPlan } from "@/lib/types";
 import { Badge } from "@wealthfolio/ui/components/ui/badge";
@@ -39,7 +40,8 @@ function daysBetween(from?: string | null, to?: string | null): number | null {
 }
 
 function Inr({ value }: { value: number }) {
-  return <AmountDisplay value={value} currency="INR" isHidden={false} />;
+  const { isBalanceHidden } = useBalancePrivacy();
+  return <AmountDisplay value={value} currency="INR" isHidden={isBalanceHidden} />;
 }
 
 /** Turning-long-term lots that are in gain: waiting moves the gain to long-term. */
@@ -90,6 +92,9 @@ export function HarvestCard({ filter }: { filter: AccountScope }) {
 
 export function HarvestPlanView({ plan }: { plan: IndianHarvestPlan }) {
   const { accounts } = useAccounts();
+  const { isBalanceHidden } = useBalancePrivacy();
+  const rupees = (value: number) =>
+    isBalanceHidden ? "₹••••" : `₹${Math.round(value).toLocaleString("en-IN")}`;
   const accountName = useMemo(() => {
     const names = new Map(accounts.map((a) => [a.id, a.name]));
     return (id: string) => names.get(id) ?? id;
@@ -131,7 +136,7 @@ export function HarvestPlanView({ plan }: { plan: IndianHarvestPlan }) {
             </div>
             <div className="text-muted-foreground text-xs">
               {lossesAvailable > 0
-                ? `₹${Math.round(exemptionLeft).toLocaleString("en-IN")} of the Section ${sec112a} exemption, plus ₹${Math.round(lossesAvailable).toLocaleString("en-IN")} of losses a new gain is set off against first`
+                ? `${rupees(exemptionLeft)} of the Section ${sec112a} exemption, plus ${rupees(lossesAvailable)} of losses a new gain is set off against first`
                 : `Left of the Section ${sec112a} exemption`}
             </div>
           </div>

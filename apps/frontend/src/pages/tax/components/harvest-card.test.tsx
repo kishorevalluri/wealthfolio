@@ -4,6 +4,9 @@ import { describe, expect, it, vi } from "vitest";
 import type { IndianHarvestHolding, IndianHarvestPlan } from "@/lib/types";
 import { HarvestPlanView, lossRows, turningLongTermRows } from "./harvest-card";
 
+vi.mock("@/hooks/use-balance-privacy", () => ({
+  useBalancePrivacy: () => ({ isBalanceHidden: false }),
+}));
 vi.mock("@/hooks/use-accounts", () => ({
   useAccounts: () => ({ accounts: [{ id: "zerodha", name: "Zerodha" }], isLoading: false }),
 }));
