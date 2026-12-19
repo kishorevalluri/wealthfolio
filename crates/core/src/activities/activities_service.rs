@@ -9215,9 +9215,11 @@ impl ActivityService {
     /// Same-account cash FX conversions match on same date/account with different currencies.
     /// Stores on each imported asset the ISIN its rows carry, when the asset
     /// has none yet. Of rows that disagree (a face-value change gives a new
-    /// ISIN) the latest row's wins. Bonds keep their own identity rules.
+    /// ISIN) the latest row's wins; on the same date a row bringing units in
+    /// (the credit leg of a split or conversion) beats one taking them out.
+    /// Bonds keep their own identity rules.
     async fn record_import_isins(&self, sources: &[ActivityImport], prepared: &[NewActivity]) {
-        let mut latest: HashMap<String, (String, String)> = HashMap::new();
+        let mut latest: HashMap<String, ((String, bool), String)> = HashMap::new();
         for (source, activity) in sources.iter().zip(prepared) {
             let Some(isin) = normalize_isin_key(source.isin.as_deref())
                 .filter(|isin| crate::utils::isin::parse_isin(isin).is_ok())
@@ -9232,11 +9234,18 @@ impl ActivityService {
             else {
                 continue;
             };
-            let date = activity.activity_date.clone();
+            let incoming = matches!(
+                activity.activity_type.as_str(),
+                ACTIVITY_TYPE_BUY | ACTIVITY_TYPE_TRANSFER_IN
+            ) || activity
+                .subtype
+                .as_deref()
+                .is_some_and(|subtype| subtype.ends_with("_IN"));
+            let rank = (activity.activity_date.clone(), incoming);
             match latest.get(&asset_id) {
-                Some((seen, _)) if *seen > date => {}
+                Some((seen, _)) if *seen > rank => {}
                 _ => {
-                    latest.insert(asset_id, (date, isin));
+                    latest.insert(asset_id, (rank, isin));
                 }
             }
         }

@@ -1210,6 +1210,11 @@ export function pairCorporateActionConversions(
   return result;
 }
 
+function wellFormedIsin(value: string | undefined): string | undefined {
+  const isin = value?.trim().toUpperCase();
+  return isin && /^[A-Z]{2}[A-Z0-9]{9}\d$/.test(isin) ? isin : undefined;
+}
+
 export function draftToActivityImport(draft: DraftActivity): ActivityImport {
   const activityType = draft.activityType?.trim().toUpperCase();
   const subtype = canonicalizeActivitySubtype(draft.activityType ?? "", draft.subtype?.trim());
@@ -1239,6 +1244,10 @@ export function draftToActivityImport(draft: DraftActivity): ActivityImport {
     quoteMode: draft.quoteMode as ActivityImport["quoteMode"],
     providerId: draft.providerId,
     providerSymbol: draft.providerSymbol,
+    // The backend keeps a row's ISIN on its asset (ClearTax 112A, AIS check)
+    // and finds an existing asset by it on later imports. Send only a
+    // well-formed one so a stray value never lands on an asset.
+    isin: wellFormedIsin(draft.isin),
     errors: draft.errors,
     isValid:
       draft.status === "valid" ||
