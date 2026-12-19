@@ -1740,6 +1740,36 @@ pub async fn get_nse_corporate_action_proposals(
 }
 
 #[tauri::command]
+pub async fn get_indian_harvest_plan(
+    state: ProfileAccess,
+    filter: Option<AccountScopeInput>,
+) -> Result<wealthfolio_core::lots::IndianHarvestPlan, String> {
+    let context = state.context()?;
+    let account_ids: Vec<String> = if let Some(input) = filter {
+        let af = input.into_account_filter()?;
+        resolve_scope(&af, &context).await?.account_ids
+    } else {
+        context
+            .account_service()
+            .get_active_accounts()
+            .map_err(|e| format!("Failed to fetch active accounts: {}", e))?
+            .into_iter()
+            .map(|account| account.id)
+            .collect()
+    };
+    wealthfolio_core::lots::compute_indian_harvest_plan(
+        context.lots_repository.as_ref(),
+        context.asset_service().as_ref(),
+        context.activity_service().as_ref(),
+        context.quote_service().as_ref(),
+        &account_ids,
+        wealthfolio_core::lots::indian_today(),
+    )
+    .await
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 pub async fn get_indian_tax_summary(
     state: ProfileAccess,
     filter: Option<AccountScopeInput>,

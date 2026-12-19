@@ -196,6 +196,7 @@ export {
   getHoldingsByAllocation,
   getIncomeSummary,
   getIndianTaxSummary,
+  getIndianHarvestPlan,
   getNseCorporateActionProposals,
   getCurrentValuation,
   getLatestValuations,

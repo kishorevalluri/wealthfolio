@@ -14,8 +14,9 @@ use wealthfolio_core::{
     },
     exports::{format_records, ExportFileFormat},
     lots::{
-        build_cleartax_workbook, cleartax_file_name, compute_indian_tax_summary,
-        to_schedule_cg_rows, IndianTaxYearSummary,
+        build_cleartax_workbook, cleartax_file_name, compute_indian_harvest_plan,
+        compute_indian_tax_summary, indian_today, to_schedule_cg_rows, IndianHarvestPlan,
+        IndianTaxYearSummary,
     },
     portfolios::AccountScope,
 };
@@ -276,6 +277,30 @@ async fn get_nse_corporate_action_proposals(
     Ok(Json(proposals))
 }
 
+#[derive(serde::Deserialize, Default)]
+pub struct IndianHarvestBody {
+    pub filter: Option<AccountScope>,
+}
+
+/// POST /tax/indian/harvest/query: what to sell before 31 March.
+async fn get_indian_harvest_plan(
+    axum::Extension(state): axum::Extension<Arc<AppState>>,
+    body: Option<Json<IndianHarvestBody>>,
+) -> ApiResult<Json<IndianHarvestPlan>> {
+    let body = body.map(|Json(b)| b).unwrap_or_default();
+    let account_ids = resolve_tax_accounts(&state, body.filter.as_ref(), None)?;
+    let plan = compute_indian_harvest_plan(
+        state.lots_repository.as_ref(),
+        state.asset_service.as_ref(),
+        state.activity_service.as_ref(),
+        state.quote_service.as_ref(),
+        &account_ids,
+        indian_today(),
+    )
+    .await?;
+    Ok(Json(plan))
+}
+
 pub fn router<S: Clone + Send + Sync + 'static>() -> Router<S> {
     Router::new()
         .route(
@@ -287,6 +312,7 @@ pub fn router<S: Clone + Send + Sync + 'static>() -> Router<S> {
             "/tax/indian/summary/query",
             post(get_indian_tax_summary_post),
         )
+        .route("/tax/indian/harvest/query", post(get_indian_harvest_plan))
         .route("/tax/indian/schedule-cg/export", get(export_schedule_cg))
         .route(
             "/tax/indian/schedule-cg/export/query",
