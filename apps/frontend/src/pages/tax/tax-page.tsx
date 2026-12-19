@@ -447,6 +447,8 @@ function FillFmvButton() {
     mutationFn: fillMissingFmv2018,
     onSuccess: (result) => {
       queryClient.invalidateQueries({ queryKey: [QueryKeys.INDIAN_TAX_SUMMARY] });
+      queryClient.invalidateQueries({ queryKey: [QueryKeys.ASSETS] });
+      queryClient.invalidateQueries({ queryKey: [QueryKeys.ASSET_DATA] });
       const filled = result.filled.map((f) => f.name).join(", ");
       const skipped = result.skipped.map((s) => `${s.name} (${s.reason})`).join("; ");
       toast({
