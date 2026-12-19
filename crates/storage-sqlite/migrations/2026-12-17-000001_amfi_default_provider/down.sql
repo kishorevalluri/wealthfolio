@@ -1,3 +1,3 @@
--- Funds moved to AMFI cannot be told from funds that chose it, so they stay.
--- Only the provider's default state goes back.
-UPDATE market_data_providers SET enabled = FALSE WHERE id = 'AMFI';
+-- Nothing to undo: funds moved to AMFI cannot be told from funds that chose it,
+-- and they need the provider on, so it stays on.
+SELECT 1;

@@ -1,17 +1,25 @@
 -- AMFI is the default price source for unlisted Indian mutual funds, so it is
--- switched on, and funds that were left on Yahoo move over to it.
-UPDATE market_data_providers SET enabled = TRUE WHERE id = 'AMFI';
+-- switched on, and funds that were left on Yahoo move over to it. A provider
+-- that has synced, or has prices stored, was in use, so one that is off now was
+-- turned off on purpose: it stays off and no fund moves to it.
+UPDATE market_data_providers
+SET enabled = TRUE
+WHERE id = 'AMFI'
+  AND last_synced_at IS NULL
+  AND last_sync_status IS NULL
+  AND NOT EXISTS (SELECT 1 FROM quotes WHERE quotes.source = 'AMFI');
 
 -- An unlisted fund has an ISIN starting INF, in its symbol or its identifiers,
--- and no exchange. Funds that name a provider other than Yahoo keep it, and so
--- does any fund that already has a price from Yahoo.
+-- and no exchange; an INF ISIN is an Indian fund whatever its currency is set
+-- to. Funds that name a provider other than Yahoo keep it, and so does any fund
+-- that already has a price from Yahoo.
 CREATE TEMP TABLE amfi_default_funds AS
 SELECT id
 FROM assets
-WHERE kind = 'INVESTMENT'
+WHERE EXISTS (SELECT 1 FROM market_data_providers WHERE id = 'AMFI' AND enabled)
+  AND kind = 'INVESTMENT'
   AND quote_mode = 'MARKET'
   AND instrument_type = 'EQUITY'
-  AND upper(trim(quote_ccy)) = 'INR'
   AND (instrument_exchange_mic IS NULL OR trim(instrument_exchange_mic) = '')
   AND (
         upper(trim(coalesce(instrument_symbol, '')))

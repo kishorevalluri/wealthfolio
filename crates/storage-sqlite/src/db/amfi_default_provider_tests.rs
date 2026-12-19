@@ -164,6 +164,7 @@ fn turns_amfi_on_and_moves_unlisted_funds_without_a_chosen_provider() {
         "by-metadata",
         "yahoo-no-quotes",
         "keeps-overrides",
+        "usd-fund",
     ] {
         assert_eq!(provider(&conn, id).as_deref(), Some("AMFI"), "{id}");
     }
@@ -184,7 +185,6 @@ fn turns_amfi_on_and_moves_unlisted_funds_without_a_chosen_provider() {
     for id in [
         "stock",
         "no-isin",
-        "usd-fund",
         "unset-quoted",
         "array-config",
         "string-config",
@@ -217,4 +217,34 @@ fn turns_amfi_on_and_moves_unlisted_funds_without_a_chosen_provider() {
     // A second run changes nothing.
     conn.execute_batch(UP).unwrap();
     assert_eq!(provider(&conn, "no-config").as_deref(), Some("AMFI"));
+}
+
+#[test]
+fn leaves_amfi_off_and_funds_alone_when_it_was_turned_off_after_use() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("amfi-off.db");
+    DbAccess::plaintext(path.to_str().unwrap())
+        .run_migrations()
+        .unwrap();
+    let conn = Connection::open(path).unwrap();
+    insert_asset(&conn, "fund", &isin(1), None, None, None);
+    conn.execute(
+        "UPDATE market_data_providers
+         SET enabled = FALSE, last_synced_at = '2026-12-01T00:00:00Z', last_sync_status = 'OK'
+         WHERE id = 'AMFI'",
+        [],
+    )
+    .unwrap();
+
+    conn.execute_batch(UP).unwrap();
+
+    let enabled: bool = conn
+        .query_row(
+            "SELECT enabled FROM market_data_providers WHERE id = 'AMFI'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert!(!enabled);
+    assert_eq!(provider(&conn, "fund"), None);
 }
