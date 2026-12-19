@@ -1890,6 +1890,69 @@ fn save_indian_tax_export(
     }
 }
 
+async fn indian_report(
+    state: &ProfileAccess,
+    filter: Option<AccountScopeInput>,
+    financial_year: Option<i32>,
+) -> Result<wealthfolio_core::lots::IndianReport, String> {
+    let context = state.context()?;
+    let account_ids: Vec<String> = if let Some(input) = filter {
+        let af = input.into_account_filter()?;
+        resolve_scope(&af, &context).await?.account_ids
+    } else {
+        context
+            .account_service()
+            .get_active_accounts()
+            .map_err(|e| format!("Failed to fetch active accounts: {}", e))?
+            .into_iter()
+            .map(|account| account.id)
+            .collect()
+    };
+    let accounts = context
+        .account_service()
+        .get_accounts_by_ids(&account_ids)
+        .map_err(|e| e.to_string())?;
+    let fy = financial_year.unwrap_or_else(|| {
+        wealthfolio_core::lots::financial_year_of(wealthfolio_core::lots::indian_today())
+    });
+    wealthfolio_core::lots::compute_indian_report(
+        context.holdings_service().as_ref(),
+        context.lots_repository.as_ref(),
+        context.asset_service().as_ref(),
+        context.activity_service().as_ref(),
+        context.quote_service().as_ref(),
+        &accounts,
+        &context.get_base_currency(),
+        fy,
+        wealthfolio_core::lots::indian_today(),
+    )
+    .await
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn get_indian_report(
+    state: ProfileAccess,
+    filter: Option<AccountScopeInput>,
+    financial_year: Option<i32>,
+) -> Result<wealthfolio_core::lots::IndianReport, String> {
+    indian_report(&state, filter, financial_year).await
+}
+
+#[tauri::command]
+pub async fn export_indian_report(
+    app_handle: AppHandle,
+    state: ProfileAccess,
+    filter: Option<AccountScopeInput>,
+    financial_year: Option<i32>,
+) -> Result<DataExportResult, String> {
+    let report = indian_report(&state, filter, financial_year).await?;
+    let content =
+        wealthfolio_core::lots::build_indian_report_workbook(&report).map_err(|e| e.to_string())?;
+    let filename = wealthfolio_core::lots::indian_report_file_name(report.fy_start_year);
+    save_indian_tax_export(&app_handle, &state, filename, &content)
+}
+
 #[tauri::command]
 pub async fn export_indian_schedule_cg(
     app_handle: AppHandle,

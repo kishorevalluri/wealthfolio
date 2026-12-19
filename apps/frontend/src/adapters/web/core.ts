@@ -68,6 +68,7 @@ export const COMMANDS: CommandMap = {
   get_income_summary: { method: "POST", path: "/income/summary/query" },
   get_indian_tax_summary: { method: "POST", path: "/tax/indian/summary/query" },
   get_indian_harvest_plan: { method: "POST", path: "/tax/indian/harvest/query" },
+  get_indian_report: { method: "POST", path: "/tax/indian/report/query" },
   get_nse_corporate_action_proposals: { method: "POST", path: "/corporate-actions/nse/proposals" },
   // Goals
   get_goals: { method: "GET", path: "/goals" },
@@ -783,6 +784,11 @@ export const invoke = async <T>(command: string, payload?: Record<string, unknow
       } else {
         body = JSON.stringify({ filter: p?.filter ?? null });
       }
+      break;
+    }
+    case "get_indian_report": {
+      const p = payload as { filter?: unknown; financialYear?: number };
+      body = JSON.stringify({ filter: p?.filter ?? null, financialYear: p?.financialYear ?? null });
       break;
     }
     case "get_indian_harvest_plan": {

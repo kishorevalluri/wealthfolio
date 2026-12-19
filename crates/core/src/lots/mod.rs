@@ -27,6 +27,7 @@ pub mod cleartax_export;
 pub mod harvest;
 pub mod indian_tax;
 pub mod other_sources;
+pub mod reports;
 pub mod tax_export;
 pub mod tax_service;
 pub use cleartax_export::{
@@ -40,6 +41,10 @@ pub use indian_tax::*;
 pub use other_sources::{
     summarize_other_sources, IndianDividendByAsset, IndianDividendPayment,
     IndianOtherSourcesSummary,
+};
+pub use reports::{
+    build_indian_report_workbook, compute_indian_report, indian_report_file_name, IndianReport,
+    IndianReportHolding,
 };
 pub use tax_export::{to_schedule_cg_rows, ScheduleCgRow, INCOME_TAX_ACT_2025_FIRST_YEAR};
 pub use tax_service::{

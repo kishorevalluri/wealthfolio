@@ -1,4 +1,9 @@
-import { exportIndianClearTax, exportIndianScheduleCg, getIndianTaxSummary } from "@/adapters";
+import {
+  exportIndianClearTax,
+  exportIndianReport,
+  exportIndianScheduleCg,
+  getIndianTaxSummary,
+} from "@/adapters";
 import { AccountScopeSelector } from "@/components/account-filter-selector";
 import { useAccountScopeStore } from "@/lib/account-scope-store";
 import { QueryKeys } from "@/lib/query-keys";
@@ -47,7 +52,7 @@ import {
 import { useQuery } from "@tanstack/react-query";
 import React, { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { useAccounts } from "@/hooks/use-accounts";
 import type { Account } from "@/lib/types";
 import { AisReconciliationCard } from "./components/ais-reconciliation-card";
@@ -625,6 +630,8 @@ export default function TaxPage() {
   const [selectedFY, setSelectedFY] = useState(String(currentFY));
   const [isExporting, setIsExporting] = useState(false);
   const [isExportingClearTax, setIsExportingClearTax] = useState(false);
+  const [isExportingReport, setIsExportingReport] = useState(false);
+  const navigate = useNavigate();
 
   const accountFilter = useAccountScopeStore((state) => state.scope);
   const { accounts } = useAccounts();
@@ -713,7 +720,29 @@ export default function TaxPage() {
     }
   };
 
-  const isExportingAny = isExporting || isExportingClearTax;
+  const handleExportReport = async () => {
+    try {
+      setIsExportingReport(true);
+      const result = await exportIndianReport(accountFilter, parseInt(selectedFY));
+      if (result.status === "saved") {
+        toast({
+          title: "Report exported",
+          description: `Saved ${result.filename ?? "the report"}.`,
+          variant: "success",
+        });
+      }
+    } catch (err) {
+      toast({
+        title: "Export Failed",
+        description: err instanceof Error ? err.message : "Failed to export the report.",
+        variant: "destructive",
+      });
+    } finally {
+      setIsExportingReport(false);
+    }
+  };
+
+  const isExportingAny = isExporting || isExportingClearTax || isExportingReport;
   const canExportClearTax = !isLoading && !!summary?.cleartaxFiles;
   const canExportScheduleCg = !isLoading && !!summary?.calculations?.length;
 
@@ -723,7 +752,7 @@ export default function TaxPage() {
         render={
           <Button
             size="sm"
-            disabled={isExportingAny || (!canExportClearTax && !canExportScheduleCg)}
+            disabled={isExportingAny}
             className="gap-1.5 text-xs font-medium"
             data-testid="tax-export-button"
             aria-label="Export"
@@ -738,6 +767,22 @@ export default function TaxPage() {
         }
       />
       <DropdownMenuContent align="end" className="w-72">
+        <DropdownMenuItem disabled={isLoading} onClick={handleExportReport}>
+          <div className="flex flex-col">
+            <span className="font-medium">Portfolio and tax report (.xlsx)</span>
+            <span className="text-muted-foreground text-xs">
+              Holdings with gains and XIRR, the year's sales, dividends and interest
+            </span>
+          </div>
+        </DropdownMenuItem>
+        <DropdownMenuItem onClick={() => navigate(`/tax/report?fy=${selectedFY}`)}>
+          <div className="flex flex-col">
+            <span className="font-medium">Report as PDF</span>
+            <span className="text-muted-foreground text-xs">
+              The same report on a page to print or save as PDF
+            </span>
+          </div>
+        </DropdownMenuItem>
         <DropdownMenuItem disabled={!canExportClearTax} onClick={handleExportClearTax}>
           <div className="flex flex-col">
             <span className="font-medium">ClearTax workbook (.xlsx)</span>

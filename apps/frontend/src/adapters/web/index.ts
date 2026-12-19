@@ -197,6 +197,7 @@ export {
   getIncomeSummary,
   getIndianTaxSummary,
   getIndianHarvestPlan,
+  getIndianReport,
   getNseCorporateActionProposals,
   getCurrentValuation,
   getLatestValuations,
@@ -410,7 +411,12 @@ export {
 } from "../shared/allocation-targets";
 
 // Data Export Commands
-export { exportDataFile, exportIndianClearTax, exportIndianScheduleCg } from "./exports";
+export {
+  exportDataFile,
+  exportIndianClearTax,
+  exportIndianReport,
+  exportIndianScheduleCg,
+} from "./exports";
 
 // ============================================================================
 // Platform-specific modules (different implementations for web vs desktop)
