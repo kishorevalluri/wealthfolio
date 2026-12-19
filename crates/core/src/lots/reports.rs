@@ -412,6 +412,9 @@ fn write_summary(ws: &mut Worksheet, r: &IndianReport, f: &Formats) -> Result<()
     }
     let t = &r.tax;
     let os = &t.other_sources;
+    let s112a = super::tax_export::section_label(super::IndianTaxSection::Sec112a, r.fy_start_year);
+    let s112a_gain = format!("  {s112a} long-term gain");
+    let s112a_used = format!("  {s112a} exemption used");
     let rows: [(&str, Option<Decimal>); 19] = [
         ("Holdings", None),
         ("Cost of holdings", Some(r.total_cost)),
@@ -428,11 +431,8 @@ fn write_summary(ws: &mut Worksheet, r: &IndianReport, f: &Formats) -> Result<()
         ("Capital gains of the year", None),
         ("Short-term capital gain", Some(t.stcg_total)),
         ("Long-term capital gain", Some(t.ltcg_total)),
-        ("  Section 112A long-term gain", Some(t.sec_112a_ltcg_gross)),
-        (
-            "  Section 112A exemption used",
-            Some(t.sec_112a_exemption_applied),
-        ),
+        (s112a_gain.as_str(), Some(t.sec_112a_ltcg_gross)),
+        (s112a_used.as_str(), Some(t.sec_112a_exemption_applied)),
         ("Intraday (speculative) profit", Some(t.speculative_income)),
         (
             "Estimated tax on capital gains, with cess",
@@ -559,7 +559,7 @@ fn write_gains(ws: &mut Worksheet, r: &IndianReport, f: &Formats) -> Result<()> 
         &[
             ("Holding", 34.0),
             ("ISIN", 14.0),
-            ("Section", 10.0),
+            ("Section", 24.0),
             ("Term", 11.0),
             ("Quantity", 11.0),
             ("Bought", 13.0),
@@ -577,14 +577,7 @@ fn write_gains(ws: &mut Worksheet, r: &IndianReport, f: &Formats) -> Result<()> 
     calcs.sort_by(|a, b| (a.disposal_date, &a.asset_name).cmp(&(b.disposal_date, &b.asset_name)));
     let mut row = 1;
     for c in calcs {
-        let section = match c.tax_section {
-            super::IndianTaxSection::Sec111a => "111A",
-            super::IndianTaxSection::Sec112a => "112A",
-            super::IndianTaxSection::Sec112 => "112",
-            super::IndianTaxSection::Sec50aa => "50AA",
-            super::IndianTaxSection::SlabStcg => "Slab rate",
-            super::IndianTaxSection::Sec10_38 => "10(38)",
-        };
+        let section = super::tax_export::section_label(c.tax_section, r.fy_start_year);
         let term = match c.holding_period {
             super::HoldingPeriodCategory::ShortTerm => "Short-term",
             super::HoldingPeriodCategory::LongTerm => "Long-term",
