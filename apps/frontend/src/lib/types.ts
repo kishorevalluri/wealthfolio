@@ -3238,6 +3238,12 @@ export interface IndianTaxYearSummary {
   calculations: IndianCapitalGainCalculation[];
 }
 
+/** Result of filling missing 31 Jan 2018 values from stored prices. */
+export interface Fmv2018FillResult {
+  filled: { assetId: string; name: string; value: string; priceDate: string }[];
+  skipped: { assetId: string; name: string; reason: string }[];
+}
+
 /** A corporate action NSE lists for a share an account held on its ex-date. */
 export interface CorporateActionProposal {
   kind: "BONUS" | "SPLIT" | "DIVIDEND" | "REVIEW";

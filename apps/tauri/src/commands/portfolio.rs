@@ -1740,6 +1740,21 @@ pub async fn get_nse_corporate_action_proposals(
 }
 
 #[tauri::command]
+pub async fn fill_missing_fmv_2018(
+    state: ProfileAccess,
+) -> Result<wealthfolio_core::lots::Fmv2018FillResult, String> {
+    let context = state.context()?;
+    wealthfolio_core::lots::fill_missing_fmv_2018(
+        context.lots_repository.as_ref(),
+        context.asset_service().as_ref(),
+        context.activity_service().as_ref(),
+        context.quote_service().as_ref(),
+    )
+    .await
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 pub async fn get_indian_tax_summary(
     state: ProfileAccess,
     filter: Option<AccountScopeInput>,
