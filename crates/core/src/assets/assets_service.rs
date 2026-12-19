@@ -462,14 +462,64 @@ impl AssetService {
         }
     }
 
+    /// An unlisted Indian mutual fund: an equity-like instrument with an Indian
+    /// fund ISIN (`INF...`), as its symbol or as a separate identifier, and no
+    /// exchange. Listed funds and ETFs carry an exchange and keep Yahoo.
+    fn is_unlisted_indian_fund(
+        instrument_type: Option<&InstrumentType>,
+        instrument_symbol: Option<&str>,
+        isin: Option<&str>,
+        exchange_mic: Option<&str>,
+    ) -> bool {
+        matches!(instrument_type, Some(InstrumentType::Equity))
+            && exchange_mic.is_none_or(|mic| mic.trim().is_empty())
+            && [instrument_symbol, isin].into_iter().flatten().any(|id| {
+                let id = id.trim();
+                looks_like_isin(id) && id.get(..3).is_some_and(|p| p.eq_ignore_ascii_case("INF"))
+            })
+    }
+
+    /// The ISIN in an asset's `metadata.identifiers`, if it has one.
+    fn metadata_isin(metadata: Option<&serde_json::Value>) -> Option<&str> {
+        metadata?.get("identifiers")?.get("isin")?.as_str()
+    }
+
+    /// A new AMFI fund keeps its ISIN, which AMFI looks funds up by, in its
+    /// identifiers: its symbol may be a scheme code or the scheme's name.
+    fn amfi_fund_metadata(
+        provider_config: Option<&serde_json::Value>,
+        isin: Option<&str>,
+    ) -> Option<serde_json::Value> {
+        let prefers_amfi = provider_config
+            .and_then(|config| config.get("preferred_provider"))
+            .and_then(|provider| provider.as_str())
+            == Some("AMFI");
+        let isin = isin?.trim().to_uppercase();
+        (prefers_amfi
+            && looks_like_isin(&isin)
+            && Self::is_unlisted_indian_fund(
+                Some(&InstrumentType::Equity),
+                None,
+                Some(&isin),
+                None,
+            ))
+        .then(|| serde_json::json!({ "identifiers": { "isin": isin } }))
+    }
+
     fn inferred_provider_config(
         quote_mode: QuoteMode,
         instrument_type: Option<&InstrumentType>,
         instrument_symbol: Option<&str>,
+        isin: Option<&str>,
         exchange_mic: Option<&str>,
     ) -> Option<serde_json::Value> {
         if quote_mode != QuoteMode::Market {
             return None;
+        }
+
+        // AMFI publishes the NAVs of these funds; Yahoo has none for them.
+        if Self::is_unlisted_indian_fund(instrument_type, instrument_symbol, isin, exchange_mic) {
+            return Some(serde_json::json!({ "preferred_provider": "AMFI" }));
         }
 
         if matches!(instrument_type, Some(InstrumentType::Equity))
@@ -1361,6 +1411,7 @@ impl AssetService {
                         .instrument_symbol
                         .as_deref()
                         .or(spec.instrument_symbol.as_deref()),
+                    Self::metadata_isin(spec.metadata.as_ref()),
                     resolved_mic.as_deref(),
                 )
             }),
@@ -2053,6 +2104,7 @@ impl AssetServiceTrait for AssetService {
                         quote_mode,
                         instrument_type.as_ref(),
                         Some(canonical_symbol.as_str()),
+                        input.isin.as_deref(),
                         exchange_mic.as_deref(),
                     )
                 }),
@@ -2090,7 +2142,10 @@ impl AssetServiceTrait for AssetService {
                     provider_id: provider_id.clone(),
                     provider_symbol: provider_symbol.clone(),
                     notes: None,
-                    metadata: None,
+                    metadata: Self::amfi_fund_metadata(
+                        provider_config.as_ref(),
+                        input.isin.as_deref(),
+                    ),
                 })
             } else {
                 None
@@ -2399,6 +2454,7 @@ impl AssetServiceTrait for AssetService {
                     new_asset.quote_mode,
                     new_asset.instrument_type.as_ref(),
                     new_asset.instrument_symbol.as_deref(),
+                    Self::metadata_isin(new_asset.metadata.as_ref()),
                     new_asset.instrument_exchange_mic.as_deref(),
                 )
             });
@@ -2644,6 +2700,7 @@ impl AssetServiceTrait for AssetService {
                     quote_mode,
                     instrument_type.as_ref(),
                     canonical_identity.instrument_symbol.as_deref(),
+                    Self::metadata_isin(asset_metadata_json.as_ref()),
                     canonical_identity
                         .instrument_exchange_mic
                         .as_deref()
@@ -6254,6 +6311,7 @@ mod tests {
             Some(&InstrumentType::Bond),
             Some("US91282CFT32"),
             None,
+            None,
         );
 
         assert!(provider_config.is_none());
@@ -6265,6 +6323,7 @@ mod tests {
             QuoteMode::Market,
             Some(&InstrumentType::Equity),
             Some("SHOP"),
+            None,
             Some("XTSE"),
         );
 
@@ -6277,6 +6336,7 @@ mod tests {
             QuoteMode::Market,
             Some(&InstrumentType::Equity),
             Some("IE00BTJRMP35"),
+            None,
             Some("XETR"),
         );
 
@@ -6293,6 +6353,7 @@ mod tests {
             QuoteMode::Market,
             Some(&InstrumentType::Equity),
             Some("AFLT"),
+            None,
             Some("MISX"),
         );
 
@@ -6306,9 +6367,88 @@ mod tests {
             QuoteMode::Manual,
             Some(&InstrumentType::Equity),
             Some("AFLT"),
+            None,
             Some("MISX"),
         );
         assert!(manual.is_none(), "manual assets keep no provider config");
+    }
+
+    #[test]
+    fn test_unlisted_indian_fund_prefers_amfi() {
+        let amfi = Some(serde_json::json!({ "preferred_provider": "AMFI" }));
+        // The ISIN as the symbol, or as a separate identifier under a fund name.
+        for (symbol, isin) in [
+            (Some("INF879O01027"), None),
+            (
+                Some("Parag Parikh Flexi Cap Fund - Direct Growth"),
+                Some("INF879O01027"),
+            ),
+            (Some("122639"), Some("inf879o01027")),
+        ] {
+            assert_eq!(
+                AssetService::inferred_provider_config(
+                    QuoteMode::Market,
+                    Some(&InstrumentType::Equity),
+                    symbol,
+                    isin,
+                    None,
+                ),
+                amfi,
+                "{symbol:?} {isin:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_listed_or_other_funds_do_not_prefer_amfi() {
+        let infer = |instrument_type, symbol, isin, mic, mode| {
+            AssetService::inferred_provider_config(mode, instrument_type, symbol, isin, mic)
+        };
+        let equity = Some(&InstrumentType::Equity);
+        // A listed ETF or fund has an exchange.
+        assert!(infer(
+            equity,
+            Some("INF204KB14I2"),
+            None,
+            Some("XBOM"),
+            QuoteMode::Market
+        )
+        .is_none());
+        assert!(infer(
+            equity,
+            Some("NIFTYBEES"),
+            Some("INF204KB14I2"),
+            Some("XNSE"),
+            QuoteMode::Market
+        )
+        .is_none());
+        // Not an Indian fund ISIN, or not a fund.
+        assert!(infer(equity, Some("INE002A01018"), None, None, QuoteMode::Market).is_none());
+        assert!(infer(equity, Some("US0378331005"), None, None, QuoteMode::Market).is_none());
+        assert!(infer(
+            Some(&InstrumentType::Bond),
+            Some("INF879O01027"),
+            None,
+            None,
+            QuoteMode::Market
+        )
+        .is_none());
+        // Manual assets are not priced by a provider.
+        assert!(infer(equity, Some("INF879O01027"), None, None, QuoteMode::Manual).is_none());
+    }
+
+    #[test]
+    fn test_amfi_fund_metadata_keeps_isin_only_for_amfi_funds() {
+        let amfi = serde_json::json!({ "preferred_provider": "AMFI" });
+        let yahoo = serde_json::json!({ "preferred_provider": "YAHOO" });
+        assert_eq!(
+            AssetService::amfi_fund_metadata(Some(&amfi), Some(" inf879o01027 ")),
+            Some(serde_json::json!({ "identifiers": { "isin": "INF879O01027" } }))
+        );
+        assert!(AssetService::amfi_fund_metadata(Some(&yahoo), Some("INF879O01027")).is_none());
+        assert!(AssetService::amfi_fund_metadata(None, Some("INF879O01027")).is_none());
+        assert!(AssetService::amfi_fund_metadata(Some(&amfi), Some("INE002A01018")).is_none());
+        assert!(AssetService::amfi_fund_metadata(Some(&amfi), None).is_none());
     }
 
     #[test]
