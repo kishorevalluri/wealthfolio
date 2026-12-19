@@ -94,6 +94,16 @@ fn turns_amfi_on_and_moves_unlisted_funds_without_a_chosen_provider() {
         None,
         Some(r#"{"preferred_provider":"CUSTOM_SCRAPER"}"#),
     );
+    insert_asset(&conn, "unset-quoted", &isin(40), None, None, None);
+    insert_asset(&conn, "array-config", &isin(41), None, None, Some("[]"));
+    insert_asset(
+        &conn,
+        "string-config",
+        &isin(42),
+        None,
+        None,
+        Some(r#""x""#),
+    );
     insert_asset(
         &conn,
         "yahoo-quoted",
@@ -114,7 +124,8 @@ fn turns_amfi_on_and_moves_unlisted_funds_without_a_chosen_provider() {
     .unwrap();
     conn.execute(
         "INSERT INTO quotes (id, asset_id, day, source, close, currency, created_at, timestamp)
-         VALUES ('q1', 'yahoo-quoted', '2026-12-01', 'YAHOO', '10', 'INR', '2026-12-01', '2026-12-01')",
+         VALUES ('q1', 'yahoo-quoted', '2026-12-01', 'YAHOO', '10', 'INR', '2026-12-01', '2026-12-01'),
+                ('q2', 'unset-quoted', '2026-12-01', 'YAHOO', '10', 'INR', '2026-12-01', '2026-12-01')",
         [],
     )
     .unwrap();
@@ -170,7 +181,14 @@ fn turns_amfi_on_and_moves_unlisted_funds_without_a_chosen_provider() {
         Some("CUSTOM_SCRAPER")
     );
     assert_eq!(provider(&conn, "yahoo-quoted").as_deref(), Some("YAHOO"));
-    for id in ["stock", "no-isin", "usd-fund"] {
+    for id in [
+        "stock",
+        "no-isin",
+        "usd-fund",
+        "unset-quoted",
+        "array-config",
+        "string-config",
+    ] {
         assert_eq!(provider(&conn, id), None, "{id}");
     }
 

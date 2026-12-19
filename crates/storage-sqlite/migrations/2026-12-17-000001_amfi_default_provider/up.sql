@@ -4,7 +4,7 @@ UPDATE market_data_providers SET enabled = TRUE WHERE id = 'AMFI';
 
 -- An unlisted fund has an ISIN starting INF, in its symbol or its identifiers,
 -- and no exchange. Funds that name a provider other than Yahoo keep it, and so
--- do funds on Yahoo that already have a price from it.
+-- does any fund that already has a price from Yahoo.
 CREATE TEMP TABLE amfi_default_funds AS
 SELECT id
 FROM assets
@@ -20,16 +20,18 @@ WHERE kind = 'INVESTMENT'
             CASE WHEN json_valid(metadata) THEN json_extract(metadata, '$.identifiers.isin') END, '')))
             GLOB 'INF[0-9A-Z][0-9A-Z][0-9A-Z][0-9A-Z][0-9A-Z][0-9A-Z][0-9A-Z][0-9A-Z][0-9A-Z]'
       )
-  AND (provider_config IS NULL OR json_type(provider_config) = 'object')
+  -- No provider, or Yahoo, which is where a fund lands when none was chosen.
+  -- A config that is not a JSON object is left as it is.
   AND (
-        json_extract(provider_config, '$.preferred_provider') IS NULL
-     OR (
-            upper(json_extract(provider_config, '$.preferred_provider')) = 'YAHOO'
-        AND NOT EXISTS (
-                SELECT 1 FROM quotes
-                WHERE quotes.asset_id = assets.id AND quotes.source = 'YAHOO')
-        )
-      );
+        provider_config IS NULL
+     OR (CASE WHEN json_valid(provider_config) THEN json_type(provider_config) END) = 'object'
+      )
+  AND coalesce(upper(CASE WHEN json_valid(provider_config)
+                          THEN json_extract(provider_config, '$.preferred_provider') END), 'YAHOO')
+      = 'YAHOO'
+  AND NOT EXISTS (
+        SELECT 1 FROM quotes
+        WHERE quotes.asset_id = assets.id AND quotes.source = 'YAHOO');
 
 UPDATE assets
 SET provider_config = json_set(coalesce(provider_config, '{}'), '$.preferred_provider', 'AMFI'),
