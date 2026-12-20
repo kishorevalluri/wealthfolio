@@ -1,5 +1,6 @@
 use crate::profiles::ProfileAccess;
 use std::collections::HashMap;
+use wealthfolio_core::activities::gmail_import;
 
 use log::debug;
 use wealthfolio_core::activities::{
@@ -460,4 +461,51 @@ pub async fn parse_pdf(
             debug!("PDF parse error: {}", e);
             e.to_string()
         })
+}
+
+#[tauri::command]
+pub async fn get_gmail_import_settings(
+    state: ProfileAccess,
+) -> Result<gmail_import::GmailImportSettings, String> {
+    let context = state.context()?;
+    gmail_import::get_gmail_import_settings(context.secret_store.as_ref())
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn save_gmail_import_settings(
+    input: gmail_import::GmailImportSettingsInput,
+    state: ProfileAccess,
+) -> Result<gmail_import::GmailImportSettings, String> {
+    let context = state.context()?;
+    gmail_import::save_gmail_import_settings(context.secret_store.as_ref(), input)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn delete_gmail_import_settings(state: ProfileAccess) -> Result<(), String> {
+    let context = state.context()?;
+    gmail_import::delete_gmail_import_settings(context.secret_store.as_ref())
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn fetch_gmail_contract_notes(
+    request: gmail_import::GmailFetchRequest,
+    state: ProfileAccess,
+) -> Result<gmail_import::GmailFetchResult, String> {
+    let context = state.context()?;
+    gmail_import::fetch_gmail_contract_notes(context.secret_store.clone(), request)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn record_gmail_import(
+    record: gmail_import::GmailImportRecord,
+    state: ProfileAccess,
+) -> Result<(), String> {
+    let context = state.context()?;
+    gmail_import::record_gmail_import(context.secret_store.as_ref(), record)
+        .map_err(|e| e.to_string())
 }

@@ -1413,6 +1413,31 @@
       "transfer": "Saldoübertragung / Bargeldvorschuss",
       "refund": "Erstattung / Gutschrift",
       "interest": "Zinsbelastung"
+    },
+    "gmail": {
+      "button": "Aus Gmail abrufen",
+      "title": "Kontraktnoten aus Gmail abrufen",
+      "description": "Lädt neue Kontraktnoten aus Ihrem Gmail und liest sie hier zur Prüfung ein. Importiert wird erst nach Ihrer Bestätigung.",
+      "address": "Gmail-Adresse",
+      "appPassword": "Google-App-Passwort",
+      "appPasswordKeep": "Gespeichert (leer lassen, um es zu behalten)",
+      "appPasswordHelp": "Verwenden Sie ein 16-stelliges App-Passwort, nicht Ihr Google-Passwort. Dafür muss die Bestätigung in zwei Schritten aktiv sein.",
+      "appPasswordLink": "App-Passwort erstellen",
+      "search": "Gmail-Suche (optional)",
+      "searchHelp": "Leer lassen für Kontraktnoten von Brokern. Absender des Brokers und Datum werden automatisch ergänzt.",
+      "save": "Speichern",
+      "connectedAs": "Verbunden als {{email}}",
+      "change": "Ändern",
+      "remove": "Entfernen",
+      "broker": "Broker",
+      "since": "E-Mails ab",
+      "sinceHelpLast": "Leer lassen, um E-Mails seit dem letzten Abruf am {{date}} zu laden.",
+      "sinceHelpFirst": "Leer lassen, um die letzten 60 Tage zu laden.",
+      "fetch": "Abrufen",
+      "nothingNew": "Keine Kontraktnoten seit {{date}} gefunden.",
+      "filesFetched": "Kontraktnoten aus Gmail: {{count}}",
+      "filesFetchedMore": "Kontraktnoten aus Gmail: {{count}} (für den Rest erneut abrufen)",
+      "filesLoaded": "Gelesene Kontraktnoten: {{count}}"
     }
   },
   "validation": {

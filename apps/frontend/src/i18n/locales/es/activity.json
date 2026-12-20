@@ -1462,6 +1462,31 @@
       "transfer": "Transferencia de saldo / Anticipo de efectivo",
       "refund": "Reembolso / Abono",
       "interest": "Cargo por intereses"
+    },
+    "gmail": {
+      "button": "Traer de Gmail",
+      "title": "Traer notas de contrato de Gmail",
+      "description": "Descarga las notas de contrato nuevas de tu Gmail y las lee aquí para revisarlas. No se importa nada hasta que confirmes.",
+      "address": "Dirección de Gmail",
+      "appPassword": "Contraseña de aplicación de Google",
+      "appPasswordKeep": "Guardada (déjala en blanco para conservarla)",
+      "appPasswordHelp": "Usa una contraseña de aplicación de 16 letras, no tu contraseña de Google. Requiere la verificación en dos pasos.",
+      "appPasswordLink": "Crear una contraseña de aplicación",
+      "search": "Búsqueda de Gmail (opcional)",
+      "searchHelp": "Déjala en blanco para las notas de contrato del bróker. El remitente del bróker y la fecha se añaden solos.",
+      "save": "Guardar",
+      "connectedAs": "Conectado como {{email}}",
+      "change": "Cambiar",
+      "remove": "Quitar",
+      "broker": "Bróker",
+      "since": "Correos desde",
+      "sinceHelpLast": "Déjalo en blanco para traer correos desde la última vez, el {{date}}.",
+      "sinceHelpFirst": "Déjalo en blanco para traer los últimos 60 días.",
+      "fetch": "Traer",
+      "nothingNew": "No hay notas de contrato desde el {{date}}.",
+      "filesFetched": "Notas de contrato de Gmail: {{count}}",
+      "filesFetchedMore": "Notas de contrato de Gmail: {{count}} (vuelve a traer para el resto)",
+      "filesLoaded": "Notas de contrato leídas: {{count}}"
     }
   },
   "validation": {

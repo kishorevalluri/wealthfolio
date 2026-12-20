@@ -1413,6 +1413,31 @@
       "transfer": "餘額轉移／預借現金",
       "refund": "退款／入帳",
       "interest": "利息費用"
+    },
+    "gmail": {
+      "button": "從 Gmail 取得",
+      "title": "從 Gmail 取得成交單",
+      "description": "從你的 Gmail 下載新的成交單，並在這裡讀取供你核對。確認之前不會匯入任何內容。",
+      "address": "Gmail 地址",
+      "appPassword": "Google 應用程式密碼",
+      "appPasswordKeep": "已儲存（留空則保留）",
+      "appPasswordHelp": "請使用 16 位應用程式密碼，而不是 Google 密碼。需要開啟兩步驟驗證。",
+      "appPasswordLink": "建立應用程式密碼",
+      "search": "Gmail 搜尋（選填）",
+      "searchHelp": "留空則尋找券商成交單。券商寄件者和日期會自動加上。",
+      "save": "儲存",
+      "connectedAs": "已連線為 {{email}}",
+      "change": "變更",
+      "remove": "移除",
+      "broker": "券商",
+      "since": "郵件起始日期",
+      "sinceHelpLast": "留空則取得上次（{{date}}）之後的郵件。",
+      "sinceHelpFirst": "留空則取得最近 60 天的郵件。",
+      "fetch": "取得",
+      "nothingNew": "{{date}} 以來沒有成交單。",
+      "filesFetched": "來自 Gmail 的成交單：{{count}} 份",
+      "filesFetchedMore": "來自 Gmail 的成交單：{{count}} 份（其餘請再次取得）",
+      "filesLoaded": "已讀取成交單：{{count}} 份"
     }
   },
   "validation": {

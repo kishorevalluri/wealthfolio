@@ -458,6 +458,103 @@ export const checkExistingDuplicates = async (
 };
 
 // ============================================================================
+// Gmail contract-note fetch
+// ============================================================================
+
+export interface GmailImportSettings {
+  email: string | null;
+  hasPassword: boolean;
+  query: string | null;
+  defaultQuery: string;
+  /** Last complete fetch (yyyy-mm-dd), by broker id. */
+  lastFetchedOn: Record<string, string>;
+}
+
+/** Brokers whose contract notes can be fetched from Gmail. */
+export type GmailBroker = "zerodha" | "upstox" | "dhan";
+
+export interface GmailImportSettingsInput {
+  email: string;
+  /** Blank keeps the saved app password. */
+  appPassword?: string | null;
+  /** Blank uses the default contract-note search. */
+  query?: string | null;
+}
+
+export interface GmailAttachment {
+  filename: string;
+  subject: string | null;
+  receivedAt: string | null;
+  contentBase64: string;
+}
+
+export interface GmailFetchResult {
+  since: string;
+  messagesFound: number;
+  messagesFetched: number;
+  hasMore: boolean;
+  /** Record with recordGmailImport after the notes are imported. */
+  fetchedThrough: string;
+  attachments: GmailAttachment[];
+}
+
+export const getGmailImportSettings = async (): Promise<GmailImportSettings> => {
+  try {
+    return await invoke<GmailImportSettings>("get_gmail_import_settings");
+  } catch (err) {
+    logger.error("Error loading Gmail import settings.");
+    throw err;
+  }
+};
+
+export const saveGmailImportSettings = async (
+  input: GmailImportSettingsInput,
+): Promise<GmailImportSettings> => {
+  try {
+    return await invoke<GmailImportSettings>("save_gmail_import_settings", { input });
+  } catch (err) {
+    logger.error("Error saving Gmail import settings.");
+    throw err;
+  }
+};
+
+export const deleteGmailImportSettings = async (): Promise<void> => {
+  try {
+    await invoke<void>("delete_gmail_import_settings");
+  } catch (err) {
+    logger.error("Error removing Gmail import settings.");
+    throw err;
+  }
+};
+
+export const fetchGmailContractNotes = async (
+  broker: GmailBroker,
+  since?: string | null,
+): Promise<GmailFetchResult> => {
+  try {
+    return await invoke<GmailFetchResult>("fetch_gmail_contract_notes", {
+      request: { broker, since: since || null },
+    });
+  } catch (err) {
+    logger.error("Error fetching contract notes from Gmail.");
+    throw err;
+  }
+};
+
+/** Remember how far a broker's notes were imported, so the next fetch carries on. */
+export const recordGmailImport = async (
+  broker: GmailBroker,
+  fetchedThrough: string,
+): Promise<void> => {
+  try {
+    await invoke<void>("record_gmail_import", { record: { broker, fetchedThrough } });
+  } catch (err) {
+    logger.error("Error recording the Gmail import.");
+    throw err;
+  }
+};
+
+// ============================================================================
 // Broker Sync Profile Commands
 // ============================================================================
 

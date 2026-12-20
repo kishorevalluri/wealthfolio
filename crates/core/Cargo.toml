@@ -17,7 +17,7 @@ subtle = "2"
 zeroize = { workspace = true }
 wealthfolio-http = { workspace = true }
 # Workspace dependencies
-tokio = { workspace = true }
+tokio = { workspace = true, features = ["net", "time", "io-util"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
 diesel = { workspace = true }
@@ -55,6 +55,11 @@ hex = "0.4"
 chrono-tz = "0.10"
 url = "2"
 lopdf = "0.45.0"
+# Gmail contract-note fetch (IMAP over TLS, MIME attachments)
+async-imap = { version = "0.12", default-features = false, features = ["runtime-tokio"] }
+mail-parser = "1.0"
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+webpki-roots = "1"
 rust_xlsxwriter = { version = "0.102.0", default-features = false }
 calamine = { version = "0.31", default-features = false, features = ["chrono"] }
 

@@ -1462,6 +1462,31 @@
       "transfer": "Transfert de solde / Avance de fonds",
       "refund": "Remboursement / Crédit",
       "interest": "Intérêts facturés"
+    },
+    "gmail": {
+      "button": "Récupérer depuis Gmail",
+      "title": "Récupérer les avis d'opéré depuis Gmail",
+      "description": "Télécharge les nouveaux avis d'opéré de votre Gmail et les lit ici pour vérification. Rien n'est importé avant votre confirmation.",
+      "address": "Adresse Gmail",
+      "appPassword": "Mot de passe d'application Google",
+      "appPasswordKeep": "Enregistré (laisser vide pour le garder)",
+      "appPasswordHelp": "Utilisez un mot de passe d'application de 16 lettres, pas votre mot de passe Google. La validation en deux étapes doit être activée.",
+      "appPasswordLink": "Créer un mot de passe d'application",
+      "search": "Recherche Gmail (facultatif)",
+      "searchHelp": "Laisser vide pour les avis d'opéré du courtier. L'expéditeur du courtier et la date sont ajoutés automatiquement.",
+      "save": "Enregistrer",
+      "connectedAs": "Connecté en tant que {{email}}",
+      "change": "Modifier",
+      "remove": "Supprimer",
+      "broker": "Courtier",
+      "since": "E-mails depuis",
+      "sinceHelpLast": "Laisser vide pour récupérer les e-mails depuis la dernière fois, le {{date}}.",
+      "sinceHelpFirst": "Laisser vide pour récupérer les 60 derniers jours.",
+      "fetch": "Récupérer",
+      "nothingNew": "Aucun avis d'opéré depuis le {{date}}.",
+      "filesFetched": "Avis d'opéré depuis Gmail : {{count}}",
+      "filesFetchedMore": "Avis d'opéré depuis Gmail : {{count}} (récupérez à nouveau pour le reste)",
+      "filesLoaded": "Avis d'opéré lus : {{count}}"
     }
   },
   "validation": {

@@ -97,6 +97,11 @@ export { createAccount, deleteAccount, getAccounts, updateAccount } from "../sha
 export {
   checkActivitiesImport,
   checkExistingDuplicates,
+  deleteGmailImportSettings,
+  fetchGmailContractNotes,
+  getGmailImportSettings,
+  recordGmailImport,
+  saveGmailImportSettings,
   createActivity,
   deleteImportTemplate,
   deleteActivity,
@@ -123,6 +128,13 @@ export {
   updateActivity,
   reviewActivitiesSplitEffects,
   reviewInternalTransferPairSplitEffects,
+} from "../shared/activities";
+export type {
+  GmailAttachment,
+  GmailBroker,
+  GmailFetchResult,
+  GmailImportSettings,
+  GmailImportSettingsInput,
 } from "../shared/activities";
 export { parseCsv, parsePdf } from "./activities";
 

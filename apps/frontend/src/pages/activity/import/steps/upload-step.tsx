@@ -14,6 +14,7 @@ import type { Account, ImportTemplateData } from "@/lib/types";
 import { ImportType } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { useMutation, useQuery } from "@tanstack/react-query";
+import { Button } from "@wealthfolio/ui/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@wealthfolio/ui/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@wealthfolio/ui/components/ui/tabs";
 import { Checkbox } from "@wealthfolio/ui/components/ui/checkbox";
@@ -43,7 +44,15 @@ import { CSVFileViewer, type CSVLine } from "../components/csv-file-viewer";
 import { FileDropzone } from "../components/file-dropzone";
 import { HelpTooltip } from "../components/help-tooltip";
 import { PdfPasswordDialog } from "../components/pdf-password-dialog";
+import { GmailFetchDialog } from "../components/gmail-fetch-dialog";
 import { combineContractNotes, NotAllContractNotesError } from "../utils/contract-notes";
+import {
+  gmailAttachmentsToFiles,
+  isPdfPasswordError,
+  parsePdfBatch,
+} from "../utils/gmail-contract-notes";
+import { useIsIndia } from "@/lib/use-is-india";
+import type { GmailBroker, GmailFetchResult } from "@/adapters";
 import {
   setAccountId,
   setFile,
@@ -51,6 +60,7 @@ import {
   setParseConfig,
   setParsedData,
   setSelectedTemplate,
+  setGmailBatch,
   setStatementHoldings,
   setSuppressLinkedTemplate,
 } from "../context/import-actions";
@@ -869,6 +879,10 @@ export function UploadStep() {
   // Several contract notes read as one import: shown as their count.
   const [fileLabel, setFileLabel] = useState<string | null>(null);
   const [isPdfParsing, setIsPdfParsing] = useState(false);
+  const isIndia = useIsIndia();
+  const [isGmailOpen, setIsGmailOpen] = useState(false);
+  // Mails from Gmail can carry other PDFs: those are left out, not an error.
+  const [pdfsFromGmail, setPdfsFromGmail] = useState(false);
   // Holdings import of a depository statement that covers several accounts.
   const { statementHoldingRows, statementAccount } = state;
   const statementAccountOptions = useMemo(
@@ -877,16 +891,17 @@ export function UploadStep() {
   );
 
   const handlePdfParse = useCallback(
-    async (files: File[], password?: string) => {
+    async (files: File[], password?: string, skipOtherPdfs = false) => {
       setIsPdfParsing(true);
       setPdfPasswordError(null);
       try {
-        // Contract notes from one broker share a password (the PAN).
-        const results = [];
-        for (const file of files) {
-          results.push({ fileName: file.name, result: await parsePdf(file, password) });
+        // Contract notes from one broker share a password (the PAN); brokers
+        // differ on its case, so try it as typed, lower and upper case.
+        const kept = await parsePdfBatch(files, password, parsePdf, skipOtherPdfs);
+        if (kept.length !== files.length) {
+          setFileLabel(t("activity:import.gmail.filesLoaded", { count: kept.length }));
         }
-        const result = combineContractNotes(results);
+        const result = combineContractNotes(kept);
         setIsPdfPasswordOpen(false);
         setPendingPdfFiles(null);
         setParseError(null);
@@ -923,11 +938,7 @@ export function UploadStep() {
         const msg = err instanceof Error ? err.message : String(err);
         if (err instanceof NotAllContractNotesError) {
           setParseError(t("activity:import.upload.notAllContractNotes", { file: err.fileName }));
-        } else if (
-          msg.toLowerCase().includes("encrypted") ||
-          msg.toLowerCase().includes("password") ||
-          msg.toLowerCase().includes("decrypt")
-        ) {
+        } else if (isPdfPasswordError(msg)) {
           setPendingPdfFiles(files);
           setPdfPasswordError(
             password ? msg || t("activity:import.upload.pdfDecryptionFailed") : null,
@@ -960,6 +971,7 @@ export function UploadStep() {
   const handleFileSelect = useCallback(
     (file: File | null) => {
       setFileLabel(null);
+      setPdfsFromGmail(false);
       if (file) {
         dispatch(setFile(file));
         if (isStatementFile(file.name)) {
@@ -989,6 +1001,7 @@ export function UploadStep() {
         setParseError(t("activity:import.upload.onlyPdfsTogether"));
         return;
       }
+      setPdfsFromGmail(false);
       dispatch(setFile(pdfs[0]));
       setFileLabel(t("activity:import.upload.filesSelected", { count: pdfs.length }));
       setPendingPdfFiles(pdfs);
@@ -1000,10 +1013,29 @@ export function UploadStep() {
   const handlePdfPasswordSubmit = useCallback(
     (password: string) => {
       if (pendingPdfFiles) {
-        void handlePdfParse(pendingPdfFiles, password);
+        void handlePdfParse(pendingPdfFiles, password, pdfsFromGmail);
       }
     },
-    [handlePdfParse, pendingPdfFiles],
+    [handlePdfParse, pendingPdfFiles, pdfsFromGmail],
+  );
+
+  const handleGmailFetched = useCallback(
+    (result: GmailFetchResult, broker: GmailBroker) => {
+      const pdfs = gmailAttachmentsToFiles(result.attachments);
+      setIsGmailOpen(false);
+      setParseError(null);
+      setPdfsFromGmail(true);
+      dispatch(setFile(pdfs[0]));
+      dispatch(setGmailBatch({ broker, fetchedThrough: result.fetchedThrough }));
+      setFileLabel(
+        result.hasMore
+          ? t("activity:import.gmail.filesFetchedMore", { count: pdfs.length })
+          : t("activity:import.gmail.filesFetched", { count: pdfs.length }),
+      );
+      setPendingPdfFiles(pdfs);
+      void handlePdfParse(pdfs, undefined, true);
+    },
+    [dispatch, handlePdfParse, t],
   );
 
   const handleConfigChange = useCallback(
@@ -1109,6 +1141,19 @@ export function UploadStep() {
             <span className="text-muted-foreground text-2xs font-mono tabular-nums">02</span>
             <h2 className="text-sm font-semibold">{t("activity:import.upload.uploadCsv")}</h2>
             <HelpTooltip content={t("activity:import.upload.uploadCsvHelp")} />
+            {isIndia && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="ms-auto h-6 px-2 text-xs"
+                onClick={() => setIsGmailOpen(true)}
+                disabled={isPending || isPdfParsing}
+              >
+                <Icons.Mail className="me-1 h-3.5 w-3.5" />
+                {t("activity:import.gmail.button")}
+              </Button>
+            )}
           </div>
           <div className="h-29">
             <FileDropzone
@@ -1187,6 +1232,15 @@ export function UploadStep() {
       {/* CSV / PDF Preview */}
       {state.file && state.headers.length > 0 && (
         <CsvPreviewTabs file={state.file} headers={state.headers} rows={state.parsedRows} />
+      )}
+
+      {isIndia && (
+        <GmailFetchDialog
+          open={isGmailOpen}
+          onOpenChange={setIsGmailOpen}
+          accountName={selectedAccount?.name}
+          onFetched={handleGmailFetched}
+        />
       )}
 
       {/* PDF Password Dialog */}

@@ -133,6 +133,11 @@ export const COMMANDS: CommandMap = {
   import_activities: { method: "POST", path: "/activities/import" },
   get_account_import_mapping: { method: "GET", path: "/activities/import/mapping" },
   save_account_import_mapping: { method: "POST", path: "/activities/import/mapping" },
+  get_gmail_import_settings: { method: "GET", path: "/activities/import/gmail/settings" },
+  save_gmail_import_settings: { method: "PUT", path: "/activities/import/gmail/settings" },
+  delete_gmail_import_settings: { method: "DELETE", path: "/activities/import/gmail/settings" },
+  fetch_gmail_contract_notes: { method: "POST", path: "/activities/import/gmail/fetch" },
+  record_gmail_import: { method: "POST", path: "/activities/import/gmail/record" },
   link_account_template: { method: "POST", path: "/activities/import/templates/link" },
   list_import_templates: { method: "GET", path: "/activities/import/templates" },
   get_import_template: { method: "GET", path: "/activities/import/templates/item" },
@@ -980,6 +985,21 @@ export const invoke = async <T>(command: string, payload?: Record<string, unknow
       params.set("accountId", accountId);
       if (contextKind) params.set("contextKind", contextKind);
       url += `?${params.toString()}`;
+      break;
+    }
+    case "save_gmail_import_settings": {
+      const { input } = payload as { input: Record<string, unknown> };
+      body = JSON.stringify(input);
+      break;
+    }
+    case "fetch_gmail_contract_notes": {
+      const { request } = payload as { request: Record<string, unknown> };
+      body = JSON.stringify(request);
+      break;
+    }
+    case "record_gmail_import": {
+      const { record } = payload as { record: Record<string, unknown> };
+      body = JSON.stringify(record);
       break;
     }
     case "save_account_import_mapping": {

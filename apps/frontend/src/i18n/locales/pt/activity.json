@@ -1462,6 +1462,31 @@
       "transfer": "Transferência de saldo / Adiantamento em dinheiro",
       "refund": "Reembolso / Crédito",
       "interest": "Cobrança de juros"
+    },
+    "gmail": {
+      "button": "Obter do Gmail",
+      "title": "Obter notas de corretagem do Gmail",
+      "description": "Transfere as notas de corretagem novas do seu Gmail e lê-as aqui para revisão. Nada é importado até confirmar.",
+      "address": "Endereço Gmail",
+      "appPassword": "Palavra-passe de aplicação Google",
+      "appPasswordKeep": "Guardada (deixe em branco para manter)",
+      "appPasswordHelp": "Use uma palavra-passe de aplicação de 16 letras, não a sua palavra-passe Google. Requer a validação em dois passos.",
+      "appPasswordLink": "Criar uma palavra-passe de aplicação",
+      "search": "Pesquisa Gmail (opcional)",
+      "searchHelp": "Deixe em branco para as notas de corretagem. O remetente da corretora e a data são acrescentados automaticamente.",
+      "save": "Guardar",
+      "connectedAs": "Ligado como {{email}}",
+      "change": "Alterar",
+      "remove": "Remover",
+      "broker": "Corretora",
+      "since": "E-mails desde",
+      "sinceHelpLast": "Deixe em branco para obter e-mails desde a última vez, em {{date}}.",
+      "sinceHelpFirst": "Deixe em branco para obter os últimos 60 dias.",
+      "fetch": "Obter",
+      "nothingNew": "Nenhuma nota de corretagem desde {{date}}.",
+      "filesFetched": "Notas de corretagem do Gmail: {{count}}",
+      "filesFetchedMore": "Notas de corretagem do Gmail: {{count}} (obtenha de novo para o resto)",
+      "filesLoaded": "Notas de corretagem lidas: {{count}}"
     }
   },
   "validation": {

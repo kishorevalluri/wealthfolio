@@ -36,6 +36,7 @@ vi.mock("@/adapters", () => ({
 }));
 vi.mock("@/hooks/use-accounts", () => ({ useAccounts: () => ({ accounts }) }));
 vi.mock("@/hooks/use-platform", () => ({ usePlatform: () => ({ isMobile: false }) }));
+vi.mock("@/lib/use-is-india", () => ({ useIsIndia: () => false }));
 vi.mock("@/components/account-selector", () => ({ AccountSelector: () => null }));
 vi.mock("@/components/account-selector-mobile", () => ({ AccountSelectorMobile: () => null }));
 vi.mock("../components/template-picker", () => ({

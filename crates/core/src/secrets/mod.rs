@@ -111,6 +111,7 @@ pub fn validate_unscoped_secret_service_id(service: &str) -> std::result::Result
             SYNC_IDENTITY_KEY,
             CLOUD_BACKUP_CONSENT_KEY,
             LEGACY_SYNC_DEVICE_ID_KEY,
+            crate::activities::gmail_import::GMAIL_IMPORT_SECRET_KEY,
         ]
         .contains(&normalized.as_str())
     {
@@ -253,6 +254,7 @@ mod tests {
             CLOUD_REFRESH_TOKEN_KEY,
             SYNC_IDENTITY_KEY,
             CLOUD_BACKUP_CONSENT_KEY,
+            crate::activities::gmail_import::GMAIL_IMPORT_SECRET_KEY,
         ] {
             assert!(validate_unscoped_secret_service_id(key).is_err(), "{key}");
         }

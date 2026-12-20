@@ -1394,6 +1394,31 @@
       "transfer": "잔액 이체 / 현금서비스",
       "refund": "환불 / 입금",
       "interest": "이자 청구"
+    },
+    "gmail": {
+      "button": "Gmail에서 가져오기",
+      "title": "Gmail에서 거래 확인서 가져오기",
+      "description": "Gmail에서 새 거래 확인서를 내려받아 여기서 읽어 검토합니다. 확인하기 전에는 아무것도 가져오지 않습니다.",
+      "address": "Gmail 주소",
+      "appPassword": "Google 앱 비밀번호",
+      "appPasswordKeep": "저장됨(유지하려면 비워 두세요)",
+      "appPasswordHelp": "Google 비밀번호가 아닌 16자리 앱 비밀번호를 사용하세요. 2단계 인증이 켜져 있어야 합니다.",
+      "appPasswordLink": "앱 비밀번호 만들기",
+      "search": "Gmail 검색(선택)",
+      "searchHelp": "비워 두면 증권사 거래 확인서를 찾습니다. 증권사 발신자와 날짜는 자동으로 추가됩니다.",
+      "save": "저장",
+      "connectedAs": "{{email}}(으)로 연결됨",
+      "change": "변경",
+      "remove": "삭제",
+      "broker": "증권사",
+      "since": "메일 시작일",
+      "sinceHelpLast": "비워 두면 마지막으로 가져온 {{date}} 이후 메일을 가져옵니다.",
+      "sinceHelpFirst": "비워 두면 최근 60일 메일을 가져옵니다.",
+      "fetch": "가져오기",
+      "nothingNew": "{{date}} 이후 거래 확인서가 없습니다.",
+      "filesFetched": "Gmail 거래 확인서: {{count}}개",
+      "filesFetchedMore": "Gmail 거래 확인서: {{count}}개(나머지는 다시 가져오세요)",
+      "filesLoaded": "읽은 거래 확인서: {{count}}개"
     }
   },
   "validation": {
