@@ -149,5 +149,14 @@
     "holdings_volatility": "계좌 가치 변화의 변동성입니다. 입출금을 조정하지 않은 일별 평가액을 기준으로 하며, 시장 가치가 얼마나 변동하는지 나타냅니다.",
     "holdings_max_drawdown": "계좌 가치가 고점에서 저점까지 하락한 최대 폭입니다. 입출금을 조정하지 않은 일별 평가액을 기준으로 합니다."
   },
-  "compare_over_time": "시간에 따른 계좌 성과 비교"
+  "compare_over_time": "시간에 따른 계좌 성과 비교",
+  "returns_by_period": {
+    "title": "기간별 수익률",
+    "period": "기간",
+    "month": "월",
+    "quarter": "분기",
+    "year": "연도",
+    "financialYear": "회계연도",
+    "note": "각 기간의 시간가중 수익률(이전 기간 말 기준). 첫 기간과 마지막 기간은 일부일 수 있습니다."
+  }
 }

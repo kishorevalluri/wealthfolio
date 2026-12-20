@@ -234,6 +234,13 @@ function useStepValidation(
                 .filter((i) => i !== -1)
             : [];
 
+          const accountMapping = mapping.fieldMappings[ImportFormat.ACCOUNT];
+          const accountCols = accountMapping
+            ? (Array.isArray(accountMapping) ? accountMapping : [accountMapping])
+                .map((h) => headers.indexOf(h))
+                .filter((i) => i !== -1)
+            : [];
+
           // Every ISIN column, in order, as the mapping step reads them.
           const isinMapping = mapping.fieldMappings[ImportFormat.ISIN];
           const isinCols = isinMapping
@@ -278,7 +285,8 @@ function useStepValidation(
               }
 
               const isin = isinCols.map((idx) => row[idx]?.trim()).find(Boolean);
-              if (symbolIsIdentified(symbol, isin)) return;
+              const account = accountCols.map((idx) => row[idx]?.trim()).find(Boolean);
+              if (symbolIsIdentified(symbol, isin, account)) return;
               symbolsNeedingResolution.add(symbol);
             });
 

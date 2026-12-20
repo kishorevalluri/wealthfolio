@@ -37,4 +37,11 @@ describe("symbolIsIdentified", () => {
     expect(symbolIsIdentified(scheme, "NOT-AN-ISIN")).toBe(false);
     expect(symbolIsIdentified("AAPL")).toBe(true);
   });
+
+  it("needs no symbol mapping for NPS schemes from a CDSL statement", () => {
+    const scheme = "HDFC PENSION FUND SCHEME C - TIER I";
+    expect(symbolIsIdentified(scheme, "", "NPS PRAN")).toBe(true);
+    expect(symbolIsIdentified(scheme, "", " nps pran ")).toBe(true);
+    expect(symbolIsIdentified(scheme, "", "1208160012345678")).toBe(false);
+  });
 });

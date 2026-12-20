@@ -3247,6 +3247,123 @@ export interface IndianTaxYearSummary {
   calculations: IndianCapitalGainCalculation[];
 }
 
+/** Result of filling missing 31 Jan 2018 values from stored prices. */
+export interface Fmv2018FillResult {
+  filled: { assetId: string; name: string; value: string; priceDate: string }[];
+  skipped: { assetId: string; name: string; reason: string }[];
+}
+
+/** One open lot valued at the latest price, as if sold today. */
+export interface IndianHarvestLot {
+  lotId: string;
+  openDate: string;
+  quantity: string;
+  /** Cost for tax: without STT, grandfathered to 31 Jan 2018 where higher. */
+  cost: string;
+  value: string;
+  gain: string;
+  holdingPeriod: HoldingPeriodCategory;
+  taxSection: IndianTaxSection;
+  /** First day a sale would be long-term, for a lot short-term today. */
+  longTermFrom?: string | null;
+}
+
+/** Sell `quantity` units, oldest first. */
+export interface IndianHarvestSale {
+  quantity: string;
+  value: string;
+  shortTermGain: string;
+  longTermGain: string;
+}
+
+export interface IndianHarvestHolding {
+  accountId: string;
+  assetId: string;
+  name: string;
+  symbol?: string | null;
+  isin?: string | null;
+  classification: IndianAssetTaxClassification;
+  price: string;
+  priceDate: string;
+  quantity: string;
+  cost: string;
+  value: string;
+  shortTermGain: string;
+  longTermGain: string;
+  fractional: boolean;
+  /** Oldest units whose long-term gain fits the tax-free room. */
+  gainSale?: IndianHarvestSale | null;
+  /** Oldest units to sell to book the largest loss. */
+  lossSale?: IndianHarvestSale | null;
+  /** Lots that turn long-term before 31 March. */
+  turningLongTerm: IndianHarvestLot[];
+  lots: IndianHarvestLot[];
+}
+
+export interface IndianHarvestPlanSale {
+  accountId: string;
+  assetId: string;
+  name: string;
+  quantity: string;
+  value: string;
+  longTermGain: string;
+}
+
+/** What to sell before the financial year ends. */
+export interface IndianHarvestPlan {
+  fyStartYear: number;
+  asOf?: string | null;
+  yearEnd?: string | null;
+  exemptionLimit: string;
+  exemptionUsed: string;
+  exemptionLeft: string;
+  /** Losses a new gain is set off against before the exemption. */
+  lossesAvailable: string;
+  /** Long-term 112A gain that can still be booked tax-free. */
+  gainRoom: string;
+  taxableShortTermGain: string;
+  taxableLongTermGain: string;
+  gainPlan: IndianHarvestPlanSale[];
+  gainPlanTotal: string;
+  holdings: IndianHarvestHolding[];
+  warnings: string[];
+}
+
+export interface IndianReportHolding {
+  accountId: string;
+  accountName: string;
+  assetId: string;
+  name: string;
+  symbol?: string | null;
+  isin?: string | null;
+  /** "Security", "Cash" or "Alternative". */
+  kind: string;
+  quantity: string;
+  cost: string;
+  value: string;
+  unrealisedGain: string;
+  shortTermGain?: string | null;
+  longTermGain?: string | null;
+  /** Return a year on the units held (0.12 = 12%). */
+  xirr?: string | null;
+  weight: string;
+}
+
+/** Portfolio and tax report of one financial year. */
+export interface IndianReport {
+  fyStartYear: number;
+  asOf?: string | null;
+  baseCurrency: string;
+  holdings: IndianReportHolding[];
+  totalCost: string;
+  totalValue: string;
+  totalUnrealisedGain: string;
+  totalShortTermGain: string;
+  totalLongTermGain: string;
+  xirr?: string | null;
+  tax: IndianTaxYearSummary;
+}
+
 /** A corporate action NSE lists for a share an account held on its ex-date. */
 export interface CorporateActionProposal {
   kind: "BONUS" | "SPLIT" | "DIVIDEND" | "REVIEW";

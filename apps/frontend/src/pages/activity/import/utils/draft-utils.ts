@@ -14,6 +14,7 @@ import { isValid, parse, parseISO } from "date-fns";
 import { findMappedActivityType } from "./activity-type-mapping";
 import { getDateFnsPattern } from "./date-format-options";
 import { normalizeInstrumentType, splitInstrumentPrefixedSymbol } from "./instrument-type";
+import { isNpsAccount } from "./validation-utils";
 import { buildImportAssetCandidateKey } from "./asset-review-utils";
 import {
   parseNumericValue,
@@ -451,6 +452,27 @@ export function mapSymbol(
 }
 
 /**
+ * NPS rows from a CDSL e-CAS (account "NPS PRAN") become manually priced
+ * rupee assets named after the scheme, unless the person mapped the scheme
+ * themselves.
+ */
+export function withNpsDefaults<T extends ReturnType<typeof mapSymbol>>(
+  mapped: T,
+  csvSymbol: string | undefined,
+  account: string | undefined,
+  symbolMappingMeta?: Record<string, unknown>,
+): T {
+  const trimmed = csvSymbol?.trim();
+  if (!trimmed || !isNpsAccount(account) || symbolMappingMeta?.[trimmed]) return mapped;
+  return {
+    ...mapped,
+    symbolName: mapped.symbolName ?? trimmed,
+    quoteCcy: mapped.quoteCcy ?? "INR",
+    quoteMode: mapped.quoteMode ?? "MANUAL",
+  };
+}
+
+/**
  * Validate a draft activity and return errors/warnings
  */
 /** A price written as zero, as opposed to a missing one. */
@@ -849,7 +871,12 @@ export function createDraftActivities(
       quoteMode: mappedQuoteMode,
       providerId: mappedProviderId,
       providerSymbol: mappedProviderSymbol,
-    } = mapSymbol(rawSymbol, symbolMappings, symbolMappingMeta);
+    } = withNpsDefaults(
+      mapSymbol(rawSymbol, symbolMappings, symbolMappingMeta),
+      rawSymbol,
+      rawAccount,
+      symbolMappingMeta,
+    );
 
     // Parse typed symbol prefixes (e.g., "bond:US037833DU14")
     const { symbol: prefixParsedSymbol, instrumentType: prefixInstrumentType } =

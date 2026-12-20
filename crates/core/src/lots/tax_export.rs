@@ -35,7 +35,7 @@ pub struct ScheduleCgRow {
 pub const INCOME_TAX_ACT_2025_FIRST_YEAR: i32 = 2026;
 
 /// ITR label for a row's tax section in financial year `fy_start_year`.
-fn section_label(section: IndianTaxSection, fy_start_year: i32) -> &'static str {
+pub(crate) fn section_label(section: IndianTaxSection, fy_start_year: i32) -> &'static str {
     let act_2025 = fy_start_year >= INCOME_TAX_ACT_2025_FIRST_YEAR;
     match section {
         IndianTaxSection::Sec111a if act_2025 => "Section 196 (formerly 111A)",

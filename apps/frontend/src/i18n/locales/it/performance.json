@@ -150,5 +150,14 @@
     "holdings_volatility": "Volatilità delle variazioni del valore del conto. Si basa sulle valutazioni giornaliere senza rettifiche per versamenti o prelievi. Riflette l’entità delle oscillazioni del valore di mercato.",
     "holdings_max_drawdown": "Maggiore calo del valore del conto dal picco al minimo. Si basa sulle valutazioni giornaliere senza rettifiche per versamenti o prelievi."
   },
-  "compare_over_time": "Confronta l’andamento della performance dei conti"
+  "compare_over_time": "Confronta l’andamento della performance dei conti",
+  "returns_by_period": {
+    "title": "Rendimenti per periodo",
+    "period": "Periodo",
+    "month": "Mese",
+    "quarter": "Trimestre",
+    "year": "Anno",
+    "financialYear": "Anno fiscale",
+    "note": "Rendimento ponderato nel tempo di ogni periodo, dalla fine del precedente. Il primo e l'ultimo periodo possono essere parziali."
+  }
 }

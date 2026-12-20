@@ -150,5 +150,14 @@
     "holdings_volatility": "Volatilité des variations de valeur du compte. Calculée à partir des valorisations quotidiennes, sans ajustement pour les dépôts ou retraits. Elle reflète l’ampleur des fluctuations de la valeur de marché.",
     "holdings_max_drawdown": "Plus forte baisse de la valeur du compte entre un sommet et un creux. Calculée à partir des valorisations quotidiennes, sans ajustement pour les dépôts ou retraits."
   },
-  "compare_over_time": "Comparer l’évolution des performances des comptes"
+  "compare_over_time": "Comparer l’évolution des performances des comptes",
+  "returns_by_period": {
+    "title": "Rendements par période",
+    "period": "Période",
+    "month": "Mois",
+    "quarter": "Trimestre",
+    "year": "Année",
+    "financialYear": "Exercice",
+    "note": "Rendement pondéré dans le temps de chaque période, depuis la fin de la précédente. La première et la dernière période peuvent être partielles."
+  }
 }

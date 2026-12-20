@@ -1,4 +1,10 @@
-import { exportIndianClearTax, exportIndianScheduleCg, getIndianTaxSummary } from "@/adapters";
+import {
+  exportIndianClearTax,
+  exportIndianReport,
+  exportIndianScheduleCg,
+  fillMissingFmv2018,
+  getIndianTaxSummary,
+} from "@/adapters";
 import { AccountScopeSelector } from "@/components/account-filter-selector";
 import { useAccountScopeStore } from "@/lib/account-scope-store";
 import { QueryKeys } from "@/lib/query-keys";
@@ -44,14 +50,15 @@ import {
   PageHeader,
   Progress,
 } from "@wealthfolio/ui";
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import React, { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { useAccounts } from "@/hooks/use-accounts";
 import type { Account } from "@/lib/types";
 import { AisReconciliationCard } from "./components/ais-reconciliation-card";
 import { DualRegimeOptimizer } from "./components/dual-regime-optimizer";
+import { HarvestCard } from "./components/harvest-card";
 import { parseSpecialRateGains, sectionNumber } from "./indian-income-tax";
 
 // ── Financial Year Selector ────────────────────────────────────────────────────
@@ -439,6 +446,48 @@ function CarryForwardCard({ summary }: { summary: IndianTaxYearSummary }) {
   );
 }
 
+/** Fills missing 31 Jan 2018 values from the price history already stored. */
+function FillFmvButton() {
+  const queryClient = useQueryClient();
+  const mutation = useMutation({
+    mutationFn: fillMissingFmv2018,
+    onSuccess: (result) => {
+      queryClient.invalidateQueries({ queryKey: [QueryKeys.INDIAN_TAX_SUMMARY] });
+      queryClient.invalidateQueries({ queryKey: [QueryKeys.ASSETS] });
+      queryClient.invalidateQueries({ queryKey: [QueryKeys.ASSET_DATA] });
+      const filled = result.filled.map((f) => f.name).join(", ");
+      const skipped = result.skipped.map((s) => `${s.name} (${s.reason})`).join("; ");
+      toast({
+        title: result.filled.length
+          ? `Set the 31 Jan 2018 value of ${result.filled.length} holding(s)`
+          : "No 31 Jan 2018 values could be set",
+        description: [filled && `Set: ${filled}.`, skipped && `Still missing: ${skipped}.`]
+          .filter(Boolean)
+          .join(" "),
+        variant: result.filled.length ? "success" : undefined,
+      });
+    },
+    onError: (err: Error) =>
+      toast({
+        title: "Could not set the values",
+        description: err.message,
+        variant: "destructive",
+      }),
+  });
+  return (
+    <Button
+      size="sm"
+      variant="outline"
+      disabled={mutation.isPending}
+      onClick={() => mutation.mutate()}
+      data-testid="fill-fmv-2018"
+    >
+      {mutation.isPending && <Icons.Loader className="me-2 h-3.5 w-3.5 animate-spin" />}
+      Fill missing 31 Jan 2018 values from price history
+    </Button>
+  );
+}
+
 // ── Disposal Table ─────────────────────────────────────────────────────────────
 
 function DisposalTable({
@@ -628,6 +677,8 @@ export default function TaxPage() {
   const [selectedFY, setSelectedFY] = useState(String(currentFY));
   const [isExporting, setIsExporting] = useState(false);
   const [isExportingClearTax, setIsExportingClearTax] = useState(false);
+  const [isExportingReport, setIsExportingReport] = useState(false);
+  const navigate = useNavigate();
 
   const accountFilter = useAccountScopeStore((state) => state.scope);
   const { accounts } = useAccounts();
@@ -716,7 +767,29 @@ export default function TaxPage() {
     }
   };
 
-  const isExportingAny = isExporting || isExportingClearTax;
+  const handleExportReport = async () => {
+    try {
+      setIsExportingReport(true);
+      const result = await exportIndianReport(accountFilter, parseInt(selectedFY));
+      if (result.status === "saved") {
+        toast({
+          title: "Report exported",
+          description: `Saved ${result.filename ?? "the report"}.`,
+          variant: "success",
+        });
+      }
+    } catch (err) {
+      toast({
+        title: "Export Failed",
+        description: err instanceof Error ? err.message : "Failed to export the report.",
+        variant: "destructive",
+      });
+    } finally {
+      setIsExportingReport(false);
+    }
+  };
+
+  const isExportingAny = isExporting || isExportingClearTax || isExportingReport;
   const canExportClearTax = !isLoading && !!summary?.cleartaxFiles;
   const canExportScheduleCg = !isLoading && !!summary?.calculations?.length;
 
@@ -726,7 +799,7 @@ export default function TaxPage() {
         render={
           <Button
             size="sm"
-            disabled={isExportingAny || (!canExportClearTax && !canExportScheduleCg)}
+            disabled={isExportingAny}
             className="gap-1.5 text-xs font-medium"
             data-testid="tax-export-button"
             aria-label="Export"
@@ -741,6 +814,22 @@ export default function TaxPage() {
         }
       />
       <DropdownMenuContent align="end" className="w-72">
+        <DropdownMenuItem disabled={isLoading} onClick={handleExportReport}>
+          <div className="flex flex-col">
+            <span className="font-medium">Portfolio and tax report (.xlsx)</span>
+            <span className="text-muted-foreground text-xs">
+              Holdings with gains and XIRR, the year's sales, dividends and interest
+            </span>
+          </div>
+        </DropdownMenuItem>
+        <DropdownMenuItem onClick={() => navigate(`/tax/report?fy=${selectedFY}`)}>
+          <div className="flex flex-col">
+            <span className="font-medium">Report as PDF</span>
+            <span className="text-muted-foreground text-xs">
+              The same report on a page to print or save as PDF
+            </span>
+          </div>
+        </DropdownMenuItem>
         <DropdownMenuItem disabled={!canExportClearTax} onClick={handleExportClearTax}>
           <div className="flex flex-col">
             <span className="font-medium">ClearTax workbook (.xlsx)</span>
@@ -814,6 +903,9 @@ export default function TaxPage() {
   const hasData = summary.calculations.length > 0;
 
   const stcgSlabNet = parseFloat(summary.stcgSlabNet) || 0;
+  // Harvesting is only possible before the current year ends.
+  const harvest =
+    parseInt(selectedFY) === currentFY ? <HarvestCard filter={accountFilter} /> : null;
 
   if (!hasData) {
     return wrap(
@@ -840,6 +932,8 @@ export default function TaxPage() {
             Upstox tradebooks (Excel), CDSL eCAS and CAMS or KFintech CAS statements.
           </p>
         </EmptyPlaceholder>
+
+        {harvest}
 
         <CarryForwardCard summary={summary} />
         <OtherSourcesCard summary={summary} />
@@ -913,6 +1007,15 @@ export default function TaxPage() {
                 <li key={i}>{w}</li>
               ))}
             </ul>
+            {summary.calculations.some(needsFmv2018) && (
+              <div className="mt-3 space-y-1">
+                <FillFmvButton />
+                <p className="text-muted-foreground text-xs">
+                  Uses the highest price that day for shares and the NAV for funds, from the prices
+                  already stored. Values you set are never changed.
+                </p>
+              </div>
+            )}
           </CardContent>
         </Card>
       )}
@@ -922,6 +1025,8 @@ export default function TaxPage() {
         <Sec112ACard summary={summary} />
         <BudgetBreakdownCard summary={summary} />
       </div>
+
+      {harvest}
 
       {/* Carry-forward losses */}
       <CarryForwardCard summary={summary} />
