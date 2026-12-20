@@ -180,8 +180,10 @@ impl FixedDepositTerms {
         }
     }
 
-    /// Interest earned from the end of `from` to the end of `to`, which is
-    /// what is taxable for those days on the accrual basis.
+    /// Interest accrued between `from` and `to`. Interest for a day is
+    /// credited at the start of the next one, so the start date counts as
+    /// day 0 and the maturity date carries the last day's interest. Pass the
+    /// first day of each period, e.g. 1 April to 1 April for a financial year.
     pub fn interest_between(&self, from: NaiveDate, to: NaiveDate) -> Decimal {
         let end = self
             .closed_on
@@ -202,8 +204,8 @@ impl FixedDepositTerms {
     /// `fy_start_year`.
     pub fn interest_in_financial_year(&self, fy_start_year: i32) -> Decimal {
         match (
-            NaiveDate::from_ymd_opt(fy_start_year, 3, 31),
-            NaiveDate::from_ymd_opt(fy_start_year + 1, 3, 31),
+            NaiveDate::from_ymd_opt(fy_start_year, 4, 1),
+            NaiveDate::from_ymd_opt(fy_start_year + 1, 4, 1),
         ) {
             (Some(from), Some(to)) => self.interest_between(from, to),
             _ => Decimal::ZERO,
@@ -264,8 +266,8 @@ mod tests {
         );
         let payout = fd(FdPayout::Payout, FdCompounding::Quarterly, "2027-04-01");
         assert_eq!(payout.value_on(d("2026-06-01")), Some(dec!(100000)));
-        // 1 Apr 2025 to the end of 31 Mar 2026: 364 days; 1 Apr earns the 365th.
-        assert_eq!(payout.interest_in_financial_year(2025), dec!(7180.27));
+        // 1 Apr 2025 to 1 Apr 2026: all 365 days in FY 2025-26.
+        assert_eq!(payout.interest_in_financial_year(2025), dec!(7200.00));
     }
 
     #[test]
@@ -273,14 +275,10 @@ mod tests {
         let mut terms = fd(FdPayout::Cumulative, FdCompounding::Quarterly, "2027-04-01");
         let fy25 = terms.interest_in_financial_year(2025);
         let fy26 = terms.interest_in_financial_year(2026);
-        assert_eq!(fy25, dec!(7349.92));
-        // The maturity day itself (1 Apr 2027) falls in FY 2027-28.
-        let fy27 = terms.interest_in_financial_year(2027);
-        assert!(fy27 > dec!(0) && fy27 < dec!(60));
-        // Each year is rounded to paise, so the sum can be a paisa off.
-        let total = terms.maturity_value() - dec!(100000);
-        assert!((fy25 + fy26 + fy27 - total).abs() <= dec!(0.02));
-        assert_eq!(terms.interest_in_financial_year(2028), dec!(0));
+        // A deposit from 1 Apr to 1 Apr earns each year's interest in that year.
+        assert_eq!(fy25, dec!(7396.74));
+        assert_eq!(fy25 + fy26, terms.maturity_value() - dec!(100000));
+        assert_eq!(terms.interest_in_financial_year(2027), dec!(0));
         // Closed early: nothing after, and no value from that day.
         terms.closed_on = Some(d("2025-10-01"));
         assert_eq!(terms.value_on(d("2025-10-01")), None);

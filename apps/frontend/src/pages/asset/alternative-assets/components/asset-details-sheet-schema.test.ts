@@ -7,6 +7,7 @@ import {
   liabilityLoanSetup,
   toLinkedLiability,
   type LiabilityDetailsFormValues,
+  type OtherDetailsFormValues,
 } from "./asset-details-sheet-schema";
 
 /** Fields only the backend writes, from a loan setup or a loan action. */
@@ -258,4 +259,48 @@ it("lists an unavailable linked balance without an amount, but keeps a recorded 
     toLinkedLiability({ ...holding, loan: { ...holding.loan!, balanceSource: "recorded" } }),
   ).toEqual({ id: "loan", name: "Manual loan", balance: "0" });
   expect(toLinkedLiability({ ...holding, loan: undefined }).balance).toBe("0");
+});
+
+describe("fixed deposit details", () => {
+  const metadata = {
+    sub_type: "fixed_deposit",
+    fd_principal: "100000",
+    fd_rate_pct: "7.1",
+    fd_start_date: "2025-04-01",
+    fd_maturity_date: "2026-04-01",
+    fd_compounding: "quarterly",
+    fd_payout: "cumulative",
+    purchase_price: "100000",
+  };
+
+  it("edits the terms and can close and reopen the deposit", () => {
+    const values = getDefaultDetailsFormValues(
+      AlternativeAssetKind.OTHER,
+      "SBI FD",
+      metadata,
+    ) as OtherDetailsFormValues;
+    expect(values).toMatchObject({ isFixedDeposit: true, fdRate: "7.1" });
+    const edited = { ...values, fdRate: "7,25", fdClosedOn: new Date(2026, 0, 15) };
+    expect(assetDetailsSchema.safeParse(edited).success).toBe(true);
+    const saved = formValuesToMetadata(edited);
+    expect(saved).toMatchObject({
+      fd_rate_pct: "7.25",
+      fd_closed_on: "2026-01-15",
+      purchase_price: "100000",
+    });
+    // Reopening sends an empty value, which removes the key.
+    expect(formValuesToMetadata({ ...edited, fdClosedOn: null }).fd_closed_on).toBe("");
+  });
+
+  it("refuses terms the backend can't read", () => {
+    const values = getDefaultDetailsFormValues(
+      AlternativeAssetKind.OTHER,
+      "SBI FD",
+      metadata,
+    ) as OtherDetailsFormValues;
+    expect(assetDetailsSchema.safeParse({ ...values, fdPrincipal: "1e5" }).success).toBe(false);
+    expect(
+      assetDetailsSchema.safeParse({ ...values, fdMaturityDate: new Date(2025, 0, 1) }).success,
+    ).toBe(false);
+  });
 });

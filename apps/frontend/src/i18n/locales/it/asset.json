@@ -1101,6 +1101,10 @@
     "payout_option": {
       "cumulative": "aggiunti al deposito",
       "payout": "pagati"
-    }
+    },
+    "invalid": "Controlla importo, tasso (0–100) e che la scadenza sia dopo l'inizio.",
+    "closed_on": "Chiuso il",
+    "closed_on_hint": "Giorno in cui il denaro è stato ritirato, alla scadenza o prima. Da allora il deposito vale zero.",
+    "history_note": "Questo deposito è valutato dal tasso e dalle date. Per cambiarne il valore, modifica i dettagli."
   }
 }

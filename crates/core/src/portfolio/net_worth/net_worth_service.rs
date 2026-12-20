@@ -1,7 +1,7 @@
 //! Net worth calculation service implementation.
 
 use async_trait::async_trait;
-use chrono::NaiveDate;
+use chrono::{Datelike, NaiveDate};
 use log::{debug, warn};
 use rust_decimal::Decimal;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -1198,15 +1198,35 @@ impl NetWorthService {
             all_dates.push(end_date);
         }
 
+        // Month ends while a deposit runs, so the chart follows its interest.
         for (_, terms) in &fixed_deposits {
-            for day in [terms.start_date, terms.maturity_date]
-                .into_iter()
-                .chain(terms.closed_on)
-            {
-                if day >= history_seed_date && day <= end_date {
-                    all_dates.push(day);
-                }
+            let mut days = Vec::new();
+            let last = terms.closed_on.unwrap_or(terms.maturity_date).min(end_date);
+            let mut day = terms.start_date.max(history_seed_date);
+            while day <= last {
+                days.push(day);
+                let Some(month_end) = day
+                    .with_day(1)
+                    .and_then(|d| d.checked_add_months(chrono::Months::new(1)))
+                    .and_then(|d| d.pred_opt())
+                else {
+                    break;
+                };
+                day = if month_end > day {
+                    month_end
+                } else {
+                    match day.succ_opt() {
+                        Some(next) => next,
+                        None => break,
+                    }
+                };
             }
+            days.extend([terms.start_date, terms.maturity_date]);
+            days.extend(terms.closed_on);
+            all_dates.extend(
+                days.into_iter()
+                    .filter(|d| *d >= history_seed_date && *d <= end_date),
+            );
             all_dates.push(end_date);
         }
 

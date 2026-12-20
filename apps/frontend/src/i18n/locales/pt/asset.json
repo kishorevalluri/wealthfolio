@@ -1101,6 +1101,10 @@
     "payout_option": {
       "cumulative": "somados ao depósito",
       "payout": "pagos"
-    }
+    },
+    "invalid": "Verifique o valor, a taxa (0–100) e se o vencimento é após o início.",
+    "closed_on": "Encerrado em",
+    "closed_on_hint": "Dia em que o dinheiro foi retirado, no vencimento ou antes. A partir daí o depósito conta como zero.",
+    "history_note": "Este depósito é avaliado pela taxa e datas. Para mudar o valor, edite os detalhes."
   }
 }

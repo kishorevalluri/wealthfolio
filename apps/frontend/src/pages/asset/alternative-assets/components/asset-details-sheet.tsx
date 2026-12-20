@@ -60,6 +60,7 @@ import {
   assetDetailsSchema,
   type AssetDetailsFormValues,
   type LiabilityDetailsFormValues,
+  type OtherDetailsFormValues,
   getDefaultDetailsFormValues,
   formValuesToMetadata,
   PROPERTY_TYPES,
@@ -74,6 +75,9 @@ import { paymentAccounts } from "../lib/loan-payments";
 import { type LinkableAsset } from "./alternative-asset-quick-add-modal";
 import { AlternativeAssetKind, ALTERNATIVE_ASSET_KIND_DISPLAY_NAMES } from "@/lib/types";
 import { useEffectOnChange } from "@/hooks/use-effect-on-change";
+import { Label } from "@wealthfolio/ui/components/ui/label";
+import { FixedDepositFields } from "./fixed-deposit-fields";
+import { isFixedDeposit } from "../lib/fixed-deposit";
 
 /**
  * Asset data required by the sheet.
@@ -146,6 +150,7 @@ export function AssetDetailsSheet({
   const { t } = useTranslation();
   // Use a fallback kind for the form when asset is null (form state won't be used anyway)
   const assetKind = asset?.kind ?? AlternativeAssetKind.OTHER;
+  const isFixedDepositAsset = isFixedDeposit(asset?.metadata);
   const assetName = asset?.name ?? "";
   const assetMetadata = asset?.metadata;
   const assetNotes = asset?.notes;
@@ -272,8 +277,9 @@ export function AssetDetailsSheet({
 
               {!isLoan && <Separator />}
 
-              {/* Purchase Information - only for assets, not liabilities */}
-              {asset.kind !== AlternativeAssetKind.LIABILITY && (
+              {/* Purchase Information - only for assets, not liabilities. A fixed
+                  deposit's cost is its principal, set with its terms. */}
+              {asset.kind !== AlternativeAssetKind.LIABILITY && !isFixedDepositAsset && (
                 <>
                   <div className="space-y-4">
                     <SectionHeader
@@ -1203,6 +1209,77 @@ function AssetFormMessage() {
 }
 
 function OtherFields({ form }: { form: ReturnType<typeof useForm<AssetDetailsFormValues>> }) {
+  const { t } = useTranslation();
+  const values = form.watch() as OtherDetailsFormValues;
+  const setValue = (field: string, value: unknown) =>
+    form.setValue(field as keyof AssetDetailsFormValues, value as never, {
+      shouldDirty: true,
+      shouldValidate: form.formState.isSubmitted,
+    });
+  const fdError = (form.formState.errors as Record<string, { message?: string } | undefined>).fdRate
+    ?.message;
+  return (
+    <>
+      <OtherDescriptionField form={form} />
+      {values.isFixedDeposit && (
+        <div className="space-y-4">
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div className="space-y-2">
+              <Label htmlFor="fd-principal">{t("asset:fixedDeposit.amount")}</Label>
+              <Input
+                id="fd-principal"
+                inputMode="decimal"
+                value={values.fdPrincipal ?? ""}
+                onChange={(e) => setValue("fdPrincipal", e.target.value)}
+              />
+            </div>
+            <div className="space-y-2">
+              <Label>{t("asset:fixedDeposit.start_date")}</Label>
+              <DatePickerInput
+                aria-label={t("asset:fixedDeposit.start_date")}
+                value={values.fdStartDate ?? undefined}
+                onChange={(date) => date && setValue("fdStartDate", date)}
+              />
+            </div>
+          </div>
+          <FixedDepositFields
+            part="terms"
+            values={{
+              isFixedDeposit: true,
+              fdRate: values.fdRate ?? "",
+              fdMaturityDate: values.fdMaturityDate ?? undefined,
+              fdCompounding: values.fdCompounding ?? undefined,
+              fdPayout: values.fdPayout ?? undefined,
+            }}
+            onChange={setValue}
+          />
+          <div className="space-y-2">
+            <Label>{t("asset:fixedDeposit.closed_on")}</Label>
+            <DatePickerInput
+              aria-label={t("asset:fixedDeposit.closed_on")}
+              value={values.fdClosedOn ?? undefined}
+              onChange={(date) => setValue("fdClosedOn", date ?? null)}
+            />
+            <p className="text-muted-foreground text-xs">
+              {t("asset:fixedDeposit.closed_on_hint")}
+            </p>
+          </div>
+          {fdError && (
+            <p className="text-destructive text-sm" role="alert">
+              {t(fdError)}
+            </p>
+          )}
+        </div>
+      )}
+    </>
+  );
+}
+
+function OtherDescriptionField({
+  form,
+}: {
+  form: ReturnType<typeof useForm<AssetDetailsFormValues>>;
+}) {
   const { t } = useTranslation();
   return (
     <FormField

@@ -1101,6 +1101,10 @@
     "payout_option": {
       "cumulative": "ajoutés au dépôt",
       "payout": "versés"
-    }
+    },
+    "invalid": "Vérifiez le montant, le taux (0–100) et que l'échéance suit la date de début.",
+    "closed_on": "Clôturé le",
+    "closed_on_hint": "Jour du retrait des fonds, à l'échéance ou avant. Ensuite, le dépôt compte pour zéro.",
+    "history_note": "Ce dépôt est évalué à partir de son taux et de ses dates. Pour changer sa valeur, modifiez ses détails."
   }
 }

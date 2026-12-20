@@ -1,4 +1,9 @@
 import {
+  fixedDepositSeries,
+  fixedDepositTerms,
+  isFixedDeposit,
+} from "./alternative-assets/lib/fixed-deposit";
+import {
   useLoanActions,
   type LoanActionCallbacks,
 } from "./alternative-assets/hooks/use-loan-actions";
@@ -115,12 +120,22 @@ export const AlternativeAssetContent: React.FC<AlternativeAssetContentProps> = (
     quoteHistory,
     isLiability,
   );
+  // A fixed deposit is valued from its terms, not from recorded values.
+  const fdTerms = useMemo(() => fixedDepositTerms(metadata), [metadata]);
+  const chartQuotes = useMemo(() => {
+    if (!fdTerms) return quoteHistory;
+    const today = new Date().toISOString().slice(0, 10);
+    return fixedDepositSeries(fdTerms, today).map(
+      (point) => ({ timestamp: `${point.date}T00:00:00Z`, close: point.value }) as Quote,
+    );
+  }, [fdTerms, quoteHistory]);
+
   // Filter chart data by date range
   const filteredChartData = useMemo(() => {
-    if (!quoteHistory || quoteHistory.length === 0) return [];
+    if (!chartQuotes || chartQuotes.length === 0) return [];
 
     // Sort quotes chronologically (oldest first)
-    const sortedQuotes = [...quoteHistory].sort(
+    const sortedQuotes = [...chartQuotes].sort(
       (a, b) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime(),
     );
 
@@ -144,7 +159,7 @@ export const AlternativeAssetContent: React.FC<AlternativeAssetContentProps> = (
         totalValue: quote.close,
         currency: holding.currency,
       }));
-  }, [dateRange, quoteHistory, holding.currency, selectedIntervalCode]);
+  }, [dateRange, chartQuotes, holding.currency, selectedIntervalCode]);
 
   // Calculate gain for displayed interval
   const { gainAmount, gainPercent } = useMemo(() => {
@@ -351,6 +366,8 @@ export const AlternativeAssetContent: React.FC<AlternativeAssetContentProps> = (
         onEditDetails={onEditDetails}
       />
     );
+  if (isFixedDeposit(metadata))
+    return <p className="text-muted-foreground text-sm">{t("asset:fixedDeposit.history_note")}</p>;
   return (
     <div className="space-y-4">
       <ValueHistoryDataGrid

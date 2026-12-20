@@ -1085,6 +1085,10 @@
     "payout_option": {
       "cumulative": "der Anlage gutgeschrieben",
       "payout": "ausgezahlt"
-    }
+    },
+    "invalid": "Prüfen Sie Betrag, Zinssatz (0–100) und dass die Fälligkeit nach dem Start liegt.",
+    "closed_on": "Aufgelöst am",
+    "closed_on_hint": "Tag, an dem das Geld ausgezahlt wurde (bei Fälligkeit oder vorzeitig). Ab dann zählt die Anlage als null.",
+    "history_note": "Diese Anlage wird aus Zinssatz und Daten bewertet. Um den Wert zu ändern, bearbeiten Sie die Details."
   }
 }
