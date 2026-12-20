@@ -100,6 +100,7 @@ export {
   deleteGmailImportSettings,
   fetchGmailContractNotes,
   getGmailImportSettings,
+  recordGmailImport,
   saveGmailImportSettings,
   createActivity,
   deleteImportTemplate,

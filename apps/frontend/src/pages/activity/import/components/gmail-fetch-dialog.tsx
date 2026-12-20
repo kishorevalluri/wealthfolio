@@ -55,7 +55,11 @@ export function GmailFetchDialog({
 }: GmailFetchDialogProps) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
-  const { data: settings, isLoading } = useQuery({
+  const {
+    data: settings,
+    isLoading,
+    error: loadError,
+  } = useQuery({
     queryKey: SETTINGS_KEY,
     queryFn: getGmailImportSettings,
     enabled: open,
@@ -69,6 +73,7 @@ export function GmailFetchDialog({
   const [since, setSince] = useState("");
   const [message, setMessage] = useState<string | null>(null);
 
+  const shownMessage = message ?? (loadError ? errorMessage(loadError) : null);
   const effectiveBroker = broker ?? guessGmailBroker(accountName) ?? "zerodha";
   const showForm = editing || (!isLoading && !settings?.hasPassword);
 
@@ -218,7 +223,7 @@ export function GmailFetchDialog({
                 {t("activity:import.gmail.searchHelp")}
               </p>
             </div>
-            {message && <p className="text-destructive text-xs">{message}</p>}
+            {shownMessage && <p className="text-destructive text-xs">{shownMessage}</p>}
             <DialogFooter className="gap-2 sm:gap-0">
               {settings?.hasPassword && (
                 <Button
@@ -308,7 +313,7 @@ export function GmailFetchDialog({
                   : t("activity:import.gmail.sinceHelpFirst")}
               </p>
             </div>
-            {message && <p className="text-muted-foreground text-xs">{message}</p>}
+            {shownMessage && <p className="text-muted-foreground text-xs">{shownMessage}</p>}
             <DialogFooter className="gap-2 sm:gap-0">
               <Button
                 type="button"
@@ -319,9 +324,7 @@ export function GmailFetchDialog({
                 {t("activity:import.toolbar.cancel")}
               </Button>
               <Button type="submit" disabled={busy}>
-                {fetchMutation.isPending && (
-                  <Icons.Spinner className="me-2 h-4 w-4 animate-spin" />
-                )}
+                {fetchMutation.isPending && <Icons.Spinner className="me-2 h-4 w-4 animate-spin" />}
                 {t("activity:import.gmail.fetch")}
               </Button>
             </DialogFooter>

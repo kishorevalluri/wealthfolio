@@ -137,6 +137,7 @@ export const COMMANDS: CommandMap = {
   save_gmail_import_settings: { method: "PUT", path: "/activities/import/gmail/settings" },
   delete_gmail_import_settings: { method: "DELETE", path: "/activities/import/gmail/settings" },
   fetch_gmail_contract_notes: { method: "POST", path: "/activities/import/gmail/fetch" },
+  record_gmail_import: { method: "POST", path: "/activities/import/gmail/record" },
   link_account_template: { method: "POST", path: "/activities/import/templates/link" },
   list_import_templates: { method: "GET", path: "/activities/import/templates" },
   get_import_template: { method: "GET", path: "/activities/import/templates/item" },
@@ -994,6 +995,11 @@ export const invoke = async <T>(command: string, payload?: Record<string, unknow
     case "fetch_gmail_contract_notes": {
       const { request } = payload as { request: Record<string, unknown> };
       body = JSON.stringify(request);
+      break;
+    }
+    case "record_gmail_import": {
+      const { record } = payload as { record: Record<string, unknown> };
+      body = JSON.stringify(record);
       break;
     }
     case "save_account_import_mapping": {

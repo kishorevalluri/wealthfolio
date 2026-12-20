@@ -17,7 +17,7 @@ import {
 } from "../context";
 import { useActivityImportMutations } from "../hooks/use-activity-import-mutations";
 import { ImportAlert } from "../components/import-alert";
-import { createAsset } from "@/adapters";
+import { createAsset, recordGmailImport } from "@/adapters";
 import { draftToActivityImport } from "../utils/draft-utils";
 import { buildNewAssetFromDraft } from "../utils/asset-review-utils";
 import type { ActivityType } from "@/lib/constants";
@@ -254,6 +254,12 @@ export function ConfirmStep() {
           dispatch(setStep("review"));
           return;
         }
+      }
+
+      // Contract notes from Gmail: the next fetch starts after these.
+      if (result.summary.success && state.gmailBatch) {
+        const { broker, fetchedThrough } = state.gmailBatch;
+        recordGmailImport(broker, fetchedThrough).catch(() => undefined);
       }
 
       const frontendSkipped = summary.skipped + summary.errors;

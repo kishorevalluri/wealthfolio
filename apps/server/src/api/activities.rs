@@ -577,6 +577,14 @@ async fn fetch_gmail_contract_notes(
     ))
 }
 
+async fn record_gmail_import(
+    axum::Extension(state): axum::Extension<Arc<AppState>>,
+    Json(record): Json<gmail_import::GmailImportRecord>,
+) -> ApiResult<axum::http::StatusCode> {
+    gmail_import::record_gmail_import(state.secret_store.as_ref(), record)?;
+    Ok(axum::http::StatusCode::NO_CONTENT)
+}
+
 /// Imports send every row of a CSV in one request; axum's 2 MB default rejects
 /// a few thousand rows with 413 Payload Too Large.
 const IMPORT_BODY_LIMIT: usize = 64 * 1024 * 1024;
@@ -647,6 +655,7 @@ pub fn router<S: Clone + Send + Sync + 'static>() -> Router<S> {
             "/activities/import/gmail/fetch",
             post(fetch_gmail_contract_notes),
         )
+        .route("/activities/import/gmail/record", post(record_gmail_import))
         .route(
             "/activities/import/mapping",
             get(get_account_import_mapping).post(save_account_import_mapping),

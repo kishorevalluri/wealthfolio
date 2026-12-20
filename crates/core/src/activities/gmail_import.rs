@@ -53,7 +53,7 @@ fn broker_filter(broker: &str) -> Result<&'static str> {
         .ok_or_else(|| invalid("Pick Zerodha, Upstox or Dhan"))
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+#[derive(Clone, Serialize, Deserialize, Default, PartialEq)]
 #[serde(rename_all = "camelCase")]
 struct StoredGmailImport {
     email: String,
@@ -63,6 +63,17 @@ struct StoredGmailImport {
     /// Last complete fetch, per broker id.
     #[serde(default)]
     last_fetched_on: BTreeMap<String, NaiveDate>,
+}
+
+impl std::fmt::Debug for StoredGmailImport {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("StoredGmailImport")
+            .field("email", &self.email)
+            .field("app_password", &"<redacted>")
+            .field("query", &self.query)
+            .field("last_fetched_on", &self.last_fetched_on)
+            .finish()
+    }
 }
 
 /// What the frontend sees: never the password itself.
@@ -77,7 +88,7 @@ pub struct GmailImportSettings {
     pub last_fetched_on: BTreeMap<String, NaiveDate>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GmailImportSettingsInput {
     pub email: String,
@@ -87,6 +98,19 @@ pub struct GmailImportSettingsInput {
     /// `None` or blank uses [`DEFAULT_GMAIL_QUERY`].
     #[serde(default)]
     pub query: Option<String>,
+}
+
+impl std::fmt::Debug for GmailImportSettingsInput {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("GmailImportSettingsInput")
+            .field("email", &self.email)
+            .field(
+                "app_password",
+                &self.app_password.as_ref().map(|_| "<redacted>"),
+            )
+            .field("query", &self.query)
+            .finish()
+    }
 }
 
 #[derive(Debug, Clone, Deserialize, Default)]
@@ -118,7 +142,18 @@ pub struct GmailFetchResult {
     pub messages_fetched: usize,
     /// More mails matched than one fetch takes; fetch again to get the rest.
     pub has_more: bool,
+    /// Record this with [`record_gmail_import`] once the notes are imported:
+    /// today when every match was downloaded, otherwise the date of the
+    /// newest downloaded mail, so the next fetch carries on from there.
+    pub fetched_through: NaiveDate,
     pub attachments: Vec<GmailAttachment>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GmailImportRecord {
+    pub broker: String,
+    pub fetched_through: NaiveDate,
 }
 
 fn invalid(msg: impl Into<String>) -> Error {
@@ -128,9 +163,14 @@ fn invalid(msg: impl Into<String>) -> Error {
 fn load(store: &dyn SecretStore) -> Result<Option<StoredGmailImport>> {
     match store.get_secret(GMAIL_IMPORT_SECRET_KEY)? {
         None => Ok(None),
-        Some(raw) => serde_json::from_str(&raw)
-            .map(Some)
-            .map_err(|_| Error::Secret("Saved Gmail settings are unreadable".into())),
+        // Unreadable settings count as none, so saving again replaces them.
+        Some(raw) => match serde_json::from_str(&raw) {
+            Ok(stored) => Ok(Some(stored)),
+            Err(_) => {
+                log::warn!("Saved Gmail import settings are unreadable; ignoring them");
+                Ok(None)
+            }
+        },
     }
 }
 
@@ -241,13 +281,22 @@ fn is_pdf_part(part: &mail_parser::MessagePart<'_>, name: Option<&str>) -> bool 
 
 /// PDF attachments of one raw RFC 822 message.
 pub fn pdf_attachments_from_message(raw: &[u8]) -> Vec<GmailAttachment> {
+    parse_message(raw).1
+}
+
+/// Date of one raw message (UTC day) and its PDF attachments.
+fn parse_message(raw: &[u8]) -> (Option<NaiveDate>, Vec<GmailAttachment>) {
     let Some(message) = MessageParser::default().parse(raw) else {
-        return Vec::new();
+        return (None, Vec::new());
     };
     let subject = message.subject().map(str::to_string);
     let received_at = message.date().map(|d| d.to_rfc3339());
+    let day = received_at
+        .as_deref()
+        .and_then(|d| chrono::DateTime::parse_from_rfc3339(d).ok())
+        .map(|d| d.date_naive());
     let engine = base64::engine::general_purpose::STANDARD;
-    message
+    let attachments = message
         .attachments()
         .enumerate()
         .filter_map(|(i, part)| {
@@ -269,7 +318,8 @@ pub fn pdf_attachments_from_message(raw: &[u8]) -> Vec<GmailAttachment> {
                 content_base64: engine.encode(bytes.as_ref()),
             })
         })
-        .collect()
+        .collect();
+    (day, attachments)
 }
 
 type ImapStream = tokio_rustls::client::TlsStream<tokio::net::TcpStream>;
@@ -336,7 +386,7 @@ async fn all_mail_folder(session: &mut async_imap::Session<ImapStream>) -> Resul
 async fn fetch_with_session(
     session: &mut async_imap::Session<ImapStream>,
     gmail_query: &str,
-) -> Result<(usize, usize, Vec<GmailAttachment>)> {
+) -> Result<(usize, usize, Option<NaiveDate>, Vec<GmailAttachment>)> {
     let folder = all_mail_folder(session).await?;
     session
         .examine(&folder)
@@ -353,6 +403,7 @@ async fn fetch_with_session(
     uids.truncate(MAX_MESSAGES_PER_FETCH);
 
     let mut attachments = Vec::new();
+    let mut newest: Option<NaiveDate> = None;
     for chunk in uids.chunks(FETCH_CHUNK) {
         let set = chunk
             .iter()
@@ -368,15 +419,17 @@ async fn fetch_with_session(
             .map_err(|e| Error::Unexpected(format!("Downloading mail failed: {e}")))?;
         for message in &messages {
             if let Some(body) = message.body() {
-                attachments.extend(pdf_attachments_from_message(body));
+                let (day, found) = parse_message(body);
+                newest = newest.max(day);
+                attachments.extend(found);
             }
         }
     }
-    Ok((found, uids.len(), attachments))
+    Ok((found, uids.len(), newest, attachments))
 }
 
-/// Search Gmail and return contract-note PDFs. Updates the saved last fetch
-/// date when every matching mail was downloaded.
+/// Search Gmail and return contract-note PDFs. Saves nothing: the frontend
+/// calls [`record_gmail_import`] after the notes are imported.
 pub async fn fetch_gmail_contract_notes(
     store: Arc<dyn SecretStore>,
     request: GmailFetchRequest,
@@ -400,28 +453,54 @@ pub async fn fetch_gmail_contract_notes(
         let _ = session.logout().await;
         outcome
     };
-    let (found, fetched, attachments) = tokio::time::timeout(FETCH_TIMEOUT, work)
-        .await
-        .map_err(|_| Error::Unexpected("Gmail took too long to answer".into()))??;
+    let (found, fetched, newest, attachments) =
+        tokio::time::timeout(FETCH_TIMEOUT, work)
+            .await
+            .map_err(|_| Error::Unexpected("Gmail took too long to answer".into()))??;
 
     let has_more = fetched < found;
-    if !has_more {
-        // Re-read so a settings change during the fetch is kept.
-        if let Some(mut current) = load(store.as_ref())? {
-            if current.email.eq_ignore_ascii_case(&stored.email) {
-                current.last_fetched_on.insert(broker, today);
-                save(store.as_ref(), &current)?;
-            }
-        }
-    }
-
     Ok(GmailFetchResult {
         since,
         messages_found: found,
         messages_fetched: fetched,
         has_more,
+        fetched_through: fetched_through(has_more, newest, since, today),
         attachments,
     })
+}
+
+/// Where the next default fetch starts. With more mail left, the newest
+/// downloaded mail's day (never before `since`, so a fetch always moves on).
+fn fetched_through(
+    has_more: bool,
+    newest: Option<NaiveDate>,
+    since: NaiveDate,
+    today: NaiveDate,
+) -> NaiveDate {
+    if has_more {
+        newest
+            .map(|d| d.max(since).min(today))
+            .unwrap_or(since)
+            .checked_add_days(Days::new(1))
+            .unwrap_or(today)
+            .min(today)
+    } else {
+        today
+    }
+}
+
+/// Remember how far a broker's notes were imported, for the next fetch.
+pub fn record_gmail_import(store: &dyn SecretStore, record: GmailImportRecord) -> Result<()> {
+    let broker = record.broker.trim().to_ascii_lowercase();
+    broker_filter(&broker)?;
+    let today = Utc::now().date_naive();
+    let Some(mut stored) = load(store)? else {
+        return Ok(());
+    };
+    let date = record.fetched_through.min(today);
+    let entry = stored.last_fetched_on.entry(broker).or_insert(date);
+    *entry = (*entry).max(date);
+    save(store, &stored)
 }
 
 #[cfg(test)]
@@ -568,6 +647,65 @@ iVBORw0KGgo=\r\n\
             .received_at
             .as_deref()
             .is_some_and(|d| d.starts_with("2026-12-19")));
+    }
+
+    #[test]
+    fn fetched_through_moves_forward_when_more_mail_is_left() {
+        let d = |m, day| NaiveDate::from_ymd_opt(2026, m, day).expect("date");
+        let today = d(12, 20);
+        assert_eq!(
+            fetched_through(false, Some(d(11, 2)), d(10, 1), today),
+            today
+        );
+        // Next default fetch starts the day before this, at the newest mail's day.
+        assert_eq!(
+            fetched_through(true, Some(d(11, 2)), d(10, 1), today),
+            d(11, 3)
+        );
+        assert_eq!(fetched_through(true, None, d(10, 1), today), d(10, 2));
+        assert_eq!(default_since(Some(d(11, 3)), today), d(11, 2));
+    }
+
+    #[test]
+    fn record_keeps_the_latest_date_per_broker() {
+        let store = MemStore::default();
+        save_gmail_import_settings(&store, input("me@gmail.com", Some("pw"))).expect("save");
+        let rec = |b: &str, m, day| GmailImportRecord {
+            broker: b.into(),
+            fetched_through: NaiveDate::from_ymd_opt(2026, m, day).expect("date"),
+        };
+        record_gmail_import(&store, rec("Zerodha", 11, 3)).expect("record");
+        record_gmail_import(&store, rec("zerodha", 10, 1)).expect("record");
+        assert!(record_gmail_import(&store, rec("groww", 10, 1)).is_err());
+        let view = get_gmail_import_settings(&store).expect("get");
+        assert_eq!(
+            view.last_fetched_on.get("zerodha"),
+            NaiveDate::from_ymd_opt(2026, 11, 3).as_ref()
+        );
+        assert!(!view.last_fetched_on.contains_key("upstox"));
+    }
+
+    #[test]
+    fn unreadable_settings_can_be_replaced() {
+        let store = MemStore::default();
+        store
+            .set_secret(GMAIL_IMPORT_SECRET_KEY, "{not json")
+            .expect("set");
+        assert!(!get_gmail_import_settings(&store).expect("get").has_password);
+        save_gmail_import_settings(&store, input("me@gmail.com", Some("pw"))).expect("save");
+        assert!(get_gmail_import_settings(&store).expect("get").has_password);
+    }
+
+    #[test]
+    fn debug_output_hides_the_password() {
+        let i = input("me@gmail.com", Some("secretpw"));
+        assert!(!format!("{i:?}").contains("secretpw"));
+        let s = StoredGmailImport {
+            email: "me@gmail.com".into(),
+            app_password: "secretpw".into(),
+            ..Default::default()
+        };
+        assert!(!format!("{s:?}").contains("secretpw"));
     }
 
     #[test]

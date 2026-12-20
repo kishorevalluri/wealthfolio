@@ -1,3 +1,4 @@
+import type { GmailBroker } from "@/adapters";
 import type { LocalDraftErrorMessages } from "../utils/draft-validation-messages";
 import enActivity from "@/i18n/locales/en/activity.json";
 import {
@@ -138,6 +139,9 @@ export interface ImportState {
   // picked rows; these stay so the picker still works after going Back.
   statementHoldingRows: string[][];
   statementAccount: string;
+  // Contract notes fetched from Gmail: recorded once imported, so the next
+  // fetch starts after them. Cleared when another file is picked.
+  gmailBatch: { broker: GmailBroker; fetchedThrough: string } | null;
   // Indexes into parsedRows left out of this import in Mapping; not part of the template
   skippedRowIndexes: number[];
   mapping: ImportMappingData | null;
@@ -186,6 +190,7 @@ const INITIAL_STATE: ImportState = {
   statementBalances: [],
   statementHoldingRows: [],
   statementAccount: "",
+  gmailBatch: null,
   skippedRowIndexes: [],
   mapping: null,
   draftActivities: [],
@@ -212,6 +217,7 @@ const INITIAL_STATE: ImportState = {
 
 export type ImportAction =
   | { type: "SET_FILE"; payload: File }
+  | { type: "SET_GMAIL_BATCH"; payload: { broker: GmailBroker; fetchedThrough: string } | null }
   | { type: "SET_ACCOUNT_ID"; payload: string }
   | { type: "SET_PARSE_CONFIG"; payload: Partial<ParseConfig> }
   | {
@@ -323,7 +329,10 @@ function importReducer(state: ImportState, action: ImportAction): ImportState {
 
   switch (action.type) {
     case "SET_FILE":
-      return { ...state, file: action.payload };
+      return { ...state, file: action.payload, gmailBatch: null };
+
+    case "SET_GMAIL_BATCH":
+      return { ...state, gmailBatch: action.payload };
 
     case "SET_ACCOUNT_ID":
       return { ...state, accountId: action.payload };

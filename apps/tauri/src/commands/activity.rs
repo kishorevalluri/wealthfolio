@@ -499,3 +499,13 @@ pub async fn fetch_gmail_contract_notes(
         .await
         .map_err(|e| e.to_string())
 }
+
+#[tauri::command]
+pub async fn record_gmail_import(
+    record: gmail_import::GmailImportRecord,
+    state: ProfileAccess,
+) -> Result<(), String> {
+    let context = state.context()?;
+    gmail_import::record_gmail_import(context.secret_store.as_ref(), record)
+        .map_err(|e| e.to_string())
+}

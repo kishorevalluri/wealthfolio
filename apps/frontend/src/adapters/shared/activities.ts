@@ -493,6 +493,8 @@ export interface GmailFetchResult {
   messagesFound: number;
   messagesFetched: number;
   hasMore: boolean;
+  /** Record with recordGmailImport after the notes are imported. */
+  fetchedThrough: string;
   attachments: GmailAttachment[];
 }
 
@@ -535,6 +537,19 @@ export const fetchGmailContractNotes = async (
     });
   } catch (err) {
     logger.error("Error fetching contract notes from Gmail.");
+    throw err;
+  }
+};
+
+/** Remember how far a broker's notes were imported, so the next fetch carries on. */
+export const recordGmailImport = async (
+  broker: GmailBroker,
+  fetchedThrough: string,
+): Promise<void> => {
+  try {
+    await invoke<void>("record_gmail_import", { record: { broker, fetchedThrough } });
+  } catch (err) {
+    logger.error("Error recording the Gmail import.");
     throw err;
   }
 };

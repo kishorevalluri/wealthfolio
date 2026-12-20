@@ -49,10 +49,10 @@ import { combineContractNotes, NotAllContractNotesError } from "../utils/contrac
 import {
   gmailAttachmentsToFiles,
   isPdfPasswordError,
-  pdfPasswordVariants,
+  parsePdfBatch,
 } from "../utils/gmail-contract-notes";
 import { useIsIndia } from "@/lib/use-is-india";
-import type { GmailFetchResult } from "@/adapters";
+import type { GmailBroker, GmailFetchResult } from "@/adapters";
 import {
   setAccountId,
   setFile,
@@ -60,6 +60,7 @@ import {
   setParseConfig,
   setParsedData,
   setSelectedTemplate,
+  setGmailBatch,
   setStatementHoldings,
   setSuppressLinkedTemplate,
 } from "../context/import-actions";
@@ -896,34 +897,8 @@ export function UploadStep() {
       try {
         // Contract notes from one broker share a password (the PAN); brokers
         // differ on its case, so try it as typed, lower and upper case.
-        let variants = pdfPasswordVariants(password);
-        const results = [];
-        for (const file of files) {
-          let lastError: unknown = null;
-          let parsed = null;
-          for (const variant of variants) {
-            try {
-              parsed = await parsePdf(file, variant);
-              // Keep the case that worked first for the next files.
-              variants = [variant, ...variants.filter((v) => v !== variant)];
-              break;
-            } catch (err) {
-              lastError = err;
-              const msg = err instanceof Error ? err.message : String(err);
-              if (!isPdfPasswordError(msg)) break;
-            }
-          }
-          if (!parsed) throw lastError;
-          results.push({ fileName: file.name, result: parsed });
-        }
-        const kept =
-          skipOtherPdfs && results.length > 1
-            ? results.filter(({ result }) => result.statementType === "CONTRACT_NOTE")
-            : results;
-        if (kept.length === 0) {
-          throw new NotAllContractNotesError(results[0]?.fileName ?? "");
-        }
-        if (kept.length !== results.length) {
+        const kept = await parsePdfBatch(files, password, parsePdf, skipOtherPdfs);
+        if (kept.length !== files.length) {
           setFileLabel(t("activity:import.gmail.filesLoaded", { count: kept.length }));
         }
         const result = combineContractNotes(kept);
@@ -1045,12 +1020,13 @@ export function UploadStep() {
   );
 
   const handleGmailFetched = useCallback(
-    (result: GmailFetchResult) => {
+    (result: GmailFetchResult, broker: GmailBroker) => {
       const pdfs = gmailAttachmentsToFiles(result.attachments);
       setIsGmailOpen(false);
       setParseError(null);
       setPdfsFromGmail(true);
       dispatch(setFile(pdfs[0]));
+      dispatch(setGmailBatch({ broker, fetchedThrough: result.fetchedThrough }));
       setFileLabel(
         result.hasMore
           ? t("activity:import.gmail.filesFetchedMore", { count: pdfs.length })

@@ -1,3 +1,4 @@
+import type { GmailBroker } from "@/adapters";
 import type { ImportMappingData, ImportTemplateScope } from "@/lib/types";
 import type {
   DraftActivity,
@@ -250,4 +251,13 @@ export function setSelectedTemplate(
  */
 export function setSuppressLinkedTemplate(value: boolean): ImportAction {
   return { type: "SET_SUPPRESS_LINKED_TEMPLATE", payload: value };
+}
+
+/**
+ * Mark the parsed files as contract notes fetched from Gmail (after setFile).
+ */
+export function setGmailBatch(
+  batch: { broker: GmailBroker; fetchedThrough: string } | null,
+): ImportAction {
+  return { type: "SET_GMAIL_BATCH", payload: batch };
 }

@@ -326,6 +326,7 @@ pub fn run() {
             commands::activity::save_gmail_import_settings,
             commands::activity::delete_gmail_import_settings,
             commands::activity::fetch_gmail_contract_notes,
+            commands::activity::record_gmail_import,
             // Settings commands
             commands::settings::get_settings,
             commands::settings::is_auto_update_check_enabled,
