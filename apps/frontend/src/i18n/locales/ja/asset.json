@@ -1064,5 +1064,27 @@
     "paused": "エラーの繰り返しにより同期を一時停止しています",
     "pending": "データ提供元の価格はまだ同期されていません",
     "no_data": "データ提供元のデータはまだありません"
+  },
+  "fixedDeposit": {
+    "toggle": "定期預金",
+    "toggle_hint": "評価額を入力せず金利から価値を計算します",
+    "rate": "金利（年%）",
+    "maturity_date": "満期日",
+    "compounding": "複利の頻度",
+    "payout": "利息の扱い",
+    "amount": "預入額",
+    "start_date": "開始日",
+    "value_hint": "価値は満期まで毎日利息分増えます。各会計年度の利息は税金ページの「その他の所得」に表示されます。",
+    "compounding_option": {
+      "quarterly": "四半期ごと",
+      "monthly": "毎月",
+      "half_yearly": "半年ごと",
+      "yearly": "毎年",
+      "simple": "単利"
+    },
+    "payout_option": {
+      "cumulative": "元本に加算",
+      "payout": "受け取り"
+    }
   }
 }

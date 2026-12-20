@@ -786,7 +786,10 @@ impl NetWorthService {
                 )
                 .map(|value| (value, asset.quote_ccy.clone(), date))
             } else {
-                None
+                // A fixed deposit is valued from its terms, never from the
+                // valuation recorded when it was added.
+                crate::assets::fixed_deposit::fixed_deposit_value(asset.metadata.as_ref(), date)
+                    .map(|value| (value, asset.quote_ccy.clone(), date))
             };
             let Some((price, quote_currency, valuation_date)) = calculated
                 .or_else(|| self.get_latest_quote_as_of(&asset.id, date))
@@ -1000,6 +1003,16 @@ impl NetWorthService {
             }
         }
 
+        let fixed_deposits: Vec<_> = alternative_assets
+            .iter()
+            .filter_map(|asset| {
+                crate::assets::fixed_deposit::FixedDepositTerms::from_metadata(
+                    asset.metadata.as_ref(),
+                )
+                .map(|terms| (*asset, terms))
+            })
+            .collect();
+
         // Organize quotes by date -> asset_id -> value (converted to base currency)
         let mut quotes_by_date: BTreeMap<NaiveDate, HashMap<String, Decimal>> = BTreeMap::new();
         for quote in &quotes_vec {
@@ -1185,6 +1198,18 @@ impl NetWorthService {
             all_dates.push(end_date);
         }
 
+        for (_, terms) in &fixed_deposits {
+            for day in [terms.start_date, terms.maturity_date]
+                .into_iter()
+                .chain(terms.closed_on)
+            {
+                if day >= history_seed_date && day <= end_date {
+                    all_dates.push(day);
+                }
+            }
+            all_dates.push(end_date);
+        }
+
         all_dates.sort();
         all_dates.dedup();
 
@@ -1263,6 +1288,19 @@ impl NetWorthService {
                     };
                     current_asset_values.insert(asset.id.clone(), converted);
                 }
+            }
+
+            for (asset, terms) in &fixed_deposits {
+                let value = terms.value_on(date).unwrap_or(Decimal::ZERO);
+                let (value, currency) = normalize_amount(value, &asset.quote_ccy);
+                let converted = if currency == base_currency {
+                    value
+                } else {
+                    self.fx_service
+                        .convert_currency_for_date(value, currency, &base_currency, date)
+                        .unwrap_or(value)
+                };
+                current_asset_values.insert(asset.id.clone(), converted);
             }
 
             for (asset, origin, principal) in &manual_principals {

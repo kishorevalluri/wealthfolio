@@ -875,9 +875,12 @@ impl AlternativeAssetServiceTrait for AlternativeAssetService {
                     )
                 })
                 .flatten();
+                let fd_value =
+                    super::fixed_deposit::fixed_deposit_value(asset.metadata.as_ref(), as_of);
                 let value = loan_values
                     .get(&asset.id)
                     .copied()
+                    .or(fd_value)
                     .or_else(|| quote.map(|q| q.close))
                     .or_else(|| principal.map(|(_, value)| value));
                 // A liability is still editable when its last balance is deleted,
@@ -887,12 +890,15 @@ impl AlternativeAssetServiceTrait for AlternativeAssetService {
                     None if asset.kind == AssetKind::Liability => Decimal::ZERO,
                     None => return None,
                 };
-                let valuation_date = quote.map(|q| q.timestamp).unwrap_or_else(|| {
-                    principal
-                        .map_or(as_of, |(date, _)| date)
-                        .and_time(chrono::NaiveTime::MIN)
-                        .and_utc()
-                });
+                let valuation_date = fd_value
+                    .map(|_| as_of.and_time(chrono::NaiveTime::MIN).and_utc())
+                    .or_else(|| quote.map(|q| q.timestamp))
+                    .unwrap_or_else(|| {
+                        principal
+                            .map_or(as_of, |(date, _)| date)
+                            .and_time(chrono::NaiveTime::MIN)
+                            .and_utc()
+                    });
                 let mut loan = loan_summaries.remove(&asset.id);
                 if let Some(summary) = &mut loan {
                     summary.balance_source = if loan_values.contains_key(&asset.id) {

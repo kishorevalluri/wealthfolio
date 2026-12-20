@@ -1064,5 +1064,27 @@
     "paused": "반복된 오류로 동기화가 일시 중지되었습니다",
     "pending": "데이터 제공업체의 시세가 아직 동기화되지 않았습니다",
     "no_data": "데이터 제공업체의 데이터가 아직 없습니다"
+  },
+  "fixedDeposit": {
+    "toggle": "정기예금",
+    "toggle_hint": "평가액을 입력하지 않고 이자율로 가치를 계산합니다",
+    "rate": "이자율(연 %)",
+    "maturity_date": "만기일",
+    "compounding": "복리 주기",
+    "payout": "이자 처리",
+    "amount": "예치 금액",
+    "start_date": "시작일",
+    "value_hint": "가치는 만기까지 매일 이자만큼 늘어납니다. 각 회계연도의 이자는 세금 페이지의 기타 소득에 표시됩니다.",
+    "compounding_option": {
+      "quarterly": "분기별",
+      "monthly": "매월",
+      "half_yearly": "반기별",
+      "yearly": "매년",
+      "simple": "단리"
+    },
+    "payout_option": {
+      "cumulative": "원금에 합산",
+      "payout": "지급"
+    }
   }
 }

@@ -1080,5 +1080,27 @@
     "paused": "Synchronisation suspendue après des erreurs répétées",
     "pending": "Aucune cotation du fournisseur n’a encore été synchronisée",
     "no_data": "Aucune donnée du fournisseur n’est encore disponible"
+  },
+  "fixedDeposit": {
+    "toggle": "Dépôt à terme",
+    "toggle_hint": "Calculer sa valeur à partir du taux au lieu de saisir des évaluations",
+    "rate": "Taux d'intérêt (% par an)",
+    "maturity_date": "Date d'échéance",
+    "compounding": "Capitalisation",
+    "payout": "Les intérêts sont",
+    "amount": "Montant déposé",
+    "start_date": "Date de début",
+    "value_hint": "La valeur augmente chaque jour des intérêts jusqu'à l'échéance. Les intérêts de chaque exercice apparaissent sur la page Impôts, dans les autres revenus.",
+    "compounding_option": {
+      "quarterly": "Trimestrielle",
+      "monthly": "Mensuelle",
+      "half_yearly": "Semestrielle",
+      "yearly": "Annuelle",
+      "simple": "Intérêts simples"
+    },
+    "payout_option": {
+      "cumulative": "ajoutés au dépôt",
+      "payout": "versés"
+    }
   }
 }

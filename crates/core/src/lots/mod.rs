@@ -33,7 +33,7 @@ pub use cleartax_export::{
 };
 pub use indian_tax::*;
 pub use other_sources::{
-    summarize_other_sources, IndianDividendByAsset, IndianDividendPayment,
+    summarize_other_sources, IndianDividendByAsset, IndianDividendPayment, IndianFdInterest,
     IndianOtherSourcesSummary,
 };
 pub use tax_export::{to_schedule_cg_rows, ScheduleCgRow, INCOME_TAX_ACT_2025_FIRST_YEAR};

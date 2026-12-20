@@ -1064,5 +1064,27 @@
     "paused": "Synchronisierung nach wiederholten Fehlern pausiert",
     "pending": "Noch kein Anbieterkurs synchronisiert",
     "no_data": "Noch keine Daten vom Anbieter verfügbar"
+  },
+  "fixedDeposit": {
+    "toggle": "Festgeld",
+    "toggle_hint": "Wert aus dem Zinssatz berechnen statt Bewertungen einzugeben",
+    "rate": "Zinssatz (% pro Jahr)",
+    "maturity_date": "Fälligkeitsdatum",
+    "compounding": "Zinseszins",
+    "payout": "Zinsen werden",
+    "amount": "Angelegter Betrag",
+    "start_date": "Startdatum",
+    "value_hint": "Der Wert wächst bis zur Fälligkeit täglich um die Zinsen. Die Zinsen jedes Geschäftsjahres erscheinen auf der Steuerseite unter Einkünften aus sonstigen Quellen.",
+    "compounding_option": {
+      "quarterly": "Vierteljährlich",
+      "monthly": "Monatlich",
+      "half_yearly": "Halbjährlich",
+      "yearly": "Jährlich",
+      "simple": "Einfache Zinsen"
+    },
+    "payout_option": {
+      "cumulative": "der Anlage gutgeschrieben",
+      "payout": "ausgezahlt"
+    }
   }
 }

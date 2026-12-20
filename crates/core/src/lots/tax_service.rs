@@ -709,6 +709,28 @@ pub async fn compute_indian_tax_summary(
             row.isin = info.isin.clone();
         }
     }
+    for asset in &assets {
+        let Some(terms) =
+            crate::assets::fixed_deposit::FixedDepositTerms::from_metadata(asset.metadata.as_ref())
+        else {
+            continue;
+        };
+        if !asset.quote_ccy.eq_ignore_ascii_case("INR") {
+            continue;
+        }
+        let interest = terms.interest_in_financial_year(fy_start_year);
+        if interest.is_zero() {
+            continue;
+        }
+        other_sources.fd_interest += interest;
+        other_sources
+            .fd_interest_by_deposit
+            .push(super::IndianFdInterest {
+                asset_id: asset.id.clone(),
+                name: asset.name.clone().unwrap_or_else(|| asset.id.clone()),
+                interest,
+            });
+    }
     if disposals.is_empty()
         && summary.stcl_carried_forward.is_zero()
         && summary.ltcl_carried_forward.is_zero()

@@ -3167,6 +3167,15 @@ export interface IndianOtherSourcesSummary {
   /** Up to 15 Jun, 16 Jun-15 Sep, 16 Sep-15 Dec, 16 Dec-15 Mar, 16 Mar-31 Mar. */
   dividendsByPeriod: string[];
   dividendsByAsset: IndianDividendByAsset[];
+  /** Interest earned in the year on fixed deposits (accrual basis). */
+  fdInterest?: string;
+  fdInterestByDeposit?: IndianFdInterest[];
+}
+
+export interface IndianFdInterest {
+  assetId: string;
+  name: string;
+  interest: string;
 }
 
 export interface IndianDividendPayment {

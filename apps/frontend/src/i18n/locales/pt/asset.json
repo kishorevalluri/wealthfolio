@@ -1080,5 +1080,27 @@
     "paused": "Sincronização pausada após erros repetidos",
     "pending": "Nenhuma cotação do provedor foi sincronizada ainda",
     "no_data": "Ainda não há dados disponíveis do provedor"
+  },
+  "fixedDeposit": {
+    "toggle": "Depósito a prazo",
+    "toggle_hint": "Calcular o valor pela taxa de juros em vez de inserir avaliações",
+    "rate": "Taxa de juros (% ao ano)",
+    "maturity_date": "Data de vencimento",
+    "compounding": "Capitalização",
+    "payout": "Os juros são",
+    "amount": "Valor depositado",
+    "start_date": "Data de início",
+    "value_hint": "O valor cresce todos os dias com os juros até o vencimento. Os juros de cada ano fiscal aparecem na página de impostos, em outras rendas.",
+    "compounding_option": {
+      "quarterly": "Trimestral",
+      "monthly": "Mensal",
+      "half_yearly": "Semestral",
+      "yearly": "Anual",
+      "simple": "Juros simples"
+    },
+    "payout_option": {
+      "cumulative": "somados ao depósito",
+      "payout": "pagos"
+    }
   }
 }

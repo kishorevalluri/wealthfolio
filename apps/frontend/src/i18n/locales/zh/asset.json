@@ -1064,5 +1064,27 @@
     "paused": "同步因多次出错而暂停",
     "pending": "尚未同步数据源报价",
     "no_data": "数据源暂未提供数据"
+  },
+  "fixedDeposit": {
+    "toggle": "定期存款",
+    "toggle_hint": "根据利率计算价值，无需手动录入估值",
+    "rate": "利率（年%）",
+    "maturity_date": "到期日",
+    "compounding": "复利频率",
+    "payout": "利息方式",
+    "amount": "存入金额",
+    "start_date": "起存日期",
+    "value_hint": "价值每天按利息增长，直至到期。每个财年的利息显示在税务页面的其他来源收入中。",
+    "compounding_option": {
+      "quarterly": "按季度",
+      "monthly": "按月",
+      "half_yearly": "按半年",
+      "yearly": "按年",
+      "simple": "单利"
+    },
+    "payout_option": {
+      "cumulative": "计入本金",
+      "payout": "派付"
+    }
   }
 }
