@@ -14,9 +14,10 @@ use wealthfolio_core::{
     },
     exports::{format_records, ExportFileFormat},
     lots::{
-        build_cleartax_workbook, cleartax_file_name, compute_indian_harvest_plan,
-        compute_indian_tax_summary, indian_today, to_schedule_cg_rows, IndianHarvestPlan,
-        IndianTaxYearSummary,
+        build_cleartax_workbook, build_indian_report_workbook, cleartax_file_name,
+        compute_indian_harvest_plan, compute_indian_report, compute_indian_tax_summary,
+        indian_report_file_name, indian_today, to_schedule_cg_rows, IndianHarvestPlan,
+        IndianReport, IndianTaxYearSummary,
     },
     portfolios::AccountScope,
 };
@@ -301,6 +302,64 @@ async fn get_indian_harvest_plan(
     Ok(Json(plan))
 }
 
+async fn indian_report(state: &AppState, body: IndianTaxSummaryBody) -> ApiResult<IndianReport> {
+    let account_ids = resolve_tax_accounts(state, body.filter.as_ref(), None)?;
+    let accounts = state.account_service.get_accounts_by_ids(&account_ids)?;
+    let base = state
+        .base_currency
+        .read()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone();
+    let fy = body.financial_year.unwrap_or_else(default_financial_year);
+    Ok(compute_indian_report(
+        state.holdings_service.as_ref(),
+        state.lots_repository.as_ref(),
+        state.asset_service.as_ref(),
+        state.activity_service.as_ref(),
+        state.quote_service.as_ref(),
+        &accounts,
+        &base,
+        fy,
+        indian_today(),
+    )
+    .await?)
+}
+
+/// POST /tax/indian/report/query: the portfolio and tax report of a year.
+async fn get_indian_report(
+    axum::Extension(state): axum::Extension<Arc<AppState>>,
+    Json(body): Json<IndianTaxSummaryBody>,
+) -> ApiResult<Json<IndianReport>> {
+    Ok(Json(indian_report(&state, body).await?))
+}
+
+/// POST /tax/indian/report/export/query: the report as an Excel workbook.
+async fn export_indian_report(
+    axum::Extension(state): axum::Extension<Arc<AppState>>,
+    Json(body): Json<IndianTaxSummaryBody>,
+) -> ApiResult<axum::response::Response> {
+    use axum::http::header;
+    use axum::response::IntoResponse;
+
+    let report = indian_report(&state, body).await?;
+    let content = build_indian_report_workbook(&report)?;
+    let filename = indian_report_file_name(report.fy_start_year);
+    Ok((
+        [
+            (
+                header::CONTENT_TYPE,
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet".to_string(),
+            ),
+            (
+                header::CONTENT_DISPOSITION,
+                format!("attachment; filename=\"{}\"", filename),
+            ),
+        ],
+        content,
+    )
+        .into_response())
+}
+
 pub fn router<S: Clone + Send + Sync + 'static>() -> Router<S> {
     Router::new()
         .route(
@@ -313,6 +372,11 @@ pub fn router<S: Clone + Send + Sync + 'static>() -> Router<S> {
             post(get_indian_tax_summary_post),
         )
         .route("/tax/indian/harvest/query", post(get_indian_harvest_plan))
+        .route("/tax/indian/report/query", post(get_indian_report))
+        .route(
+            "/tax/indian/report/export/query",
+            post(export_indian_report),
+        )
         .route("/tax/indian/schedule-cg/export", get(export_schedule_cg))
         .route(
             "/tax/indian/schedule-cg/export/query",

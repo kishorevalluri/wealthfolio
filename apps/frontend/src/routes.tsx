@@ -7,6 +7,7 @@ import { OnboardingLayout } from "@/pages/layouts/onboarding-layout";
 import AuthCallbackPage from "@/features/wealthfolio-connect/pages/auth-callback-page";
 import useNavigationEventListener from "@/hooks/use-navigation-event-listener";
 import OnboardingPage from "./pages/onboarding/onboarding-page";
+import TaxReportPage from "./pages/tax/report-page";
 
 function NavigationEventBridge() {
   useNavigationEventListener();
@@ -14,7 +15,7 @@ function NavigationEventBridge() {
 }
 
 /** Pages shown without the app's navigation. */
-const STANDALONE_PATHS = ["/auth/callback", "/onboarding"];
+const STANDALONE_PATHS = ["/auth/callback", "/onboarding", "/tax/report"];
 
 /**
  * Every other path renders the app shell, which routes its own pages
@@ -34,6 +35,9 @@ function AppRouteSwitch() {
 
       {/* Auth callback - No layout needed */}
       <Route path="/auth/callback" element={<AuthCallbackPage />} />
+
+      {/* Printable report: no app navigation on the page or in print */}
+      <Route path="/tax/report" element={<TaxReportPage />} />
 
       {/* Onboarding with dedicated layout */}
       <Route path="/onboarding" element={<OnboardingLayout />}>

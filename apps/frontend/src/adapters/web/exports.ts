@@ -160,3 +160,36 @@ export const exportIndianClearTax = async (
   downloadBlob(await response.blob(), filename);
   return { status: "saved", filename };
 };
+
+/** Downloads the portfolio and tax report workbook of a financial year. */
+export const exportIndianReport = async (
+  filter?: unknown,
+  financialYear?: number,
+): Promise<DataExportResult> => {
+  const response = await profileFetch(`${API_PREFIX}/tax/indian/report/export/query`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    credentials: "same-origin",
+    body: JSON.stringify({ filter: filter ?? null, financialYear: financialYear ?? null }),
+  });
+
+  if (response.status === 401) {
+    notifyUnauthorized();
+  }
+  if (!response.ok) {
+    let message = response.statusText;
+    try {
+      const error = await response.json();
+      message = (error?.message ?? message) as string;
+    } catch {
+      // Keep HTTP status text
+    }
+    throw new Error(message);
+  }
+
+  const filename =
+    filenameFromContentDisposition(response.headers.get("Content-Disposition")) ??
+    `wealthfolio-report-${financialYear ?? "current"}.xlsx`;
+  downloadBlob(await response.blob(), filename);
+  return { status: "saved", filename };
+};

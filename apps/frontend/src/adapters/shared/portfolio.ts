@@ -19,6 +19,7 @@ import type {
   AssetLotView,
   IndianTaxYearSummary,
   IndianHarvestPlan,
+  IndianReport,
   CorporateActionProposals,
 } from "@/lib/types";
 
@@ -62,6 +63,13 @@ export const getIndianTaxSummary = async (
 
 export const getIndianHarvestPlan = async (filter?: AccountScope): Promise<IndianHarvestPlan> => {
   return invoke<IndianHarvestPlan>("get_indian_harvest_plan", { filter });
+};
+
+export const getIndianReport = async (
+  filter?: AccountScope,
+  financialYear?: number,
+): Promise<IndianReport> => {
+  return invoke<IndianReport>("get_indian_report", { filter, financialYear });
 };
 
 export const getNseCorporateActionProposals = async (

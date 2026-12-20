@@ -3314,6 +3314,41 @@ export interface IndianHarvestPlan {
   warnings: string[];
 }
 
+export interface IndianReportHolding {
+  accountId: string;
+  accountName: string;
+  assetId: string;
+  name: string;
+  symbol?: string | null;
+  isin?: string | null;
+  /** "Security", "Cash" or "Alternative". */
+  kind: string;
+  quantity: string;
+  cost: string;
+  value: string;
+  unrealisedGain: string;
+  shortTermGain?: string | null;
+  longTermGain?: string | null;
+  /** Return a year on the units held (0.12 = 12%). */
+  xirr?: string | null;
+  weight: string;
+}
+
+/** Portfolio and tax report of one financial year. */
+export interface IndianReport {
+  fyStartYear: number;
+  asOf?: string | null;
+  baseCurrency: string;
+  holdings: IndianReportHolding[];
+  totalCost: string;
+  totalValue: string;
+  totalUnrealisedGain: string;
+  totalShortTermGain: string;
+  totalLongTermGain: string;
+  xirr?: string | null;
+  tax: IndianTaxYearSummary;
+}
+
 /** A corporate action NSE lists for a share an account held on its ex-date. */
 export interface CorporateActionProposal {
   kind: "BONUS" | "SPLIT" | "DIVIDEND" | "REVIEW";
