@@ -463,6 +463,11 @@ pub async fn compute_indian_harvest_plan(
     let mut stale: Vec<String> = Vec::new();
     for ((account_id, asset_id), mut lots) in grouped {
         let asset = assets_by_id.get(asset_id.as_str()).copied();
+        // NPS units are not sold on a market and their debits are not capital
+        // gains, so there is nothing to harvest.
+        if asset.is_some_and(super::tax_service::is_nps_asset) {
+            continue;
+        }
         let name = asset
             .and_then(|a| a.name.clone())
             .unwrap_or_else(|| asset_id.clone());
