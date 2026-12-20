@@ -28,8 +28,21 @@ export function validateTickerSymbol(symbol: string): boolean {
  * Statements such as a mutual fund CAS name each fund by its scheme name and
  * give its ISIN, which asset resolution searches by.
  */
-export function symbolIsIdentified(symbol: string, isin?: string): boolean {
-  return validateTickerSymbol(symbol) || (!!isin && looksLikeIsin(isin.trim()));
+export function symbolIsIdentified(symbol: string, isin?: string, account?: string): boolean {
+  return (
+    validateTickerSymbol(symbol) || (!!isin && looksLikeIsin(isin.trim())) || isNpsAccount(account)
+  );
+}
+
+/**
+ * Account label the CDSL e-CAS parser gives NPS rows. NPS schemes have no
+ * ISIN or market price feed, so they become manually priced assets named
+ * after the scheme, valued at the NAV the statement gives.
+ */
+export const NPS_ACCOUNT = "NPS PRAN";
+
+export function isNpsAccount(account: string | undefined | null): boolean {
+  return account?.trim().toUpperCase() === NPS_ACCOUNT;
 }
 
 export { findMappedActivityType };
