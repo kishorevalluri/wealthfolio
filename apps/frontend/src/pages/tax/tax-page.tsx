@@ -52,6 +52,7 @@ import { useAccounts } from "@/hooks/use-accounts";
 import type { Account } from "@/lib/types";
 import { AisReconciliationCard } from "./components/ais-reconciliation-card";
 import { DualRegimeOptimizer } from "./components/dual-regime-optimizer";
+import { HarvestCard } from "./components/harvest-card";
 import { parseSpecialRateGains, sectionNumber } from "./indian-income-tax";
 
 // ── Financial Year Selector ────────────────────────────────────────────────────
@@ -810,6 +811,9 @@ export default function TaxPage() {
   const hasData = summary.calculations.length > 0;
 
   const stcgSlabNet = parseFloat(summary.stcgSlabNet) || 0;
+  // Harvesting is only possible before the current year ends.
+  const harvest =
+    parseInt(selectedFY) === currentFY ? <HarvestCard filter={accountFilter} /> : null;
 
   if (!hasData) {
     return wrap(
@@ -836,6 +840,8 @@ export default function TaxPage() {
             Upstox tradebooks (Excel), CDSL eCAS and CAMS or KFintech CAS statements.
           </p>
         </EmptyPlaceholder>
+
+        {harvest}
 
         <CarryForwardCard summary={summary} />
         <OtherSourcesCard summary={summary} />
@@ -918,6 +924,8 @@ export default function TaxPage() {
         <Sec112ACard summary={summary} />
         <BudgetBreakdownCard summary={summary} />
       </div>
+
+      {harvest}
 
       {/* Carry-forward losses */}
       <CarryForwardCard summary={summary} />
