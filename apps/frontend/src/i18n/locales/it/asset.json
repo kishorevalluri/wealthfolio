@@ -1080,5 +1080,31 @@
     "paused": "Sincronizzazione sospesa dopo errori ripetuti",
     "pending": "Nessuna quotazione del fornitore è stata ancora sincronizzata",
     "no_data": "Nessun dato ancora disponibile dal fornitore"
+  },
+  "fixedDeposit": {
+    "toggle": "Deposito vincolato",
+    "toggle_hint": "Calcolare il valore dal tasso invece di inserire valutazioni",
+    "rate": "Tasso d'interesse (% annuo)",
+    "maturity_date": "Data di scadenza",
+    "compounding": "Capitalizzazione",
+    "payout": "Gli interessi sono",
+    "amount": "Importo depositato",
+    "start_date": "Data di inizio",
+    "value_hint": "Il valore cresce ogni giorno con gli interessi fino alla scadenza. Gli interessi di ogni anno fiscale compaiono nella pagina Tasse, tra gli altri redditi.",
+    "compounding_option": {
+      "quarterly": "Trimestrale",
+      "monthly": "Mensile",
+      "half_yearly": "Semestrale",
+      "yearly": "Annuale",
+      "simple": "Interesse semplice"
+    },
+    "payout_option": {
+      "cumulative": "aggiunti al deposito",
+      "payout": "pagati"
+    },
+    "invalid": "Controlla importo, tasso (0–100) e che la scadenza sia dopo l'inizio.",
+    "closed_on": "Chiuso il",
+    "closed_on_hint": "Giorno in cui il denaro è stato ritirato, alla scadenza o prima. Da allora il deposito vale zero.",
+    "history_note": "Questo deposito è valutato dal tasso e dalle date. Per cambiarne il valore, modifica i dettagli."
   }
 }

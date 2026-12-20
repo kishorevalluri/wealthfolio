@@ -41,7 +41,7 @@ pub use harvest::{
 };
 pub use indian_tax::*;
 pub use other_sources::{
-    summarize_other_sources, IndianDividendByAsset, IndianDividendPayment,
+    summarize_other_sources, IndianDividendByAsset, IndianDividendPayment, IndianFdInterest,
     IndianOtherSourcesSummary,
 };
 pub use reports::{

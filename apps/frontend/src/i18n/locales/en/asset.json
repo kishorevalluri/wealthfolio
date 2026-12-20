@@ -1064,5 +1064,31 @@
     "paused": "Sync paused after repeated errors",
     "pending": "No provider quote has been synced yet",
     "no_data": "No data available from provider yet"
+  },
+  "fixedDeposit": {
+    "toggle": "Fixed deposit",
+    "toggle_hint": "Value it from its interest rate instead of entering valuations",
+    "rate": "Interest rate (% a year)",
+    "maturity_date": "Maturity date",
+    "compounding": "Interest compounds",
+    "payout": "Interest is",
+    "amount": "Amount deposited",
+    "start_date": "Start date",
+    "value_hint": "The value grows with interest each day until maturity. Interest earned in each financial year shows under Income from Other Sources on the Tax page.",
+    "compounding_option": {
+      "quarterly": "Quarterly",
+      "monthly": "Monthly",
+      "half_yearly": "Half-yearly",
+      "yearly": "Yearly",
+      "simple": "Simple interest"
+    },
+    "payout_option": {
+      "cumulative": "Added to the deposit",
+      "payout": "Paid out"
+    },
+    "invalid": "Check the amount, rate (0–100) and that maturity is after the start date.",
+    "closed_on": "Closed on",
+    "closed_on_hint": "Set the day the money was taken out, at maturity or early. From then on the deposit counts as zero.",
+    "history_note": "This deposit is valued from its rate and dates. To change its value, edit its details."
   }
 }

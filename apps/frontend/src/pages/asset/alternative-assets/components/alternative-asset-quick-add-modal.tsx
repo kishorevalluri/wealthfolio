@@ -45,6 +45,8 @@ import {
 } from "./alternative-asset-quick-add-schema";
 import { useAlternativeAssetMutations } from "../hooks/use-alternative-asset-mutations";
 import { LoanFieldInfo } from "./loan-field-info";
+import { FixedDepositFields, type FixedDepositFieldValues } from "./fixed-deposit-fields";
+import { fixedDepositInputValid, fixedDepositMetadata } from "../lib/fixed-deposit";
 import { LoanDurationInput } from "./loan-duration-input";
 import type { LoanInterestMethod, LoanPaymentFrequency } from "../lib/loan-events";
 import {
@@ -136,7 +138,7 @@ const kindToApiKind: Record<AlternativeAssetKind, AlternativeAssetKindApi> = {
   [AlternativeAssetKind.OTHER]: "other",
 };
 
-interface FormData {
+interface FormData extends FixedDepositFieldValues {
   kind: AlternativeAssetKind;
   name: string;
   currency: string;
@@ -318,8 +320,31 @@ export function AlternativeAssetQuickAddModal({
   // Terms the preview refuses would be refused on save; the reason is shown inline.
   const refusedTerms = isLiabilityForm && automaticSchedule && refusal != null;
 
+  const isFixedDeposit = formData.kind === AlternativeAssetKind.OTHER && !!formData.isFixedDeposit;
+  const fixedDepositInput = useMemo(
+    () => ({
+      principal: formData.currentValue,
+      ratePct: formData.fdRate ?? "",
+      startDate: formatDateToISO(formData.valueDate),
+      maturityDate: formData.fdMaturityDate ? formatDateToISO(formData.fdMaturityDate) : "",
+      compounding: formData.fdCompounding,
+      payout: formData.fdPayout,
+    }),
+    [
+      formData.currentValue,
+      formData.fdRate,
+      formData.valueDate,
+      formData.fdMaturityDate,
+      formData.fdCompounding,
+      formData.fdPayout,
+    ],
+  );
+
   const canProceed = useMemo(() => {
     if (step === 1) return true;
+    if (isFixedDeposit) {
+      return Boolean(formData.name.trim()) && fixedDepositInputValid(fixedDepositInput);
+    }
     const isLiability = formData.kind === AlternativeAssetKind.LIABILITY;
     if (isLiability) {
       const hasBalance = Boolean(formData.currentValue || formData.purchasePrice);
@@ -330,6 +355,8 @@ export function AlternativeAssetQuickAddModal({
     return formData.name.trim() && formData.currentValue;
   }, [
     step,
+    isFixedDeposit,
+    fixedDepositInput,
     formData.name,
     formData.currentValue,
     formData.kind,
@@ -385,6 +412,10 @@ export function AlternativeAssetQuickAddModal({
     setValidationError(null);
     setSubmitError(null);
 
+    if (isFixedDeposit) {
+      Object.assign(metadata, fixedDepositMetadata(fixedDepositInput));
+    }
+
     // Use unified 'sub_type' field for all asset types
     if (formData.kind === AlternativeAssetKind.PRECIOUS_METAL) {
       if (formData.metalType) metadata.sub_type = formData.metalType;
@@ -411,9 +442,17 @@ export function AlternativeAssetQuickAddModal({
       valueDate: formatDateToISO(balanceQuoteDate),
       // Only entered opening/current balances create liability quotes.
       // Historical and future instalments are calculated from metadata.
-      purchasePrice: !isLiability ? formData.purchasePrice || undefined : undefined,
+      // A deposit's cost is what was deposited.
+      purchasePrice: isFixedDeposit
+        ? formData.currentValue
+        : !isLiability
+          ? formData.purchasePrice || undefined
+          : undefined,
+      // The start date is already the value date; a purchase date must be earlier.
       purchaseDate:
-        !isLiability && formData.purchaseDate ? formatDateToISO(formData.purchaseDate) : undefined,
+        !isLiability && !isFixedDeposit && formData.purchaseDate
+          ? formatDateToISO(formData.purchaseDate)
+          : undefined,
       metadata: Object.keys(metadata).length > 0 ? metadata : undefined,
       linkedAssetId: formData.linkedAssetId || undefined,
       // Loan fields are derived and checked by the backend from what was entered.
@@ -446,6 +485,7 @@ export function AlternativeAssetQuickAddModal({
   }, [linkableAssets]);
 
   const getValueLabel = () => {
+    if (isFixedDeposit) return t("asset:fixedDeposit.amount");
     if (formData.kind === AlternativeAssetKind.LIABILITY)
       return t("asset:quickAdd.current_balance");
     return t("asset:quickAdd.current_value");
@@ -882,6 +922,10 @@ export function AlternativeAssetQuickAddModal({
                   </>
                 )}
 
+                {formData.kind === AlternativeAssetKind.OTHER && (
+                  <FixedDepositFields part="switch" values={formData} onChange={updateFormData} />
+                )}
+
                 {/* Value and Date row */}
                 <div className="grid gap-4 sm:grid-cols-2">
                   <div className="space-y-2">
@@ -907,9 +951,11 @@ export function AlternativeAssetQuickAddModal({
                   </div>
                   <div className="space-y-2">
                     <Label className="text-foreground text-sm font-medium">
-                      {formData.kind === AlternativeAssetKind.LIABILITY
-                        ? t("asset:quickAdd.balance_date")
-                        : t("asset:quickAdd.value_date")}
+                      {isFixedDeposit
+                        ? t("asset:fixedDeposit.start_date")
+                        : formData.kind === AlternativeAssetKind.LIABILITY
+                          ? t("asset:quickAdd.balance_date")
+                          : t("asset:quickAdd.value_date")}
                       {formData.kind === AlternativeAssetKind.LIABILITY && (
                         <span className="text-muted-foreground ms-1 text-xs font-normal">
                           {t("asset:quickAdd.optional")}
@@ -924,8 +970,12 @@ export function AlternativeAssetQuickAddModal({
                   </div>
                 </div>
 
+                {formData.kind === AlternativeAssetKind.OTHER && (
+                  <FixedDepositFields part="terms" values={formData} onChange={updateFormData} />
+                )}
+
                 {/* Purchase/Original Amount and Date — non-liabilities only (optional) */}
-                {formData.kind !== AlternativeAssetKind.LIABILITY && (
+                {formData.kind !== AlternativeAssetKind.LIABILITY && !isFixedDeposit && (
                   <div className="grid gap-4 sm:grid-cols-2">
                     <div className="space-y-2">
                       <Label className="text-foreground text-sm font-medium">

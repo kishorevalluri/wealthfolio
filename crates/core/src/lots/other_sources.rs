@@ -56,6 +56,21 @@ pub struct IndianOtherSourcesSummary {
     /// 16 Jun-15 Sep, 16 Sep-15 Dec, 16 Dec-15 Mar, 16 Mar-31 Mar.
     pub dividends_by_period: [Decimal; 5],
     pub dividends_by_asset: Vec<IndianDividendByAsset>,
+    /// Interest earned in the year on fixed deposits, on the accrual basis
+    /// (cumulative deposits included, though the bank pays at maturity).
+    #[serde(default)]
+    pub fd_interest: Decimal,
+    #[serde(default)]
+    pub fd_interest_by_deposit: Vec<IndianFdInterest>,
+}
+
+/// One fixed deposit's interest for the year.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IndianFdInterest {
+    pub asset_id: String,
+    pub name: String,
+    pub interest: Decimal,
 }
 
 /// Activities are stored in UTC; the periods are Indian dates.

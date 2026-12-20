@@ -299,7 +299,8 @@ function OtherSourcesCard({ summary }: { summary: IndianTaxYearSummary }) {
   const os = summary.otherSources;
   const dividends = parseFloat(os?.dividendsGross ?? "") || 0;
   const interest = parseFloat(os?.interestGross ?? "") || 0;
-  if (!os || (dividends === 0 && interest === 0)) return null;
+  const fdInterest = parseFloat(os?.fdInterest ?? "") || 0;
+  if (!os || (dividends === 0 && interest === 0 && fdInterest === 0)) return null;
   const tds = (parseFloat(os.dividendsTds) || 0) + (parseFloat(os.interestTds) || 0);
 
   const row = (label: string, value: number) => (
@@ -321,6 +322,7 @@ function OtherSourcesCard({ summary }: { summary: IndianTaxYearSummary }) {
           <div className="space-y-2">
             {row("Dividends (before TDS)", dividends)}
             {row("Interest (before TDS)", interest)}
+            {fdInterest > 0 && row("Fixed deposit interest earned (accrued)", fdInterest)}
             {row("TDS recorded", tds)}
           </div>
           {dividends > 0 && (
@@ -336,6 +338,8 @@ function OtherSourcesCard({ summary }: { summary: IndianTaxYearSummary }) {
           From the dividend and interest activities recorded here; tax in their Tax field counts as
           TDS. Check the totals against your AIS and Form 26AS, and add them to other income in the
           regime comparison below.{" "}
+          {fdInterest > 0 &&
+            "Fixed deposit interest is counted as it is earned each year, also on cumulative deposits that pay at maturity; interest you also recorded as an activity is counted twice. "}
           <Link to="/insights?tab=income" className="underline">
             See each payment on the Income page
           </Link>

@@ -1080,5 +1080,31 @@
     "paused": "Sincronización pausada tras errores repetidos",
     "pending": "Aún no se ha sincronizado ninguna cotización del proveedor",
     "no_data": "Aún no hay datos disponibles del proveedor"
+  },
+  "fixedDeposit": {
+    "toggle": "Depósito a plazo fijo",
+    "toggle_hint": "Calcular su valor con el tipo de interés en lugar de introducir valoraciones",
+    "rate": "Tipo de interés (% anual)",
+    "maturity_date": "Fecha de vencimiento",
+    "compounding": "Capitalización",
+    "payout": "Los intereses se",
+    "amount": "Importe depositado",
+    "start_date": "Fecha de inicio",
+    "value_hint": "El valor crece cada día con los intereses hasta el vencimiento. Los intereses de cada año fiscal aparecen en la página de impuestos, en otros ingresos.",
+    "compounding_option": {
+      "quarterly": "Trimestral",
+      "monthly": "Mensual",
+      "half_yearly": "Semestral",
+      "yearly": "Anual",
+      "simple": "Interés simple"
+    },
+    "payout_option": {
+      "cumulative": "suman al depósito",
+      "payout": "pagan"
+    },
+    "invalid": "Revise el importe, el tipo (0–100) y que el vencimiento sea posterior al inicio.",
+    "closed_on": "Cancelado el",
+    "closed_on_hint": "Día en que se retiró el dinero, al vencimiento o antes. Desde entonces el depósito cuenta como cero.",
+    "history_note": "Este depósito se valora con su tipo y fechas. Para cambiar su valor, edite sus detalles."
   }
 }

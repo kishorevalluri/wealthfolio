@@ -4,6 +4,16 @@ import { readActiveLoanProjection, LOAN_RENEWAL_MATURITY_METADATA_KEY } from "..
 import { calculateAmortizationMonths, calculateLoanPaymentDate } from "../lib/loan-calculator";
 import { AlternativeAssetKind, type AlternativeAssetHolding } from "@/lib/types";
 import { parseLocalDate } from "@/lib/utils";
+import {
+  FD_COMPOUNDING,
+  FD_PAYOUT,
+  fixedDepositInputValid,
+  fixedDepositMetadata,
+  isFixedDeposit,
+  type FdCompounding,
+  type FdPayout,
+  type FixedDepositInput,
+} from "../lib/fixed-deposit";
 import type { LinkedLiability } from "./asset-details-sheet";
 
 // Property types
@@ -197,7 +207,28 @@ export const otherDetailsSchema = baseSchema.extend({
     .max(200, "asset:detailsSheet.validation.description_must_be_less_than_200_characters")
     .optional()
     .nullable(),
+  // Fixed deposit terms; see ../lib/fixed-deposit.ts.
+  isFixedDeposit: z.boolean().optional(),
+  fdPrincipal: z.string().optional().nullable(),
+  fdRate: z.string().optional().nullable(),
+  fdStartDate: z.date().optional().nullable(),
+  fdMaturityDate: z.date().optional().nullable(),
+  fdCompounding: z.enum(FD_COMPOUNDING).optional().nullable(),
+  fdPayout: z.enum(FD_PAYOUT).optional().nullable(),
+  fdClosedOn: z.date().optional().nullable(),
 });
+
+/** The fixed deposit terms entered in the details form. */
+export function fixedDepositFormInput(values: OtherDetailsFormValues): FixedDepositInput {
+  return {
+    principal: values.fdPrincipal ?? "",
+    ratePct: values.fdRate ?? "",
+    startDate: values.fdStartDate ? formatDateToISO(values.fdStartDate) : "",
+    maturityDate: values.fdMaturityDate ? formatDateToISO(values.fdMaturityDate) : "",
+    compounding: values.fdCompounding ?? undefined,
+    payout: values.fdPayout ?? undefined,
+  };
+}
 
 /** Loan messages are translation keys; the sheet translates them. */
 const REQUIRED = "asset:loanActions.validation.required";
@@ -213,6 +244,23 @@ export const assetDetailsSchema = z
     otherDetailsSchema,
   ])
   .superRefine((values, ctx) => {
+    if (values.kind === AlternativeAssetKind.OTHER && values.isFixedDeposit) {
+      if (!fixedDepositInputValid(fixedDepositFormInput(values))) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["fdRate"],
+          message: "asset:fixedDeposit.invalid",
+        });
+      }
+      if (values.fdClosedOn && values.fdStartDate && values.fdClosedOn < values.fdStartDate) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["fdClosedOn"],
+          message: "asset:fixedDeposit.invalid",
+        });
+      }
+      return;
+    }
     if (values.kind !== AlternativeAssetKind.LIABILITY || !values.automaticLoan) return;
     for (const field of [
       "originalAmount",
@@ -366,12 +414,29 @@ export function getDefaultDetailsFormValues(
     }
 
     case AlternativeAssetKind.OTHER:
-    default:
+    default: {
+      const fd = isFixedDeposit(metadata);
+      const text = (key: string) => (metadata?.[key] as string | undefined) || null;
+      const date = (key: string) => {
+        const value = text(key);
+        return value ? parseLocalDate(value) : null;
+      };
       return {
         ...base,
         kind: AlternativeAssetKind.OTHER,
         description: (metadata?.description as string) ?? null,
+        isFixedDeposit: fd,
+        fdPrincipal: fd ? text("fd_principal") : null,
+        fdRate: fd ? text("fd_rate_pct") : null,
+        fdStartDate: fd ? date("fd_start_date") : null,
+        fdMaturityDate: fd ? date("fd_maturity_date") : null,
+        fdCompounding: fd
+          ? ((text("fd_compounding") as FdCompounding | null) ?? "quarterly")
+          : null,
+        fdPayout: fd ? ((text("fd_payout") as FdPayout | null) ?? "cumulative") : null,
+        fdClosedOn: fd ? date("fd_closed_on") : null,
       };
+    }
   }
 }
 
@@ -428,6 +493,15 @@ export function formValuesToMetadata(values: AssetDetailsFormValues): Record<str
 
     case AlternativeAssetKind.OTHER:
       if (values.description) metadata.description = values.description;
+      if (values.isFixedDeposit) {
+        const terms = fixedDepositMetadata(fixedDepositFormInput(values));
+        Object.assign(metadata, terms);
+        // An empty value removes the key, so reopening a deposit clears it.
+        metadata.fd_closed_on = values.fdClosedOn ? formatDateToISO(values.fdClosedOn) : "";
+        // Its cost is what was deposited.
+        metadata.purchase_price = terms.fd_principal;
+        delete metadata.purchase_date;
+      }
       break;
   }
 

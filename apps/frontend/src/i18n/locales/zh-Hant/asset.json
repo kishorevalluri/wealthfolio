@@ -1064,5 +1064,31 @@
     "paused": "同步因多次錯誤而暫停",
     "pending": "尚未同步資料來源報價",
     "no_data": "資料來源尚未提供資料"
+  },
+  "fixedDeposit": {
+    "toggle": "定期存款",
+    "toggle_hint": "根據利率計算價值，無需手動輸入估值",
+    "rate": "利率（年%）",
+    "maturity_date": "到期日",
+    "compounding": "複利頻率",
+    "payout": "利息方式",
+    "amount": "存入金額",
+    "start_date": "起存日期",
+    "value_hint": "價值每天按利息增長，直至到期。每個財年的利息顯示在稅務頁面的其他來源收入中。",
+    "compounding_option": {
+      "quarterly": "按季",
+      "monthly": "按月",
+      "half_yearly": "按半年",
+      "yearly": "按年",
+      "simple": "單利"
+    },
+    "payout_option": {
+      "cumulative": "計入本金",
+      "payout": "派付"
+    },
+    "invalid": "請檢查金額、利率（0–100），以及到期日晚於起存日期。",
+    "closed_on": "支取日期",
+    "closed_on_hint": "資金被取出的日期（到期或提前）。此後該存款計為零。",
+    "history_note": "該存款按利率和日期估值。如需更改價值，請編輯其詳情。"
   }
 }

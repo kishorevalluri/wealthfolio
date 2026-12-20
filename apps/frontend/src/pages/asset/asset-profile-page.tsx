@@ -1,4 +1,5 @@
 import { getCategoryLabel } from "@/lib/taxonomy-labels";
+import { isFixedDeposit } from "./alternative-assets/lib/fixed-deposit";
 import { isExpiredOptionAsset } from "./asset-utils";
 import { createActivity, getAssetHoldings, getAssetLots, searchActivities } from "@/adapters";
 import { ActionPalette, type ActionPaletteGroup } from "@/components/action-palette";
@@ -1431,16 +1432,21 @@ export const AssetProfilePage = () => {
                     ] satisfies ActionPaletteGroup[])
                   : isAltAsset && altHolding
                     ? ([
-                        {
-                          title: t("asset:profile.valuation"),
-                          items: [
-                            {
-                              icon: Icons.DollarSign,
-                              label: t("asset:profile.update_value"),
-                              onClick: () => altAssetActions.openUpdateValuation(),
-                            },
-                          ],
-                        },
+                        // A fixed deposit is valued from its terms, so a recorded value would be ignored.
+                        ...(isFixedDeposit(altHolding.metadata)
+                          ? []
+                          : [
+                              {
+                                title: t("asset:profile.valuation"),
+                                items: [
+                                  {
+                                    icon: Icons.DollarSign,
+                                    label: t("asset:profile.update_value"),
+                                    onClick: () => altAssetActions.openUpdateValuation(),
+                                  },
+                                ],
+                              },
+                            ]),
                         {
                           title: t("asset:profile.manage"),
                           items: [
