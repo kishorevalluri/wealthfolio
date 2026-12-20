@@ -67,6 +67,7 @@ export const COMMANDS: CommandMap = {
   get_performance_summaries: { method: "POST", path: "/performance/summaries" },
   get_income_summary: { method: "POST", path: "/income/summary/query" },
   get_indian_tax_summary: { method: "POST", path: "/tax/indian/summary/query" },
+  fill_missing_fmv_2018: { method: "POST", path: "/tax/indian/fmv-2018/fill" },
   get_indian_harvest_plan: { method: "POST", path: "/tax/indian/harvest/query" },
   get_indian_report: { method: "POST", path: "/tax/indian/report/query" },
   get_nse_corporate_action_proposals: { method: "POST", path: "/corporate-actions/nse/proposals" },

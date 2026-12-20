@@ -411,6 +411,7 @@ pub fn run() {
             commands::portfolio::get_income_summary,
             commands::portfolio::get_indian_tax_summary,
             commands::portfolio::get_nse_corporate_action_proposals,
+            commands::portfolio::fill_missing_fmv_2018,
             commands::portfolio::get_indian_harvest_plan,
             commands::portfolio::get_indian_report,
             commands::portfolio::export_indian_report,

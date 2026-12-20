@@ -24,6 +24,7 @@ use std::str::FromStr;
 use crate::errors::Result;
 
 pub mod cleartax_export;
+pub mod fmv_fill;
 pub mod harvest;
 pub mod indian_tax;
 pub mod other_sources;
@@ -33,6 +34,7 @@ pub mod tax_service;
 pub use cleartax_export::{
     build_cleartax_workbook, cleartax_excluded_count, cleartax_file_count, cleartax_file_name,
 };
+pub use fmv_fill::{fill_missing_fmv_2018, Fmv2018FillResult, Fmv2018Filled, Fmv2018Skipped};
 pub use harvest::{
     compute_indian_harvest_plan, indian_today, IndianHarvestHolding, IndianHarvestLot,
     IndianHarvestPlan, IndianHarvestPlanSale, IndianHarvestSale,

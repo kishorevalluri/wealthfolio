@@ -2,6 +2,7 @@ import {
   exportIndianClearTax,
   exportIndianReport,
   exportIndianScheduleCg,
+  fillMissingFmv2018,
   getIndianTaxSummary,
 } from "@/adapters";
 import { AccountScopeSelector } from "@/components/account-filter-selector";
@@ -49,7 +50,7 @@ import {
   PageHeader,
   Progress,
 } from "@wealthfolio/ui";
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import React, { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useNavigate } from "react-router-dom";
@@ -438,6 +439,48 @@ function CarryForwardCard({ summary }: { summary: IndianTaxYearSummary }) {
         </div>
       </CardContent>
     </Card>
+  );
+}
+
+/** Fills missing 31 Jan 2018 values from the price history already stored. */
+function FillFmvButton() {
+  const queryClient = useQueryClient();
+  const mutation = useMutation({
+    mutationFn: fillMissingFmv2018,
+    onSuccess: (result) => {
+      queryClient.invalidateQueries({ queryKey: [QueryKeys.INDIAN_TAX_SUMMARY] });
+      queryClient.invalidateQueries({ queryKey: [QueryKeys.ASSETS] });
+      queryClient.invalidateQueries({ queryKey: [QueryKeys.ASSET_DATA] });
+      const filled = result.filled.map((f) => f.name).join(", ");
+      const skipped = result.skipped.map((s) => `${s.name} (${s.reason})`).join("; ");
+      toast({
+        title: result.filled.length
+          ? `Set the 31 Jan 2018 value of ${result.filled.length} holding(s)`
+          : "No 31 Jan 2018 values could be set",
+        description: [filled && `Set: ${filled}.`, skipped && `Still missing: ${skipped}.`]
+          .filter(Boolean)
+          .join(" "),
+        variant: result.filled.length ? "success" : undefined,
+      });
+    },
+    onError: (err: Error) =>
+      toast({
+        title: "Could not set the values",
+        description: err.message,
+        variant: "destructive",
+      }),
+  });
+  return (
+    <Button
+      size="sm"
+      variant="outline"
+      disabled={mutation.isPending}
+      onClick={() => mutation.mutate()}
+      data-testid="fill-fmv-2018"
+    >
+      {mutation.isPending && <Icons.Loader className="me-2 h-3.5 w-3.5 animate-spin" />}
+      Fill missing 31 Jan 2018 values from price history
+    </Button>
   );
 }
 
@@ -960,6 +1003,15 @@ export default function TaxPage() {
                 <li key={i}>{w}</li>
               ))}
             </ul>
+            {summary.calculations.some(needsFmv2018) && (
+              <div className="mt-3 space-y-1">
+                <FillFmvButton />
+                <p className="text-muted-foreground text-xs">
+                  Uses the highest price that day for shares and the NAV for funds, from the prices
+                  already stored. Values you set are never changed.
+                </p>
+              </div>
+            )}
           </CardContent>
         </Card>
       )}

@@ -16,8 +16,8 @@ use wealthfolio_core::{
     lots::{
         build_cleartax_workbook, build_indian_report_workbook, cleartax_file_name,
         compute_indian_harvest_plan, compute_indian_report, compute_indian_tax_summary,
-        indian_report_file_name, indian_today, to_schedule_cg_rows, IndianHarvestPlan,
-        IndianReport, IndianTaxYearSummary,
+        fill_missing_fmv_2018, indian_report_file_name, indian_today, to_schedule_cg_rows,
+        Fmv2018FillResult, IndianHarvestPlan, IndianReport, IndianTaxYearSummary,
     },
     portfolios::AccountScope,
 };
@@ -360,12 +360,28 @@ async fn export_indian_report(
         .into_response())
 }
 
+/// POST /tax/indian/fmv-2018/fill: sets missing 31 Jan 2018 values from
+/// stored prices.
+async fn fill_fmv_2018(
+    axum::Extension(state): axum::Extension<Arc<AppState>>,
+) -> ApiResult<Json<Fmv2018FillResult>> {
+    let result = fill_missing_fmv_2018(
+        state.lots_repository.as_ref(),
+        state.asset_service.as_ref(),
+        state.activity_service.as_ref(),
+        state.quote_service.as_ref(),
+    )
+    .await?;
+    Ok(Json(result))
+}
+
 pub fn router<S: Clone + Send + Sync + 'static>() -> Router<S> {
     Router::new()
         .route(
             "/corporate-actions/nse/proposals",
             post(get_nse_corporate_action_proposals),
         )
+        .route("/tax/indian/fmv-2018/fill", post(fill_fmv_2018))
         .route("/tax/indian/summary", get(get_indian_tax_summary_get))
         .route(
             "/tax/indian/summary/query",
