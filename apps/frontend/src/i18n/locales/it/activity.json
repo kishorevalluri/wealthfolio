@@ -1462,6 +1462,31 @@
       "transfer": "Trasferimento saldo / Anticipo contante",
       "refund": "Rimborso / Accredito",
       "interest": "Addebito interessi"
+    },
+    "gmail": {
+      "button": "Recupera da Gmail",
+      "title": "Recupera i fissati bollati da Gmail",
+      "description": "Scarica i nuovi fissati bollati dal tuo Gmail e li legge qui per la revisione. Non viene importato nulla finché non confermi.",
+      "address": "Indirizzo Gmail",
+      "appPassword": "Password per le app di Google",
+      "appPasswordKeep": "Salvata (lascia vuoto per mantenerla)",
+      "appPasswordHelp": "Usa una password per le app di 16 lettere, non la password di Google. Serve la verifica in due passaggi.",
+      "appPasswordLink": "Crea una password per le app",
+      "search": "Ricerca Gmail (facoltativa)",
+      "searchHelp": "Lascia vuoto per i fissati bollati del broker. Mittente del broker e data vengono aggiunti in automatico.",
+      "save": "Salva",
+      "connectedAs": "Connesso come {{email}}",
+      "change": "Cambia",
+      "remove": "Rimuovi",
+      "broker": "Broker",
+      "since": "Email dal",
+      "sinceHelpLast": "Lascia vuoto per recuperare le email dall'ultimo recupero del {{date}}.",
+      "sinceHelpFirst": "Lascia vuoto per recuperare gli ultimi 60 giorni.",
+      "fetch": "Recupera",
+      "nothingNew": "Nessun fissato bollato dal {{date}}.",
+      "filesFetched": "Fissati bollati da Gmail: {{count}}",
+      "filesFetchedMore": "Fissati bollati da Gmail: {{count}} (recupera di nuovo per il resto)",
+      "filesLoaded": "Fissati bollati letti: {{count}}"
     }
   },
   "validation": {

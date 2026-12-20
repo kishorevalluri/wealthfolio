@@ -1413,6 +1413,31 @@
       "transfer": "Balance Transfer / Cash Advance",
       "refund": "Refund / Credit",
       "interest": "Interest Charge"
+    },
+    "gmail": {
+      "button": "Fetch from Gmail",
+      "title": "Fetch contract notes from Gmail",
+      "description": "Downloads new contract notes from your Gmail and reads them here for review. Nothing is imported until you confirm.",
+      "address": "Gmail address",
+      "appPassword": "Google app password",
+      "appPasswordKeep": "Saved (leave blank to keep)",
+      "appPasswordHelp": "Use a 16-letter app password, not your Google password. It needs 2-Step Verification on your Google account.",
+      "appPasswordLink": "Create an app password",
+      "search": "Gmail search (optional)",
+      "searchHelp": "Leave blank for broker contract notes. The broker's sender and the date are added for you.",
+      "save": "Save",
+      "connectedAs": "Connected as {{email}}",
+      "change": "Change",
+      "remove": "Remove",
+      "broker": "Broker",
+      "since": "Mail from",
+      "sinceHelpLast": "Leave blank to fetch mail since the last fetch on {{date}}.",
+      "sinceHelpFirst": "Leave blank to fetch the last 60 days.",
+      "fetch": "Fetch",
+      "nothingNew": "No contract notes found since {{date}}.",
+      "filesFetched": "Contract notes from Gmail: {{count}}",
+      "filesFetchedMore": "Contract notes from Gmail: {{count}} (fetch again for the rest)",
+      "filesLoaded": "Contract notes read: {{count}}"
     }
   },
   "validation": {

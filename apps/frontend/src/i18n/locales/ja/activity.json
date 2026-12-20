@@ -1394,6 +1394,31 @@
       "transfer": "残高移行／キャッシング",
       "refund": "返金／入金",
       "interest": "利息請求"
+    },
+    "gmail": {
+      "button": "Gmail から取得",
+      "title": "Gmail から取引報告書を取得",
+      "description": "Gmail から新しい取引報告書をダウンロードし、ここで読み込んで確認します。確定するまでインポートされません。",
+      "address": "Gmail アドレス",
+      "appPassword": "Google アプリ パスワード",
+      "appPasswordKeep": "保存済み（空欄のままで維持）",
+      "appPasswordHelp": "Google のパスワードではなく、16 文字のアプリ パスワードを使ってください。2 段階認証プロセスが必要です。",
+      "appPasswordLink": "アプリ パスワードを作成",
+      "search": "Gmail 検索（任意）",
+      "searchHelp": "空欄なら証券会社の取引報告書を探します。証券会社の差出人と日付は自動で追加されます。",
+      "save": "保存",
+      "connectedAs": "{{email}} として接続中",
+      "change": "変更",
+      "remove": "削除",
+      "broker": "証券会社",
+      "since": "メールの開始日",
+      "sinceHelpLast": "空欄なら前回の取得日（{{date}}）以降のメールを取得します。",
+      "sinceHelpFirst": "空欄なら過去 60 日分を取得します。",
+      "fetch": "取得",
+      "nothingNew": "{{date}} 以降の取引報告書はありません。",
+      "filesFetched": "Gmail からの取引報告書：{{count}} 件",
+      "filesFetchedMore": "Gmail からの取引報告書：{{count}} 件（残りは再取得してください）",
+      "filesLoaded": "読み込んだ取引報告書：{{count}} 件"
     }
   },
   "validation": {

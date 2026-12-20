@@ -10,6 +10,7 @@ mod cash_balances;
 mod compiler;
 mod conversion_pairs;
 mod csv_parser;
+pub mod gmail_import;
 mod idempotency;
 mod import_run_model;
 pub mod parsers;

@@ -7,6 +7,7 @@ use axum::{
     routing::{delete, get, post},
     Json, Router,
 };
+use wealthfolio_core::activities::gmail_import;
 use wealthfolio_core::activities::{
     import_type, Activity, ActivityBulkMutationRequest, ActivityBulkMutationResult, ActivityImport,
     ActivitySearchResponse, ActivitySplitEffect, ActivityUpdate, ConvertToTransferRequest,
@@ -542,6 +543,40 @@ async fn parse_pdf_endpoint(mut multipart: Multipart) -> ApiResult<Json<ParsedPd
     Ok(Json(result))
 }
 
+async fn get_gmail_import_settings(
+    axum::Extension(state): axum::Extension<Arc<AppState>>,
+) -> ApiResult<Json<gmail_import::GmailImportSettings>> {
+    Ok(Json(gmail_import::get_gmail_import_settings(
+        state.secret_store.as_ref(),
+    )?))
+}
+
+async fn save_gmail_import_settings(
+    axum::Extension(state): axum::Extension<Arc<AppState>>,
+    Json(input): Json<gmail_import::GmailImportSettingsInput>,
+) -> ApiResult<Json<gmail_import::GmailImportSettings>> {
+    Ok(Json(gmail_import::save_gmail_import_settings(
+        state.secret_store.as_ref(),
+        input,
+    )?))
+}
+
+async fn delete_gmail_import_settings(
+    axum::Extension(state): axum::Extension<Arc<AppState>>,
+) -> ApiResult<axum::http::StatusCode> {
+    gmail_import::delete_gmail_import_settings(state.secret_store.as_ref())?;
+    Ok(axum::http::StatusCode::NO_CONTENT)
+}
+
+async fn fetch_gmail_contract_notes(
+    axum::Extension(state): axum::Extension<Arc<AppState>>,
+    Json(request): Json<gmail_import::GmailFetchRequest>,
+) -> ApiResult<Json<gmail_import::GmailFetchResult>> {
+    Ok(Json(
+        gmail_import::fetch_gmail_contract_notes(state.secret_store.clone(), request).await?,
+    ))
+}
+
 /// Imports send every row of a CSV in one request; axum's 2 MB default rejects
 /// a few thousand rows with 413 Payload Too Large.
 const IMPORT_BODY_LIMIT: usize = 64 * 1024 * 1024;
@@ -601,6 +636,16 @@ pub fn router<S: Clone + Send + Sync + 'static>() -> Router<S> {
         .route(
             "/activities/import/parse-pdf",
             post(parse_pdf_endpoint).layer(DefaultBodyLimit::max(IMPORT_BODY_LIMIT)),
+        )
+        .route(
+            "/activities/import/gmail/settings",
+            get(get_gmail_import_settings)
+                .put(save_gmail_import_settings)
+                .delete(delete_gmail_import_settings),
+        )
+        .route(
+            "/activities/import/gmail/fetch",
+            post(fetch_gmail_contract_notes),
         )
         .route(
             "/activities/import/mapping",
