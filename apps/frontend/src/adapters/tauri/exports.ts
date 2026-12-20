@@ -79,3 +79,24 @@ export const exportIndianClearTax = async (
 
   return { status: result.status, filename: result.filename };
 };
+
+/** Saves the portfolio and tax report workbook of a financial year. */
+export const exportIndianReport = async (
+  filter?: unknown,
+  financialYear?: number,
+): Promise<DataExportResult> => {
+  const result = await invoke<BackendDataExportResult>("export_indian_report", {
+    filter,
+    financialYear,
+  });
+
+  if (result.status === "pending") {
+    if (!result.relativePath || !result.filename) {
+      throw new Error("Export did not return a pending file path");
+    }
+    const saved = await saveAppDataFileViaPicker(result.relativePath, result.filename);
+    return saved ? { status: "saved", filename: result.filename } : { status: "canceled" };
+  }
+
+  return { status: result.status, filename: result.filename };
+};

@@ -4,6 +4,8 @@ import {
   createDraftActivities,
   draftToActivityImport,
   reconcileExpenseReversalBoundary,
+  mapSymbol,
+  withNpsDefaults,
 } from "./draft-utils";
 import { getActivityImportProfileForAccountType } from "./activity-import-profile";
 import { applyAssetResolution } from "./asset-review-utils";
@@ -1230,5 +1232,29 @@ describe("createDraftActivities explicit activity mapping", () => {
     expect(draft.assetCandidateKey).toBeUndefined();
     expect(draft.amount).toBe("1000.00");
     expect(draft.status).toBe("valid");
+  });
+});
+
+describe("withNpsDefaults", () => {
+  const scheme = "HDFC PENSION FUND SCHEME C - TIER I";
+
+  it("makes NPS schemes manually priced rupee assets", () => {
+    expect(withNpsDefaults(mapSymbol(scheme, {}), scheme, "NPS PRAN")).toMatchObject({
+      symbol: scheme,
+      symbolName: scheme,
+      quoteCcy: "INR",
+      quoteMode: "MANUAL",
+    });
+  });
+
+  it("keeps the person's own mapping and leaves other accounts alone", () => {
+    const meta = { [scheme]: { quoteMode: "MARKET", quoteCcy: "INR" } };
+    expect(
+      withNpsDefaults(mapSymbol(scheme, { [scheme]: "X" }, meta), scheme, "NPS PRAN", meta)
+        .quoteMode,
+    ).toBe("MARKET");
+    expect(withNpsDefaults(mapSymbol("INFY", {}), "INFY", "1208160012345678").quoteMode).toBe(
+      undefined,
+    );
   });
 });

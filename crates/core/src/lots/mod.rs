@@ -25,18 +25,28 @@ use crate::errors::Result;
 
 pub mod cleartax_export;
 pub mod fmv_fill;
+pub mod harvest;
 pub mod indian_tax;
 pub mod other_sources;
+pub mod reports;
 pub mod tax_export;
 pub mod tax_service;
 pub use cleartax_export::{
     build_cleartax_workbook, cleartax_excluded_count, cleartax_file_count, cleartax_file_name,
 };
 pub use fmv_fill::{fill_missing_fmv_2018, Fmv2018FillResult, Fmv2018Filled, Fmv2018Skipped};
+pub use harvest::{
+    compute_indian_harvest_plan, indian_today, IndianHarvestHolding, IndianHarvestLot,
+    IndianHarvestPlan, IndianHarvestPlanSale, IndianHarvestSale,
+};
 pub use indian_tax::*;
 pub use other_sources::{
     summarize_other_sources, IndianDividendByAsset, IndianDividendPayment,
     IndianOtherSourcesSummary,
+};
+pub use reports::{
+    build_indian_report_workbook, compute_indian_report, indian_report_file_name, IndianReport,
+    IndianReportHolding,
 };
 pub use tax_export::{to_schedule_cg_rows, ScheduleCgRow, INCOME_TAX_ACT_2025_FIRST_YEAR};
 pub use tax_service::{

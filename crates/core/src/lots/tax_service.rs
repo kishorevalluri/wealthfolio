@@ -53,6 +53,10 @@ pub fn classify_asset_for_indian_tax(asset: &Asset) -> IndianAssetTaxClassificat
     if let Some(c) = explicit_tax_classification(asset) {
         return c;
     }
+    // NPS units are not mutual fund units, whatever "pension fund" suggests.
+    if is_nps_asset(asset) {
+        return IndianAssetTaxClassification::OtherCapitalAsset;
+    }
 
     // 2. Derive classification from instrument identity & metadata
     match asset.instrument_type {
@@ -97,6 +101,24 @@ pub fn classify_asset_for_indian_tax(asset: &Asset) -> IndianAssetTaxClassificat
         Some(InstrumentType::Bond) => IndianAssetTaxClassification::OtherCapitalAsset,
         _ => IndianAssetTaxClassification::OtherCapitalAsset,
     }
+}
+
+/// An NPS scheme as the CDSL e-CAS import names it
+/// ("HDFC PENSION FUND SCHEME C - TIER I"). Units debited from NPS are
+/// switches, charges or withdrawals, which the NPS rules tax (or exempt)
+/// outside capital gains, so these assets stay out of the capital gains
+/// report.
+pub fn is_nps_asset(asset: &Asset) -> bool {
+    let name = asset
+        .name
+        .as_deref()
+        .or(asset.instrument_symbol.as_deref())
+        .unwrap_or("")
+        .to_uppercase();
+    let words: Vec<&str> = name.split_whitespace().collect();
+    words.windows(6).any(|w| {
+        w[0] == "PENSION" && w[1] == "FUND" && w[2] == "SCHEME" && w[4] == "-" && w[5] == "TIER"
+    })
 }
 
 /// The ISIN stored on an asset, upper-cased.
@@ -589,6 +611,12 @@ pub async fn compute_indian_tax_summary(
 
     // Retrieve assets to build classification and grandfathering FMV maps
     let assets = asset_service.get_assets()?;
+    let nps_assets: std::collections::HashSet<&str> = assets
+        .iter()
+        .filter(|a| is_nps_asset(a))
+        .map(|a| a.id.as_str())
+        .collect();
+    let mut nps_debits = 0usize;
     let mut asset_classifications = HashMap::new();
     let mut asset_fmv_2018 = HashMap::new();
     let mut asset_info_map = HashMap::new();
@@ -668,6 +696,9 @@ pub async fn compute_indian_tax_summary(
                 .and_then(Option::as_ref)
                 .is_some_and(is_lot_carried_on)
         });
+        let before = disposals.len();
+        disposals.retain(|d| !nps_assets.contains(d.asset_id.as_str()));
+        nps_debits = before - disposals.len();
         let charges: HashMap<String, IndianDisposalCharges> = disposals
             .iter()
             .map(|d| {
@@ -746,6 +777,14 @@ pub async fn compute_indian_tax_summary(
             "The tax type of these funds was guessed from their names: {}. If any is \
              wrong, set its Indian tax type on the asset's page.",
             guessed.join(", ")
+        ));
+    }
+
+    if nps_debits > 0 {
+        summary.warnings.push(format!(
+            "{nps_debits} NPS unit debit(s) this year are left out of capital gains. NPS \
+             switches are not taxed; withdrawals follow the NPS rules (Section 10(12A), \
+             80CCD) and are entered outside the capital gains schedule."
         ));
     }
 
@@ -830,6 +869,28 @@ mod tests {
             ),
             0
         );
+    }
+
+    #[test]
+    fn nps_schemes_are_not_classed_as_funds() {
+        let nps = Asset {
+            id: "nps".to_string(),
+            name: Some("HDFC PENSION FUND SCHEME C - TIER I".to_string()),
+            instrument_type: Some(InstrumentType::Equity),
+            ..Default::default()
+        };
+        assert!(is_nps_asset(&nps));
+        assert_eq!(
+            classify_asset_for_indian_tax(&nps),
+            IndianAssetTaxClassification::OtherCapitalAsset
+        );
+        let fund = Asset {
+            id: "f".to_string(),
+            name: Some("HDFC Pension Fund Plan - Direct".to_string()),
+            instrument_type: Some(InstrumentType::Equity),
+            ..Default::default()
+        };
+        assert!(!is_nps_asset(&fund));
     }
 
     #[test]

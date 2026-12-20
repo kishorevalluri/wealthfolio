@@ -23,6 +23,7 @@ import {
   VOLATILITY_INFO_KEY as volatilityInfo,
 } from "@/components/metric-display";
 import { PerformanceChart } from "@/components/performance-chart";
+import { ReturnsByPeriodCard } from "./returns-by-period";
 import { PerformanceChartMobile } from "@/components/performance-chart-mobile";
 
 import { PERFORMANCE_CHART_COLORS } from "@/components/performance-chart-colors";
@@ -1982,6 +1983,7 @@ export default function PerformancePage() {
             </CardContent>
           </Card>
         </div>
+        {!isLoadingPerformance && <ReturnsByPeriodCard series={chartData} />}
       </div>
     </>
   );

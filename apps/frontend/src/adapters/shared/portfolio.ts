@@ -19,6 +19,8 @@ import type {
   AssetLotView,
   IndianTaxYearSummary,
   Fmv2018FillResult,
+  IndianHarvestPlan,
+  IndianReport,
   CorporateActionProposals,
 } from "@/lib/types";
 
@@ -63,6 +65,17 @@ export const getIndianTaxSummary = async (
 /** Sets missing 31 Jan 2018 values from stored prices; never overwrites one. */
 export const fillMissingFmv2018 = async (): Promise<Fmv2018FillResult> => {
   return invoke<Fmv2018FillResult>("fill_missing_fmv_2018");
+};
+
+export const getIndianHarvestPlan = async (filter?: AccountScope): Promise<IndianHarvestPlan> => {
+  return invoke<IndianHarvestPlan>("get_indian_harvest_plan", { filter });
+};
+
+export const getIndianReport = async (
+  filter?: AccountScope,
+  financialYear?: number,
+): Promise<IndianReport> => {
+  return invoke<IndianReport>("get_indian_report", { filter, financialYear });
 };
 
 export const getNseCorporateActionProposals = async (

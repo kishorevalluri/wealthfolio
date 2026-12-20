@@ -270,7 +270,14 @@ export function MappingStepUnified() {
       }
 
       needed.add(symbol);
-      if (!symbolIsIdentified(symbol, getMappedValue(row, ImportFormat.ISIN))) invalid.add(symbol);
+      if (
+        !symbolIsIdentified(
+          symbol,
+          getMappedValue(row, ImportFormat.ISIN),
+          getMappedValue(row, ImportFormat.ACCOUNT),
+        )
+      )
+        invalid.add(symbol);
     });
 
     return {
@@ -447,7 +454,11 @@ export function MappingStepUnified() {
         return;
       }
       if (
-        symbolIsIdentified(symbol, getMappedValue(row, ImportFormat.ISIN)) ||
+        symbolIsIdentified(
+          symbol,
+          getMappedValue(row, ImportFormat.ISIN),
+          getMappedValue(row, ImportFormat.ACCOUNT),
+        ) ||
         localMapping.symbolMappings?.[symbol]
       ) {
         return;
