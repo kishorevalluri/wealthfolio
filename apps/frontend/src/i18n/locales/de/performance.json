@@ -149,5 +149,14 @@
     "holdings_volatility": "Volatilität der Kontowertänderungen. Sie basiert auf täglichen Bewertungen ohne Bereinigung um Ein- oder Auszahlungen und zeigt, wie stark der Marktwert schwankt.",
     "holdings_max_drawdown": "Größter Rückgang des Kontowerts vom Höchst- zum Tiefststand. Er basiert auf täglichen Bewertungen ohne Bereinigung um Ein- oder Auszahlungen."
   },
-  "compare_over_time": "Kontoentwicklung im Zeitverlauf vergleichen"
+  "compare_over_time": "Kontoentwicklung im Zeitverlauf vergleichen",
+  "returns_by_period": {
+    "title": "Renditen nach Zeitraum",
+    "period": "Zeitraum",
+    "month": "Monat",
+    "quarter": "Quartal",
+    "year": "Jahr",
+    "financialYear": "Geschäftsjahr",
+    "note": "Zeitgewichtete Rendite jedes Zeitraums ab dem Ende des vorherigen. Der erste und der letzte Zeitraum können unvollständig sein."
+  }
 }

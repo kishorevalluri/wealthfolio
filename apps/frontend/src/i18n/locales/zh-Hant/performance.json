@@ -149,5 +149,14 @@
     "holdings_volatility": "帳戶價值變化的波動率。根據每日估值計算，不調整入金或出金的影響，反映市場價值的波動程度。",
     "holdings_max_drawdown": "帳戶價值從峰值到谷值的最大跌幅。根據每日估值計算，不調整入金或出金的影響。"
   },
-  "compare_over_time": "比較帳戶隨時間變化的績效"
+  "compare_over_time": "比較帳戶隨時間變化的績效",
+  "returns_by_period": {
+    "title": "按期間報酬",
+    "period": "期間",
+    "month": "月",
+    "quarter": "季",
+    "year": "年",
+    "financialYear": "會計年度",
+    "note": "每個期間的時間加權報酬，從上一期間末起算。首個和最後一個期間可能不完整。"
+  }
 }

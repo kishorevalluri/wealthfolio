@@ -149,5 +149,14 @@
     "holdings_volatility": "账户价值变化的波动率。根据每日估值计算，不调整入金或出金的影响，反映市场价值的波动程度。",
     "holdings_max_drawdown": "账户价值从峰值到谷值的最大跌幅。根据每日估值计算，不调整入金或出金的影响。"
   },
-  "compare_over_time": "比较账户随时间变化的表现"
+  "compare_over_time": "比较账户随时间变化的表现",
+  "returns_by_period": {
+    "title": "按期间收益",
+    "period": "期间",
+    "month": "月",
+    "quarter": "季度",
+    "year": "年",
+    "financialYear": "财年",
+    "note": "每个期间的时间加权收益，从上一期间末起算。首个和最后一个期间可能不完整。"
+  }
 }

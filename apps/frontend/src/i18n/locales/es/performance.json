@@ -150,5 +150,14 @@
     "holdings_volatility": "Volatilidad de los cambios en el valor de la cuenta. Se basa en valoraciones diarias sin ajustar depósitos ni retiradas. Refleja cuánto fluctúa el valor de mercado.",
     "holdings_max_drawdown": "Mayor caída del valor de la cuenta desde un máximo hasta un mínimo. Se basa en valoraciones diarias sin ajustar depósitos ni retiradas."
   },
-  "compare_over_time": "Comparar el rendimiento de las cuentas a lo largo del tiempo"
+  "compare_over_time": "Comparar el rendimiento de las cuentas a lo largo del tiempo",
+  "returns_by_period": {
+    "title": "Rentabilidad por periodo",
+    "period": "Periodo",
+    "month": "Mes",
+    "quarter": "Trimestre",
+    "year": "Año",
+    "financialYear": "Año fiscal",
+    "note": "Rentabilidad ponderada en el tiempo de cada periodo, desde el final del anterior. El primer y el último periodo pueden ser parciales."
+  }
 }
