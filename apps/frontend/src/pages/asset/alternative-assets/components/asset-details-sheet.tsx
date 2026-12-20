@@ -1226,11 +1226,12 @@ function OtherFields({ form }: { form: ReturnType<typeof useForm<AssetDetailsFor
           <div className="grid gap-4 sm:grid-cols-2">
             <div className="space-y-2">
               <Label htmlFor="fd-principal">{t("asset:fixedDeposit.amount")}</Label>
-              <Input
+              <MoneyInput
                 id="fd-principal"
-                inputMode="decimal"
                 value={values.fdPrincipal ?? ""}
-                onChange={(e) => setValue("fdPrincipal", e.target.value)}
+                onValueChange={(value) =>
+                  setValue("fdPrincipal", value === undefined ? "" : String(value))
+                }
               />
             </div>
             <div className="space-y-2">

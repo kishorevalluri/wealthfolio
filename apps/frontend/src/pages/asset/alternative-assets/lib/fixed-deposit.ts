@@ -22,17 +22,22 @@ export interface FixedDepositInput {
 
 /**
  * A plain decimal as the backend's Decimal parser accepts it ("7.1"), from
- * what was typed: a decimal comma is read as a point; exponents, signs and
- * thousands separators are refused. `null` when it isn't one.
+ * what was typed: a decimal comma is read as a point (only for rates, where
+ * "7,1" can't be a thousands group); exponents, signs and grouping
+ * separators are refused. `null` when it isn't one.
  */
-export function plainDecimal(raw: string | undefined | null): string | null {
-  const value = (raw ?? "").trim().replace(",", ".");
+export function plainDecimal(
+  raw: string | undefined | null,
+  { decimalComma = true }: { decimalComma?: boolean } = {},
+): string | null {
+  const trimmed = (raw ?? "").trim();
+  const value = decimalComma ? trimmed.replace(",", ".") : trimmed;
   return /^\d+(\.\d+)?$/.test(value) ? value : null;
 }
 
 /** Whether the entered terms are complete and consistent. */
 export function fixedDepositInputValid(input: Partial<FixedDepositInput>): boolean {
-  const principal = plainDecimal(input.principal);
+  const principal = plainDecimal(input.principal, { decimalComma: false });
   const rate = plainDecimal(input.ratePct);
   return (
     principal !== null &&
@@ -49,7 +54,7 @@ export function fixedDepositInputValid(input: Partial<FixedDepositInput>): boole
 export function fixedDepositMetadata(input: FixedDepositInput): Record<string, string> {
   return {
     sub_type: FIXED_DEPOSIT_SUB_TYPE,
-    fd_principal: plainDecimal(input.principal) ?? input.principal.trim(),
+    fd_principal: plainDecimal(input.principal, { decimalComma: false }) ?? input.principal.trim(),
     fd_rate_pct: plainDecimal(input.ratePct) ?? input.ratePct.trim(),
     fd_start_date: input.startDate,
     fd_maturity_date: input.maturityDate,

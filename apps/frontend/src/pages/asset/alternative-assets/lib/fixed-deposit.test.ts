@@ -29,6 +29,8 @@ describe("fixed deposit terms", () => {
     expect(fixedDepositInputValid({ ...input, ratePct: "7,1" })).toBe(true);
     expect(fixedDepositMetadata({ ...input, ratePct: "7,1" }).fd_rate_pct).toBe("7.1");
     expect(plainDecimal("1,000.5")).toBe(null);
+    // An amount's comma is a thousands group, never a decimal mark.
+    expect(fixedDepositInputValid({ ...input, principal: "100,000" })).toBe(false);
   });
 
   it("values a deposit the same way as the backend", () => {
