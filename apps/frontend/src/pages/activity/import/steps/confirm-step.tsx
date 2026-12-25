@@ -248,6 +248,25 @@ export function ConfirmStep() {
         const errored = result.activities.filter(
           (a) => !a.isValid || (a.errors && Object.keys(a.errors).length > 0),
         );
+        // The added money in/out rows match no draft, so the review grid
+        // can't show their errors: say so here instead.
+        const fundingLines = new Set(fundingToAdd.map((a) => a.lineNumber));
+        const draftLines = new Set(state.draftActivities.map((d) => d.rowIndex + 1));
+        const fundingErrors = errored.filter(
+          (a) =>
+            a.lineNumber !== undefined &&
+            fundingLines.has(a.lineNumber) &&
+            !draftLines.has(a.lineNumber),
+        );
+        if (fundingErrors.length > 0 && fundingErrors.length === errored.length) {
+          const reason = fundingErrors
+            .flatMap((a) => Object.values(a.errors ?? {}).flat())
+            .filter(Boolean)
+            .slice(0, 3)
+            .join("; ");
+          setImportError(t("activity:import.confirm.fundingFailed", { reason }));
+          return;
+        }
         if (errored.length > 0) {
           const errorMap = new Map(errored.map((a) => [a.lineNumber, a]));
           const updatedDrafts = state.draftActivities.map((draft) => {
@@ -660,7 +679,7 @@ export function ConfirmStep() {
               <>
                 <Icons.Import className="me-2 h-4 w-4" />
                 {t("activity:import.confirm.importActivities", {
-                  count: summary.toImport,
+                  count: summary.toImport + fundingToAdd.length,
                 })}
               </>
             )}

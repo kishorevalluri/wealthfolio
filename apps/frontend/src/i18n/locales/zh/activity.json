@@ -1143,6 +1143,7 @@
       "fundingCounts": "将添加：存入 {{deposits}} 笔，取出 {{withdrawals}} 笔",
       "fundingDepositComment": "导入时添加：当天买入所需资金存入",
       "fundingWithdrawalComment": "导入时添加：当天卖出所得资金取出",
+      "fundingFailed": "无法导入添加的资金转入和转出：{{reason}}。关闭“为这些交易添加资金转入和转出”即可只导入交易。",
       "totalRows": "总行数",
       "toImport": "待导入",
       "skipped": "已跳过",

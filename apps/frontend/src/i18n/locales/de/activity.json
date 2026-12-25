@@ -1156,6 +1156,7 @@
       "fundingCounts": "Hinzuzufügen: Einzahlungen {{deposits}}, Auszahlungen {{withdrawals}}.",
       "fundingDepositComment": "Vom Import hinzugefügt: Einzahlung für die Käufe dieses Tages",
       "fundingWithdrawalComment": "Vom Import hinzugefügt: Auszahlung der Verkaufserlöse dieses Tages",
+      "fundingFailed": "Die hinzugefügten Ein- und Auszahlungen konnten nicht importiert werden: {{reason}}. Schalten Sie „Ein- und Auszahlungen für diese Trades hinzufügen“ aus, um nur die Trades zu importieren.",
       "totalRows": "Zeilen insgesamt",
       "toImport": "Zu importieren",
       "skipped": "Übersprungen",

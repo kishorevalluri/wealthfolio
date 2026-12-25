@@ -1189,6 +1189,7 @@
       "fundingCounts": "Da aggiungere: depositi {{deposits}}, prelievi {{withdrawals}}.",
       "fundingDepositComment": "Aggiunto dall'importazione: denaro versato per gli acquisti di questo giorno",
       "fundingWithdrawalComment": "Aggiunto dall'importazione: denaro prelevato dalle vendite di questo giorno",
+      "fundingFailed": "Non è stato possibile importare le entrate e uscite aggiunte: {{reason}}. Disattiva «Aggiungi il denaro in entrata e in uscita per queste operazioni» per importare solo le operazioni.",
       "totalRows": "Righe totali",
       "toImport": "Da importare",
       "skipped": "Saltati",

@@ -1143,6 +1143,7 @@
       "fundingCounts": "추가: 입금 {{deposits}}건, 출금 {{withdrawals}}건",
       "fundingDepositComment": "가져오기에서 추가: 이날 매수를 위한 입금",
       "fundingWithdrawalComment": "가져오기에서 추가: 이날 매도 대금 출금",
+      "fundingFailed": "추가한 입출금을 가져오지 못했습니다: {{reason}}. 거래만 가져오려면 \"이 거래들의 입금과 출금 추가\"를 끄세요.",
       "totalRows": "전체 행 수",
       "toImport": "가져올 항목",
       "skipped": "건너뜀",

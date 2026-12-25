@@ -590,6 +590,7 @@
       "fundingCounts": "ستتم الإضافة: إيداعات {{deposits}}، عمليات سحب {{withdrawals}}.",
       "fundingDepositComment": "أضيف عند الاستيراد: أموال لمشتريات هذا اليوم",
       "fundingWithdrawalComment": "أضيف عند الاستيراد: أموال من مبيعات هذا اليوم",
+      "fundingFailed": "تعذّر استيراد الإيداعات والسحوبات المضافة: {{reason}}. أوقف «إضافة الأموال الداخلة والخارجة لهذه الصفقات» لاستيراد الصفقات وحدها.",
       "skipReasonManual": "يدوي",
       "skipped": "تم تخطيه",
       "skippedBreakdown": "تفاصيل العناصر المتخطاة",
