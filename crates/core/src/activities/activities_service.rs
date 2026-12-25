@@ -120,6 +120,16 @@ fn asset_isin(asset: &crate::assets::Asset) -> Option<String> {
         .map(str::to_string)
 }
 
+/// Whether `isin` is a newer ISIN of the Indian share that had `stored`: the
+/// same issuer and security type (`INE`, issuer code, `01`), a higher serial.
+fn is_later_isin_of_share(isin: &str, stored: &str) -> bool {
+    let stored = stored.to_uppercase();
+    isin.starts_with("INE")
+        && isin.get(7..9) == Some("01")
+        && isin.get(..9) == stored.get(..9)
+        && isin > stored.as_str()
+}
+
 fn normalize_isin_key(isin: Option<&str>) -> Option<String> {
     isin.map(str::trim)
         .filter(|isin| !isin.is_empty())
@@ -9518,6 +9528,16 @@ impl ActivityService {
     /// ISIN) the latest row's wins; on the same date a row bringing units in
     /// (the credit leg of a split or conversion) beats one taking them out.
     /// Bonds keep their own identity rules.
+    /// Whether a different asset already carries `isin`.
+    fn isin_on_another_asset(&self, isin: &str, asset_id: &str) -> bool {
+        self.asset_service.get_assets().is_ok_and(|assets| {
+            assets.iter().any(|other| {
+                other.id != asset_id
+                    && asset_isin(other).is_some_and(|held| held.eq_ignore_ascii_case(isin))
+            })
+        })
+    }
+
     async fn record_import_isins(&self, sources: &[ActivityImport], prepared: &[NewActivity]) {
         let mut latest: HashMap<String, ((String, bool), String)> = HashMap::new();
         for (source, activity) in sources.iter().zip(prepared) {
@@ -9560,7 +9580,10 @@ impl ActivityService {
                     continue;
                 }
             };
-            if asset.is_bond() || asset_isin(&asset).is_some() {
+            // A split renumbers a share's ISIN: the newer one replaces the older.
+            let superseded =
+                asset_isin(&asset).is_some_and(|stored| !is_later_isin_of_share(&isin, &stored));
+            if asset.is_bond() || superseded || self.isin_on_another_asset(&isin, &asset_id) {
                 continue;
             }
             let mut metadata = asset

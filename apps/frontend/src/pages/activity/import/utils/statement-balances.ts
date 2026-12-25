@@ -3,6 +3,7 @@
  * what the account will hold once the import is done.
  */
 
+import { shareKey } from "./share-key";
 import type { DraftActivity } from "../context/import-context";
 
 /** Label the CDSL parser gives its holdings rows. */
@@ -176,6 +177,8 @@ function willImport(draft: DraftActivity): boolean {
   return draft.status === "valid" || draft.status === "warning";
 }
 
+const shareOf = (isin: string) => shareKey(isin) ?? isin;
+
 /**
  * Compares each statement balance with the account: today's holdings, less
  * activity after the statement date, plus the rows this import adds.
@@ -197,14 +200,14 @@ export function findBalanceMismatches({
     const isin = h.isin?.trim().toUpperCase();
     if (!isin) continue;
     if (h.assetId) isinByAsset.set(h.assetId, isin);
-    held.set(isin, (held.get(isin) ?? 0) + h.quantity);
+    held.set(shareOf(isin), (held.get(shareOf(isin)) ?? 0) + h.quantity);
   }
   for (const d of drafts) {
     if (d.assetId && d.isin) isinByAsset.set(d.assetId, d.isin.trim().toUpperCase());
   }
   const add = (isin: string | undefined, delta: number) => {
     if (!isin || delta === 0) return;
-    held.set(isin, (held.get(isin) ?? 0) + delta);
+    held.set(shareOf(isin), (held.get(shareOf(isin)) ?? 0) + delta);
   };
 
   for (const a of laterActivities) {
@@ -218,12 +221,22 @@ export function findBalanceMismatches({
     add(isin, quantitySign(d.activityType, d.subtype) * Math.abs(toNumber(d.quantity)));
   }
 
-  return balances
+  // A split renumbers the ISIN, so one share's ISINs are counted together.
+  const stated = new Map<string, StatementBalance>();
+  for (const b of balances) {
+    const seen = stated.get(shareOf(b.isin));
+    stated.set(
+      shareOf(b.isin),
+      seen ? { ...b, quantity: seen.quantity + b.quantity } : { ...b },
+    );
+  }
+
+  return [...stated.values()]
     .map((b) => ({
       isin: b.isin,
       name: b.name,
       statement: b.quantity,
-      account: held.get(b.isin) ?? 0,
+      account: held.get(shareOf(b.isin)) ?? 0,
     }))
     .filter((m) => Math.abs(m.statement - m.account) > TOLERANCE);
 }

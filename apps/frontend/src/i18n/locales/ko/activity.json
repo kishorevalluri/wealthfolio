@@ -1108,6 +1108,7 @@
       "statusSkipped": "건너뜀",
       "statusValid": "유효함",
       "skipReason": "건너뜀",
+      "split_already_held": "포트폴리오에 이미 하나의 종목으로 있습니다. 분할이 빠졌다면 'NSE 기업 활동'에서 추가하세요.",
       "willBeImportedTitle_other": "전체 {{all}}건 중 {{count}}건의 활동을 가져옵니다",
       "activitiesCount_other": "활동 {{count}}건",
       "backend_failed": "서버 검증에 실패했습니다. 가져오기 전에 다시 검증하세요.",

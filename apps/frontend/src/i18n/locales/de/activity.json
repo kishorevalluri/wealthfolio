@@ -1119,6 +1119,7 @@
       "statusSkipped": "Übersprungen",
       "statusValid": "Gültig",
       "skipReason": "Übersprungen",
+      "split_already_held": "Bereits eine Aktie in deinem Portfolio. Falls der Split fehlt, füge ihn über „Kapitalmaßnahmen von NSE“ hinzu.",
       "willBeImportedTitle_one": "{{count}} von {{all}} Aktivitäten wird importiert",
       "willBeImportedTitle_other": "{{count}} von {{all}} Aktivitäten werden importiert",
       "activitiesCount_one": "{{count}} Aktivität",

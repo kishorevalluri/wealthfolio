@@ -1,6 +1,6 @@
 //! Which exchange corporate actions an account still needs recorded.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use chrono::{Duration, NaiveDate};
 use regex::Regex;
@@ -295,7 +295,7 @@ fn held_before_with(
     for (_, change) in changes {
         held = apply_pending(held, *change);
     }
-    held.max(Decimal::ZERO)
+    held
 }
 
 fn is_recorded(kind: &ActionKind, activities: &[&Activity], ex_date: NaiveDate) -> bool {
@@ -352,9 +352,72 @@ pub(crate) fn nse_symbol(asset: &Asset) -> Option<String> {
     })
 }
 
+fn is_bse(asset: &Asset) -> bool {
+    asset
+        .instrument_exchange_mic
+        .as_deref()
+        .is_some_and(|mic| mic.eq_ignore_ascii_case("XBOM"))
+}
+
+/// The symbol to ask NSE about. A BSE ticker (not a scrip code) is asked too,
+/// when the asset has an ISIN to tell whether NSE's symbol is the same company.
+fn action_symbol(asset: &Asset) -> Option<String> {
+    if !is_bse(asset) {
+        return nse_symbol(asset);
+    }
+    asset_isin(asset)?;
+    let symbol = asset
+        .instrument_symbol
+        .as_deref()?
+        .trim()
+        .to_ascii_uppercase();
+    let symbol = symbol.trim_end_matches(".BO").trim_end_matches(".BSE");
+    let scrip_code = symbol.chars().all(|c| c.is_ascii_digit());
+    (!scrip_code).then(|| symbol.to_string())
+}
+
+/// The tickers asked of NSE only because a BSE listing carries them. NSE may
+/// not know them, so its refusing one says nothing about its refusing the rest.
+pub(crate) fn bse_only_symbols(assets: &[Asset]) -> HashSet<String> {
+    let (bse, other): (Vec<&Asset>, Vec<&Asset>) = assets.iter().partition(|a| is_bse(a));
+    let listed: HashSet<String> = other.into_iter().filter_map(action_symbol).collect();
+    bse.into_iter()
+        .filter_map(action_symbol)
+        .filter(|symbol| !listed.contains(symbol))
+        .collect()
+}
+
+/// Whether an announcement is this asset's own. NSE symbols are trusted for
+/// NSE listings; a BSE ticker may be another company's NSE symbol, so its
+/// ISIN must have the same issuer and security type.
+fn announced_for(asset: &Asset, action: &ExchangeAction) -> bool {
+    let issuer = |isin: &str| {
+        isin.trim()
+            .to_ascii_uppercase()
+            .get(..9)
+            .map(str::to_string)
+    };
+    !is_bse(asset)
+        || action
+            .isin
+            .as_deref()
+            .and_then(issuer)
+            .is_some_and(|announced| asset_isin(asset).and_then(issuer) == Some(announced))
+}
+
+/// Whether more shares left a holding than ever came in, which a bonus or
+/// split not yet recorded would explain.
+fn is_short(activities: &[&Activity]) -> bool {
+    let mut held = Decimal::ZERO;
+    activities.iter().any(|activity| {
+        held = holding_after(held, activity);
+        held < Decimal::ZERO
+    })
+}
+
 /// The NSE symbols to look up: each share a transactions account holds today
-/// and, when dividends are wanted from `dividends_since`, each share it held
-/// at any time from that day.
+/// or has sold more of than it bought, and, when dividends are wanted from
+/// `dividends_since`, each share it held at any time from that day.
 pub fn symbols_to_check(
     accounts: &[Account],
     assets: &[Asset],
@@ -367,13 +430,14 @@ pub fn symbols_to_check(
         .into_iter()
         .filter(|(_, list)| {
             held_before(list, today + Duration::days(1)) > Decimal::ZERO
+                || is_short(list)
                 || dividends_since.is_some_and(|since| {
                     held_before(list, since) > Decimal::ZERO || list.iter().any(|a| day(a) >= since)
                 })
         })
         .filter_map(|((_, asset_id), _)| assets_by_id.get(asset_id).copied())
         .filter(|asset| asset.is_equity_like())
-        .filter_map(nse_symbol)
+        .filter_map(action_symbol)
         .collect();
     symbols.sort();
     symbols.dedup();
@@ -441,14 +505,16 @@ pub fn propose_corporate_actions(
             if !asset.is_equity_like() {
                 continue;
             }
-            let Some(symbol) = nse_symbol(asset) else {
+            let Some(symbol) = action_symbol(asset) else {
                 continue;
             };
             let Some(announced) = actions.get(&symbol) else {
                 continue;
             };
-            let mut announced: Vec<&ExchangeAction> =
-                announced.iter().filter(|a| a.ex_date <= today).collect();
+            let mut announced: Vec<&ExchangeAction> = announced
+                .iter()
+                .filter(|a| a.ex_date <= today && announced_for(asset, a))
+                .collect();
             announced.sort_by_key(|a| a.ex_date);
             let mut pending: Vec<(NaiveDate, PendingChange)> = Vec::new();
             for action in announced {

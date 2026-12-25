@@ -1149,6 +1149,7 @@
       "statusSkipped": "Saltati",
       "statusValid": "Validi",
       "skipReason": "Saltata",
+      "split_already_held": "È già un unico titolo nel tuo portafoglio. Se manca il frazionamento, aggiungilo con «Operazioni societarie da NSE».",
       "willBeImportedTitle_one": "Verrà importato {{count}} di {{all}} movimenti",
       "willBeImportedTitle_many": "Verranno importati {{count}} di {{all}} movimenti",
       "willBeImportedTitle_other": "Verranno importati {{count}} di {{all}} movimenti",

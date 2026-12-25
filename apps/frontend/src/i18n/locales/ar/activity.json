@@ -1030,6 +1030,7 @@
       "rowNeedsFixing_two": "صفان يحتاجان إلى إصلاح",
       "rowNeedsFixing_zero": "{{count}} صفوف تحتاج إلى إصلاح",
       "skipReason": "تم تخطيه",
+      "split_already_held": "هذا سهم واحد بالفعل في محفظتك. إذا كانت التجزئة مفقودة، فأضفها من «إجراءات الشركات من NSE».",
       "statusDuplicates": "المكررات",
       "statusErrors": "الأخطاء",
       "statusSkipped": "تم تخطيها",

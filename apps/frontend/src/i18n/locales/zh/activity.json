@@ -1108,6 +1108,7 @@
       "statusSkipped": "已跳过",
       "statusValid": "有效",
       "skipReason": "已跳过",
+      "split_already_held": "您的投资组合中已是同一只股票。如缺少拆股记录，请通过“来自 NSE 的公司行动”添加。",
       "willBeImportedTitle_other": "共 {{all}} 条活动中将导入 {{count}} 条",
       "activitiesCount_other": "{{count}} 条活动",
       "backend_failed": "后端校验失败。请重新校验后再导入。",

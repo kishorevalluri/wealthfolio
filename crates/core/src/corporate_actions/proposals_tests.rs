@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use chrono::NaiveDate;
 use rust_decimal_macros::dec;
@@ -107,25 +107,6 @@ fn reads_nse_subjects() {
     );
     assert_eq!(parse_subject("Annual General Meeting"), ActionKind::Ignored);
     assert_eq!(parse_subject("Buyback"), ActionKind::Ignored);
-}
-
-#[test]
-fn a_bonus_of_another_security_leaves_the_shares_alone() {
-    // These add preference shares or debentures, not more equity shares.
-    for subject in [
-        "Scheme Of Arrangement - Bonus Ncrps 3:1",
-        "Bonus Issue Of Non-Convertible Redeemable Preference Shares 2:7",
-        "Bonus Debentures 1:1",
-    ] {
-        assert_eq!(parse_subject(subject), ActionKind::Ignored, "{subject}");
-    }
-    assert_eq!(
-        parse_subject("Bonus 3:7"),
-        ActionKind::Bonus {
-            new: dec!(3),
-            held: dec!(7)
-        }
-    );
 }
 
 #[test]
@@ -599,6 +580,76 @@ fn under_t_plus_two_a_buy_on_the_ex_date_does_not_count() {
     assert_eq!(proposals[0].cash_fraction, Some(dec!(0.78)));
 }
 
+fn bse_asset(id: &str, symbol: &str, isin: Option<&str>) -> Asset {
+    let mut asset = asset(id, symbol);
+    asset.instrument_exchange_mic = Some("XBOM".into());
+    asset.metadata = isin.map(|isin| json!({"identifiers": {"isin": isin}}));
+    asset
+}
+
+#[test]
+fn checks_sold_shares_that_look_short_of_purchases() {
+    let accounts = vec![account("z")];
+    let assets = vec![asset("short", "SHORT"), asset("done", "DONE")];
+    let activities = vec![
+        act("z", "short", "BUY", "2023-01-10", "10", "100"),
+        act("z", "short", "SELL", "2024-02-01", "12", "120"),
+        act("z", "done", "BUY", "2023-01-10", "10", "100"),
+        act("z", "done", "SELL", "2024-02-01", "10", "120"),
+    ];
+    let symbols = symbols_to_check(&accounts, &assets, &activities, d("2026-11-23"), None);
+    assert_eq!(symbols, ["SHORT"]);
+}
+
+#[test]
+fn takes_a_bse_listings_actions_only_from_the_same_company() {
+    let accounts = vec![account("z")];
+    let assets = vec![
+        bse_asset("same", "1PAINT.BO", Some("INE000X01012")),
+        bse_asset("other", "CLASH", Some("INE000Y01018")),
+        bse_asset("unknown", "NOISIN", None),
+        bse_asset("code", "500001", Some("INE000Z01015")),
+    ];
+    let activities: Vec<Activity> = assets
+        .iter()
+        .map(|a| act("z", &a.id, "BUY", "2023-01-10", "10", "100"))
+        .collect();
+    let symbols = symbols_to_check(&accounts, &assets, &activities, d("2026-11-23"), None);
+    assert_eq!(symbols, ["1PAINT", "CLASH"]);
+    let bonus = |symbol: &str, isin: &str| ExchangeAction {
+        isin: Some(isin.into()),
+        ..action(symbol, "Bonus 1:5", "2023-09-22")
+    };
+    let actions = HashMap::from([
+        // A split renumbers the ISIN's serial: still the same company.
+        ("1PAINT".to_string(), vec![bonus("1PAINT", "INE000X01020")]),
+        ("CLASH".to_string(), vec![bonus("CLASH", "INE000W01011")]),
+    ]);
+    let (proposals, _) = propose_corporate_actions(
+        &accounts,
+        &assets,
+        &activities,
+        &actions,
+        d("2026-11-23"),
+        None,
+    );
+    let symbols: Vec<&str> = proposals.iter().map(|p| p.symbol.as_str()).collect();
+    assert_eq!(symbols, ["1PAINT"]);
+}
+
+#[test]
+fn bse_only_tickers_are_told_apart_from_nse_symbols() {
+    let assets = vec![
+        bse_asset("bse", "ONLYB.BSE", Some("INE000X01014")),
+        bse_asset("both-b", "BOTH", Some("INE000Y01012")),
+        asset("both-n", "BOTH"),
+    ];
+    assert_eq!(
+        bse_only_symbols(&assets),
+        HashSet::from(["ONLYB".to_string()])
+    );
+}
+
 #[test]
 fn later_actions_count_the_shares_from_earlier_unrecorded_ones() {
     let accounts = vec![account("z")];
@@ -691,4 +742,23 @@ fn a_same_day_sale_listed_before_its_purchase_leaves_nothing_held() {
         None,
     );
     assert!(proposals.is_empty(), "{proposals:#?}");
+}
+
+#[test]
+fn a_bonus_of_another_security_leaves_the_shares_alone() {
+    // These add preference shares or debentures, not more equity shares.
+    for subject in [
+        "Scheme Of Arrangement - Bonus Ncrps 3:1",
+        "Bonus Issue Of Non-Convertible Redeemable Preference Shares 2:7",
+        "Bonus Debentures 1:1",
+    ] {
+        assert_eq!(parse_subject(subject), ActionKind::Ignored, "{subject}");
+    }
+    assert_eq!(
+        parse_subject("Bonus 3:7"),
+        ActionKind::Bonus {
+            new: dec!(3),
+            held: dec!(7)
+        }
+    );
 }

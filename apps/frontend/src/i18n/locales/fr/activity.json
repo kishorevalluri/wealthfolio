@@ -1149,6 +1149,7 @@
       "statusSkipped": "Ignorées",
       "statusValid": "Valides",
       "skipReason": "Ignoré",
+      "split_already_held": "Déjà une seule action dans votre portefeuille. Si la division manque, ajoutez-la avec « Opérations sur titres de NSE ».",
       "willBeImportedTitle_one": "{{count}} activité sur {{all}} sera importée",
       "willBeImportedTitle_other": "{{count}} activités sur {{all}} seront importées",
       "willBeImportedTitle_many": "{{count}} activités sur {{all}} seront importées",

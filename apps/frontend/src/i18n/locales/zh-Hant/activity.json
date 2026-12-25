@@ -1119,6 +1119,7 @@
       "statusSkipped": "已跳過",
       "statusValid": "有效",
       "skipReason": "已跳過",
+      "split_already_held": "您的投資組合中已是同一檔股票。如缺少分割紀錄，請透過「來自 NSE 的公司行動」新增。",
       "willBeImportedTitle_other": "將匯入 {{all}} 筆交易紀錄中的 {{count}} 筆",
       "activitiesCount_other": "{{count}} 筆交易紀錄",
       "willBeImportedTitle_one": "將匯入 {{all}} 筆交易紀錄中的 {{count}} 筆",
