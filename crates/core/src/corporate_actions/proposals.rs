@@ -18,6 +18,8 @@ use crate::activities::{
 };
 use crate::assets::Asset;
 
+use super::known_events::{merger_for, KnownMerger};
+
 /// One corporate action as the exchange announces it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -135,6 +137,9 @@ pub enum ProposalKind {
     Split,
     Dividend,
     Review,
+    /// The company merged into another: convert the shares held on the record
+    /// date into the new company's shares (from the built-in list).
+    Merger,
 }
 
 /// One action for one account's holding of one share.
@@ -162,6 +167,20 @@ pub struct CorporateActionProposal {
     pub dividend_per_share: Option<Decimal>,
     /// Dividend before TDS: shares held × the rate.
     pub dividend_amount: Option<Decimal>,
+    /// A merger's new company: its NSE symbol, name, and asset when the
+    /// portfolio already has it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to_symbol: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to_asset_id: Option<String>,
+    /// Whole shares of the new company the held shares become.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to_quantity: Option<Decimal>,
+    /// The part of a new share paid out in cash instead.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cash_fraction: Option<Decimal>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -385,6 +404,13 @@ pub fn propose_corporate_actions(
                 if held <= Decimal::ZERO {
                     continue;
                 }
+                // The built-in list proposes the merger itself, with its terms.
+                if kind == ActionKind::NeedsReview
+                    && known_merger_of(asset)
+                        .is_some_and(|m| (m.record_date() - action.ex_date).num_days().abs() <= 90)
+                {
+                    continue;
+                }
                 if is_recorded(&kind, list, action.ex_date) {
                     recorded += 1;
                     continue;
@@ -421,12 +447,180 @@ pub fn propose_corporate_actions(
                     split_ratio,
                     dividend_per_share: dividend.map(|(rate, _)| rate),
                     dividend_amount: dividend.map(|(_, amount)| amount.normalize()),
+                    to_symbol: None,
+                    to_name: None,
+                    to_asset_id: None,
+                    to_quantity: None,
+                    cash_fraction: None,
                 });
             }
         }
     }
+    let (mergers, mergers_recorded) = propose_known_mergers(accounts, assets, activities, today);
+    proposals.extend(mergers);
+    recorded += mergers_recorded;
     proposals.sort_by(|a, b| {
         (a.ex_date, &a.account_name, &a.symbol).cmp(&(b.ex_date, &b.account_name, &b.symbol))
     });
+    (proposals, recorded)
+}
+
+/// The ISIN stored on an asset.
+fn asset_isin(asset: &Asset) -> Option<&str> {
+    asset
+        .metadata
+        .as_ref()?
+        .get("identifiers")?
+        .get("isin")?
+        .as_str()
+        .map(str::trim)
+        .filter(|isin| !isin.is_empty())
+}
+
+/// The built-in merger an asset's company went through: by its ISIN, else by
+/// its NSE symbol (a share without an exchange is matched by symbol only when
+/// it is quoted in rupees).
+pub(crate) fn known_merger_of(asset: &Asset) -> Option<&'static KnownMerger> {
+    if let Some(isin) = asset_isin(asset) {
+        return merger_for(Some(isin), None);
+    }
+    merger_for(None, nse_symbol(asset).as_deref())
+}
+
+/// The portfolio's asset for a merger's new company, by ISIN or NSE symbol.
+fn new_company_asset<'a>(assets: &'a [Asset], merger: &KnownMerger) -> Option<&'a Asset> {
+    assets
+        .iter()
+        .filter(|a| a.is_equity_like())
+        .find(|a| {
+            asset_isin(a).is_some_and(|isin| {
+                merger
+                    .new_isins
+                    .iter()
+                    .any(|n| n.eq_ignore_ascii_case(isin))
+            })
+        })
+        .or_else(|| {
+            assets.iter().filter(|a| a.is_equity_like()).find(|a| {
+                let mic = a.instrument_exchange_mic.as_deref().unwrap_or("");
+                // A manual asset of the same name is not the listed share.
+                (mic.eq_ignore_ascii_case("XNSE") || mic.eq_ignore_ascii_case("XBOM"))
+                    && nse_symbol(a).as_deref() == Some(merger.new_symbol)
+            })
+        })
+}
+
+/// Days around a merger's record date in which a conversion out of the old
+/// share counts as the merger being recorded. The depository credits the new
+/// shares up to 45 days after the record date, and a statement import dates
+/// the conversion on that day.
+const MERGER_RECORDED_BEFORE_DAYS: i64 = 15;
+const MERGER_RECORDED_AFTER_DAYS: i64 = 60;
+
+/// For every transactions account that held a share of a company in the
+/// built-in merger list on the record date (on or before `today`), the
+/// conversion into the new company's shares, unless a conversion out of the
+/// old share is already recorded around that date. Needs no network.
+pub fn propose_known_mergers(
+    accounts: &[Account],
+    assets: &[Asset],
+    activities: &[Activity],
+    today: NaiveDate,
+) -> (Vec<CorporateActionProposal>, usize) {
+    let assets_by_id: HashMap<&str, &Asset> = assets.iter().map(|a| (a.id.as_str(), a)).collect();
+    let accounts_by_id: HashMap<&str, &Account> =
+        accounts.iter().map(|a| (a.id.as_str(), a)).collect();
+    let mut proposals = Vec::new();
+    let mut recorded = 0;
+    for ((account_id, asset_id), list) in holdings(accounts, activities) {
+        let (Some(account), Some(asset)) =
+            (accounts_by_id.get(account_id), assets_by_id.get(asset_id))
+        else {
+            continue;
+        };
+        if !asset.is_equity_like() {
+            continue;
+        }
+        let Some(merger) = known_merger_of(asset) else {
+            continue;
+        };
+        let record_date = merger.record_date();
+        if record_date > today {
+            continue;
+        }
+        // Shares bought on the record date settle after it.
+        let held = held_before(&list, record_date);
+        if held <= Decimal::ZERO {
+            continue;
+        }
+        // Recorded already: a conversion out of the old share around the
+        // record date, or the shares leaving it some other way (a transfer or
+        // a sale entered for the merger) from the record date on. The old
+        // share no longer trades then, so nothing else moves it.
+        let converted = list.iter().any(|a| {
+            let offset = (day(a) - record_date).num_days();
+            let ty = effective_activity_type(&a.activity_type, a.activity_type_override.as_deref());
+            let conversion_out =
+                ty == ACTIVITY_TYPE_ADJUSTMENT && subtype(a) == ACTIVITY_SUBTYPE_CONVERSION_OUT;
+            let other_outflow = ty == ACTIVITY_TYPE_SELL || ty == ACTIVITY_TYPE_TRANSFER_OUT;
+            (conversion_out
+                && (-MERGER_RECORDED_BEFORE_DAYS..=MERGER_RECORDED_AFTER_DAYS).contains(&offset))
+                || (other_outflow && (0..=MERGER_RECORDED_AFTER_DAYS).contains(&offset))
+        });
+        if converted {
+            recorded += 1;
+            continue;
+        }
+        let exact = held * merger.ratio();
+        let whole = exact.floor();
+        let fraction = (exact - whole).normalize();
+        let to_asset = new_company_asset(assets, merger);
+        // Less than one new share: the whole holding was paid out in cash,
+        // a sale at a price only the payment shows. Flag it for review.
+        let (kind, subject) = if whole > Decimal::ZERO {
+            (
+                ProposalKind::Merger,
+                format!(
+                    "Merged into {}: {} shares",
+                    merger.new_name,
+                    merger.ratio_text()
+                ),
+            )
+        } else {
+            (
+                ProposalKind::Review,
+                format!(
+                    "Merged into {}: {} shares. The holding came to less than one share and was paid in cash; add that payment as a sale.",
+                    merger.new_name,
+                    merger.ratio_text()
+                ),
+            )
+        };
+        proposals.push(CorporateActionProposal {
+            kind,
+            account_id: account.id.clone(),
+            account_name: account.name.clone(),
+            asset_id: asset.id.clone(),
+            symbol: nse_symbol(asset).unwrap_or_else(|| merger.old_symbol.to_string()),
+            name: asset
+                .name
+                .clone()
+                .or_else(|| Some(merger.old_name.to_string())),
+            subject,
+            ex_date: record_date,
+            record_date: Some(record_date),
+            activity_date: record_date,
+            held_quantity: held.normalize(),
+            bonus_quantity: None,
+            split_ratio: None,
+            dividend_per_share: None,
+            dividend_amount: None,
+            to_symbol: Some(merger.new_symbol.to_string()),
+            to_name: Some(merger.new_name.to_string()),
+            to_asset_id: to_asset.map(|a| a.id.clone()),
+            to_quantity: (whole > Decimal::ZERO).then(|| whole.normalize()),
+            cash_fraction: (fraction > Decimal::ZERO).then_some(fraction),
+        });
+    }
     (proposals, recorded)
 }

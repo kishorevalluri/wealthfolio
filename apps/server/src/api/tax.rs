@@ -10,6 +10,7 @@ use chrono::Datelike;
 use wealthfolio_core::{
     accounts::AccountServiceTrait,
     corporate_actions::{
+        known_merger_proposals_for_active_accounts,
         nse_corporate_action_proposals_for_active_accounts, CorporateActionProposals,
     },
     exports::{format_records, ExportFileFormat},
@@ -278,6 +279,20 @@ async fn get_nse_corporate_action_proposals(
     Ok(Json(proposals))
 }
 
+/// POST /corporate-actions/mergers/proposals: conversions for companies in
+/// the built-in merger list (local data only, no request to NSE).
+async fn get_known_merger_proposals(
+    axum::Extension(state): axum::Extension<Arc<AppState>>,
+) -> ApiResult<Json<CorporateActionProposals>> {
+    let proposals = known_merger_proposals_for_active_accounts(
+        state.account_service.as_ref(),
+        state.asset_service.as_ref(),
+        state.activity_service.as_ref(),
+    )
+    .await?;
+    Ok(Json(proposals))
+}
+
 #[derive(serde::Deserialize, Default)]
 pub struct IndianHarvestBody {
     pub filter: Option<AccountScope>,
@@ -380,6 +395,10 @@ pub fn router<S: Clone + Send + Sync + 'static>() -> Router<S> {
         .route(
             "/corporate-actions/nse/proposals",
             post(get_nse_corporate_action_proposals),
+        )
+        .route(
+            "/corporate-actions/mergers/proposals",
+            post(get_known_merger_proposals),
         )
         .route("/tax/indian/fmv-2018/fill", post(fill_fmv_2018))
         .route("/tax/indian/summary", get(get_indian_tax_summary_get))

@@ -7,13 +7,18 @@
 //! activities and the exchange's announcements. [`NseClient`] fetches the
 //! announcements from NSE's website.
 
+mod known_events;
 mod nse;
 mod proposals;
+
+pub use known_events::{
+    merger_for, rename_for, KnownMerger, KnownRename, KNOWN_MERGERS, KNOWN_RENAMES,
+};
 
 pub use nse::{NseClient, NSE_SOURCE};
 
 pub use proposals::{
-    parse_subject, propose_corporate_actions, symbols_to_check, ActionKind,
+    parse_subject, propose_corporate_actions, propose_known_mergers, symbols_to_check, ActionKind,
     CorporateActionProposal, CorporateActionProposals, ExchangeAction, ProposalKind,
 };
 
@@ -109,6 +114,35 @@ pub async fn nse_corporate_action_proposals_for_active_accounts(
         dividends_since,
     )
     .await)
+}
+
+/// The conversions the built-in merger list proposes for every active
+/// account. Reads only local data: no request goes to NSE or any provider.
+pub async fn known_merger_proposals_for_active_accounts(
+    account_service: &dyn crate::accounts::AccountServiceTrait,
+    asset_service: &dyn crate::assets::AssetServiceTrait,
+    activity_service: &dyn crate::activities::ActivityServiceTrait,
+) -> crate::Result<CorporateActionProposals> {
+    let accounts = account_service.get_active_accounts()?;
+    let ids: Vec<String> = accounts.iter().map(|a| a.id.clone()).collect();
+    if ids.is_empty() {
+        return Ok(CorporateActionProposals::default());
+    }
+    let activities = activity_service.get_activities_by_account_ids(&ids)?;
+    // The new company's asset may have no activities yet, so look at them all.
+    let assets = asset_service.get_assets()?;
+    let today = chrono::Local::now().date_naive();
+    let (mut proposals, already_recorded) =
+        propose_known_mergers(&accounts, &assets, &activities, today);
+    proposals.sort_by(|a, b| {
+        (a.ex_date, &a.account_name, &a.symbol).cmp(&(b.ex_date, &b.account_name, &b.symbol))
+    });
+    Ok(CorporateActionProposals {
+        proposals,
+        already_recorded,
+        symbols_checked: Vec::new(),
+        failed_symbols: Vec::new(),
+    })
 }
 
 #[cfg(test)]
