@@ -139,7 +139,7 @@ function Sec112ACard({ summary }: { summary: IndianTaxYearSummary }) {
       <CardHeader className="pb-2">
         <div className="flex items-center justify-between">
           <CardTitle className="text-sm font-medium">
-            Long-term share gains and the yearly exemption,{" "}
+            Long-term gains on shares and equity funds, and the yearly exemption,{" "}
             {sectionRef("112A", summary.fyStartYear)}
           </CardTitle>
           <Badge variant={used > limit ? "destructive" : "outline"} className="text-2xs">
@@ -161,7 +161,8 @@ function Sec112ACard({ summary }: { summary: IndianTaxYearSummary }) {
         <div className="space-y-2 text-sm">
           <div className="flex justify-between">
             <span className="text-muted-foreground">
-              Long-term share gains before set-off ({sectionRef("112A", summary.fyStartYear)})
+              Long-term gains on shares and equity funds, before set-off (
+              {sectionRef("112A", summary.fyStartYear)})
             </span>
             <AmountDisplay value={gross} currency="INR" isHidden={false} />
           </div>
@@ -172,7 +173,7 @@ function Sec112ACard({ summary }: { summary: IndianTaxYearSummary }) {
             </span>
           </div>
           <div className="flex justify-between border-t pt-2 font-medium">
-            <span>Taxable long-term share gains, after set-off</span>
+            <span>Taxable, after set-off and exemption</span>
             <AmountDisplay value={taxable} currency="INR" isHidden={false} />
           </div>
         </div>
@@ -441,7 +442,8 @@ function NeedsAttentionCard({ summary }: { summary: IndianTaxYearSummary }) {
               .slice(0, 3)
               .map((i) => translateIssueText(t, i, "title"))
               .join("; ")}
-            {issues.length > 3 ? "…" : ""}). Wrong prices or missing purchases change your gains.{" "}
+            {issues.length > 3 ? "…" : ""}). Wrong prices or missing purchases may change your
+            figures.{" "}
             <Link to="/health" className="underline">
               Review them
             </Link>
@@ -798,7 +800,7 @@ export default function TaxPage() {
         <MetricCard
           title="Short-term gains"
           value={summary.stcgTotal}
-          subtitle={`Held up to 12 months for shares (${sectionRef("111A", summary.fyStartYear)} and slab rate), before set-off`}
+          subtitle={`${sectionRef("111A", summary.fyStartYear)} and slab-rate gains, before set-off`}
           icon={<Icons.TrendingUp className="text-muted-foreground h-4 w-4" />}
           accent={
             stcgTotal >= 0
@@ -809,7 +811,7 @@ export default function TaxPage() {
         <MetricCard
           title="Long-term gains"
           value={summary.ltcgTotal}
-          subtitle={`Held longer (${sectionRef("112A", summary.fyStartYear)} and ${sectionRef("112", summary.fyStartYear)}), before set-off`}
+          subtitle={`${sectionRef("112A", summary.fyStartYear)} and ${sectionRef("112", summary.fyStartYear)}, before set-off`}
           icon={<Icons.TrendingUp className="text-muted-foreground h-4 w-4" />}
           accent={
             ltcgTotal >= 0
@@ -827,7 +829,7 @@ export default function TaxPage() {
         <MetricCard
           title="Tax on long-term gains"
           value={summary.estimatedLtcgTax}
-          subtitle={`After set-off and exemption. Total with 4% cess: ₹${Math.round(
+          subtitle={`${sectionRef("112A", summary.fyStartYear)} and ${sectionRef("112", summary.fyStartYear)}, after set-off and exemption. Total with 4% cess: ₹${Math.round(
             parseFloat(summary.estimatedTotalTax) || 0,
           ).toLocaleString("en-IN")}`}
           icon={<Icons.Receipt className="text-muted-foreground h-4 w-4" />}
