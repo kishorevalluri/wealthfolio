@@ -68,13 +68,15 @@ const BLOCKED_PAUSE: Duration = Duration::from_secs(90);
 /// Times a request refused with HTTP 429 is tried again, each after
 /// [`BLOCKED_PAUSE`], before the call fails as rate limited.
 const BLOCKED_RETRIES: usize = 2;
+/// How long a search waits for a `NAVAll.txt` download a sync started.
+const SEARCH_WAIT: Duration = Duration::from_secs(20);
 /// What [`AmfiProvider::send`] does when AMFI refuses a request with HTTP 429.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum OnRefusal {
-    /// Wait out the pause and try again: history and report downloads, which
-    /// a quote sync runs in the background.
+    /// Wait out the pause and try again: what a quote sync asks for in the
+    /// background (history, reports, latest prices, profiles).
     PauseAndRetry,
-    /// Fail as rate limited at once: lookups a person may be waiting on.
+    /// Fail as rate limited at once: searches a person may be waiting on.
     FailFast,
 }
 
@@ -419,8 +421,18 @@ impl AmfiProvider {
     }
 
     /// The parsed `NAVAll.txt`, downloaded at most once per [`NAV_ALL_TTL`].
-    async fn nav_index(&self) -> Result<Arc<NavIndex>, MarketDataError> {
-        let mut cached = self.nav_all.lock().await;
+    /// A search a person waits on passes [`OnRefusal::FailFast`]: it fails as
+    /// rate limited at once during a pause, and gives up after
+    /// [`SEARCH_WAIT`] if a sync is already downloading the file. A sync
+    /// passes [`OnRefusal::PauseAndRetry`], so a pause doesn't send its funds
+    /// to another provider.
+    async fn nav_index(&self, on_refusal: OnRefusal) -> Result<Arc<NavIndex>, MarketDataError> {
+        let mut cached = match on_refusal {
+            OnRefusal::FailFast => tokio::time::timeout(SEARCH_WAIT, self.nav_all.lock())
+                .await
+                .map_err(|_| rate_limited())?,
+            OnRefusal::PauseAndRetry => self.nav_all.lock().await,
+        };
         if let Some(fresh) = cached
             .as_ref()
             .filter(|entry| entry.fetched_at.elapsed() < NAV_ALL_TTL)
@@ -430,12 +442,7 @@ impl AmfiProvider {
 
         debug!("AMFI: downloading NAVAll.txt");
         let (status, body) = self
-            // Behind every search and latest price: a refusal fails at once
-            // rather than holding every lookup for minutes.
-            .send(
-                self.client.get(self.urls.nav_all.as_ref()),
-                OnRefusal::FailFast,
-            )
+            .send(self.client.get(self.urls.nav_all.as_ref()), on_refusal)
             .await?;
         if !status.is_success() {
             return Err(provider_error(format!("NAVAll.txt returned HTTP {status}")));
@@ -465,7 +472,7 @@ impl AmfiProvider {
             SchemeRef::Code(code) => return Ok(code.clone()),
             SchemeRef::Isin(isin) => isin,
         };
-        let index = self.nav_index().await?;
+        let index = self.nav_index(OnRefusal::PauseAndRetry).await?;
         if let Some(row) = index.find(scheme) {
             return Ok(row.code.clone());
         }
@@ -776,7 +783,7 @@ impl MarketDataProvider for AmfiProvider {
         let Some(scheme) = searched_scheme(query) else {
             return Ok(Vec::new());
         };
-        let index = self.nav_index().await?;
+        let index = self.nav_index(OnRefusal::FailFast).await?;
         Ok(index.find(&scheme).map(search_result).into_iter().collect())
     }
 
@@ -785,7 +792,7 @@ impl MarketDataProvider for AmfiProvider {
     async fn get_profile(&self, symbol: &str) -> Result<AssetProfile, MarketDataError> {
         let not_found = || MarketDataError::SymbolNotFound(symbol.to_string());
         let scheme = SchemeRef::parse(symbol).ok_or_else(not_found)?;
-        self.nav_index()
+        self.nav_index(OnRefusal::PauseAndRetry)
             .await?
             .find(&scheme)
             .ok_or_else(not_found)?;
@@ -803,7 +810,7 @@ impl MarketDataProvider for AmfiProvider {
         instrument: ProviderInstrument,
     ) -> Result<Quote, MarketDataError> {
         let scheme = scheme_ref(&instrument)?;
-        let index = self.nav_index().await?;
+        let index = self.nav_index(OnRefusal::PauseAndRetry).await?;
         let row = index
             .find(&scheme)
             .ok_or_else(|| MarketDataError::SymbolNotFound(instrument.to_symbol_string()))?;
@@ -1545,6 +1552,27 @@ Tata Mutual Fund\r
             .filter(|target| target.starts_with("/NAVAll.txt"))
             .count();
         assert_eq!(sent, 1);
+    }
+
+    #[tokio::test]
+    async fn a_sync_lookup_waits_out_a_refusal_of_the_scheme_list() {
+        let refused = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let seen = Arc::clone(&refused);
+        let (mut provider, _) = local_provider(move |target| {
+            if !target.starts_with("/NAVAll.txt") {
+                return (404, String::new());
+            }
+            if seen.swap(true, std::sync::atomic::Ordering::SeqCst) {
+                (200, NAV_ALL.to_string())
+            } else {
+                (429, "Too Many Requests".to_string())
+            }
+        })
+        .await;
+        provider.blocked_pause = Duration::from_millis(20);
+
+        let profile = provider.get_profile("122639").await;
+        assert!(profile.is_ok(), "{profile:?}");
     }
 
     /// A local provider that serves `NAV_ALL` and nothing else.

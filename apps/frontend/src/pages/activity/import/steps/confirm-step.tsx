@@ -258,15 +258,16 @@ export function ConfirmStep() {
             fundingLines.has(a.lineNumber) &&
             !draftLines.has(a.lineNumber),
         );
-        if (fundingErrors.length > 0 && fundingErrors.length === errored.length) {
-          const reason = fundingErrors
-            .flatMap((a) => Object.values(a.errors ?? {}).flat())
-            .filter(Boolean)
-            .slice(0, 3)
-            .join("; ");
-          setImportError(t("activity:import.confirm.fundingFailed", { reason }));
-          return;
-        }
+        const fundingMessage =
+          fundingErrors.length > 0
+            ? t("activity:import.confirm.fundingFailed", {
+                reason: fundingErrors
+                  .flatMap((a) => Object.values(a.errors ?? {}).flat())
+                  .filter(Boolean)
+                  .slice(0, 3)
+                  .join("; "),
+              })
+            : null;
         if (errored.length > 0) {
           const errorMap = new Map(errored.map((a) => [a.lineNumber, a]));
           const updatedDrafts = state.draftActivities.map((draft) => {
@@ -286,6 +287,12 @@ export function ConfirmStep() {
             type: "SET_VALIDATED_DRAFT_ACTIVITIES",
             payload: updatedDrafts,
           });
+          // The review grid can't show the added rows' errors: stay here and
+          // say so; Back shows the file rows' errors.
+          if (fundingMessage) {
+            setImportError(fundingMessage);
+            return;
+          }
           dispatch(setStep("review"));
           return;
         }

@@ -85,21 +85,13 @@ pub fn parse_subject(subject: &str) -> ActionKind {
     }
     if lower.contains("bonus") {
         // A bonus of preference shares or debentures (often under a scheme of
-        // arrangement) adds a different security, not more equity shares.
-        let other_security = [
-            "preference",
-            "ncrps",
-            "ncrp",
-            "crps",
-            "debenture",
-            "ncd",
-            "redeemable",
-            "scheme of arrangement",
-        ]
-        .iter()
-        .any(|w| lower.contains(w));
+        // arrangement) adds a different security and leaves the equity
+        // shares as they are, so there is nothing to record for them.
+        let other_security = ["preference", "crps", "debenture", "ncd", "redeemable"]
+            .iter()
+            .any(|w| lower.contains(w));
         if other_security {
-            return ActionKind::NeedsReview;
+            return ActionKind::Ignored;
         }
         if let Some(caps) = BONUS.captures(subject) {
             let new = Decimal::from_str(&caps[1]).ok();
@@ -284,14 +276,22 @@ fn held_before_with(
 ) -> Decimal {
     let mut changes = pending.iter().filter(|(d, _)| *d < before).peekable();
     let mut held = Decimal::ZERO;
+    let mut current_day = None;
     for activity in activities.iter().filter(|a| day(a) < before) {
+        if current_day != Some(day(activity)) {
+            // A sale of more than is recorded (history before the first
+            // statement) can't leave less than nothing for later purchases.
+            // Checked at the end of each day: a day's trades may be listed
+            // sale first.
+            held = held.max(Decimal::ZERO);
+            current_day = Some(day(activity));
+        }
         while let Some((_, change)) = changes.next_if(|(d, _)| *d <= day(activity)) {
             held = apply_pending(held, *change);
         }
-        // A sale of more than is recorded (history before the first
-        // statement) can't leave less than nothing for later purchases.
-        held = holding_after(held, activity).max(Decimal::ZERO);
+        held = holding_after(held, activity);
     }
+    held = held.max(Decimal::ZERO);
     for (_, change) in changes {
         held = apply_pending(held, *change);
     }

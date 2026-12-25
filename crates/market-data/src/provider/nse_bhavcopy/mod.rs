@@ -821,17 +821,21 @@ impl NseBhavcopyProvider {
             if let std::collections::hash_map::Entry::Vacant(slot) = years.entry(date.year()) {
                 slot.insert(self.indexed_year(&security, date.year(), first, last).await);
             }
-            let indexed = years.get(&date.year()).and_then(Option::as_ref);
+            let indexed = years.get_mut(&date.year()).and_then(Option::as_mut);
             if let Some(year) = indexed.filter(|year| year.index.covers(date)) {
                 if year.index.holidays.contains(&date) {
                     continue;
                 }
                 files += 1;
                 if let Some(row) = year.find(date, &security) {
+                    let row = row.clone();
                     if security.symbol.is_none() {
+                        // Older days of this year may list the share under
+                        // this symbol with a blank ISIN.
+                        year.learn_symbol(&row.symbol);
                         security.symbol = Some(row.symbol.clone());
                     }
-                    quotes.push(quote_of(date, row));
+                    quotes.push(quote_of(date, &row));
                 }
                 continue;
             }
@@ -850,6 +854,9 @@ impl NseBhavcopyProvider {
             files += 1;
             if let Some(row) = file.find(&security) {
                 if security.symbol.is_none() {
+                    if let Some(Some(year)) = years.get_mut(&date.year()) {
+                        year.learn_symbol(&row.symbol);
+                    }
                     security.symbol = Some(row.symbol.clone());
                 }
                 quotes.push(quote_of(date, row));
@@ -912,6 +919,14 @@ struct IndexedYear {
 }
 
 impl IndexedYear {
+    /// Picks up the rows with a blank ISIN under a symbol learned after the
+    /// year was looked up (a share stored by ISIN only).
+    fn learn_symbol(&mut self, symbol: &str) {
+        if self.without_isin.is_empty() {
+            self.without_isin = self.index.rows_without_isin(symbol);
+        }
+    }
+
     /// The security's row on `date`, as [`DayFile::find`] picks it in a file
     /// with ISINs: its own ISIN's, else a share of the same issuer traded
     /// under its symbol in an ordinary series.
@@ -1336,6 +1351,47 @@ RELIANCE,EQ,1000,1010,990,1005,1004,998,100000,100500000,04-JAN-2010\n";
             .unwrap();
         let closes: Vec<_> = quotes.iter().map(|q| q.close).collect();
         assert_eq!(closes, vec![dec!(41.5), dec!(47.85)]);
+    }
+
+    #[tokio::test]
+    async fn blank_isin_rows_are_found_once_the_symbol_is_learned_from_later_days() {
+        let dir = tempfile::tempdir().unwrap();
+        cache_holidays(dir.path(), "2023-05-01", "2023-07-31");
+        cache_file(dir.path(), "2023-05-02", &one_share("NEWSME", "", "41.5"));
+        cache_file(
+            dir.path(),
+            "2023-07-13",
+            &one_share("NEWSME", "INE000Z01017", "47.85"),
+        );
+        let provider = provider_with_cache(dir.path());
+
+        // Stored by ISIN only: the symbol comes from the July file.
+        let quotes = provider
+            .quotes(
+                &security(None, Some("INE000Z01017")),
+                date("2023-05-01"),
+                date("2023-07-31"),
+            )
+            .await
+            .unwrap();
+        let closes: Vec<_> = quotes.iter().map(|q| q.close).collect();
+        assert_eq!(closes, vec![dec!(41.5), dec!(47.85)]);
+    }
+
+    #[tokio::test]
+    async fn a_cached_file_that_cannot_be_read_does_not_rebuild_the_year() {
+        let dir = tempfile::tempdir().unwrap();
+        cache_holidays(dir.path(), "2023-05-01", "2023-07-31");
+        cache_file(dir.path(), "2023-05-02", LEGACY);
+        // A folder where a day's zip should be: reading it fails.
+        let (odd_zip, odd_none) = cache_paths(dir.path(), date("2023-06-15"));
+        let _ = std::fs::remove_file(odd_none);
+        std::fs::create_dir_all(&odd_zip).unwrap();
+        let provider = provider_with_cache(dir.path());
+
+        let first = provider.year_index(2023).await.unwrap();
+        let again = provider.year_index(2023).await.unwrap();
+        assert!(Arc::ptr_eq(&first, &again));
     }
 
     #[tokio::test]

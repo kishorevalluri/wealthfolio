@@ -110,14 +110,14 @@ fn reads_nse_subjects() {
 }
 
 #[test]
-fn a_bonus_of_another_security_needs_review() {
+fn a_bonus_of_another_security_leaves_the_shares_alone() {
     // These add preference shares or debentures, not more equity shares.
     for subject in [
         "Scheme Of Arrangement - Bonus Ncrps 3:1",
         "Bonus Issue Of Non-Convertible Redeemable Preference Shares 2:7",
         "Bonus Debentures 1:1",
     ] {
-        assert_eq!(parse_subject(subject), ActionKind::NeedsReview, "{subject}");
+        assert_eq!(parse_subject(subject), ActionKind::Ignored, "{subject}");
     }
     assert_eq!(
         parse_subject("Bonus 3:7"),
@@ -667,4 +667,28 @@ fn a_sale_from_before_the_first_statement_does_not_hide_later_shares() {
     assert_eq!(proposals.len(), 1, "{proposals:#?}");
     assert_eq!(proposals[0].held_quantity, dec!(7));
     assert_eq!(proposals[0].bonus_quantity, Some(dec!(21)));
+}
+
+#[test]
+fn a_same_day_sale_listed_before_its_purchase_leaves_nothing_held() {
+    let accounts = vec![account("z")];
+    let assets = vec![asset("day", "DAYT")];
+    let activities = vec![
+        // An intraday round trip with no times: the sale sorts first.
+        act("z", "day", "SELL", "2024-08-21", "9", "1340"),
+        act("z", "day", "BUY", "2024-08-21", "9", "1330"),
+    ];
+    let actions = HashMap::from([(
+        "DAYT".to_string(),
+        vec![action("DAYT", "Bonus 1:1", "2025-03-17")],
+    )]);
+    let (proposals, _) = propose_corporate_actions(
+        &accounts,
+        &assets,
+        &activities,
+        &actions,
+        d("2026-11-23"),
+        None,
+    );
+    assert!(proposals.is_empty(), "{proposals:#?}");
 }

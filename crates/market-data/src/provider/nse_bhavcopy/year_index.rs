@@ -38,6 +38,9 @@ pub(super) struct YearIndex {
     pub holidays: HashSet<NaiveDate>,
     /// Days whose file has no ISIN column: these are read file by file.
     pub without_isin: HashSet<NaiveDate>,
+    /// Days whose file couldn't be read. Not counted as new days, so one bad
+    /// file doesn't rebuild the year on every sync; read file by file.
+    pub failed: HashSet<NaiveDate>,
     /// Compressed rows of each ISIN, by ISIN (sorted, so one issuer's ISINs
     /// sit together).
     blocks: BTreeMap<String, Vec<u8>>,
@@ -82,7 +85,10 @@ impl YearIndex {
         };
         let mut text: HashMap<String, String> = HashMap::new();
         for &day in zips {
-            let Some(file) = read(day) else { continue };
+            let Some(file) = read(day) else {
+                index.failed.insert(day);
+                continue;
+            };
             index.files.insert(day);
             if !file.has_isin {
                 index.without_isin.insert(day);
@@ -114,7 +120,10 @@ impl YearIndex {
     pub fn changes(&self, zips: &[NaiveDate], nones: &[NaiveDate]) -> (usize, usize) {
         let zip_set: HashSet<_> = zips.iter().copied().collect();
         let none_set: HashSet<_> = nones.iter().copied().collect();
-        let added = zips.iter().filter(|day| !self.files.contains(day)).count()
+        let added = zips
+            .iter()
+            .filter(|day| !self.files.contains(day) && !self.failed.contains(day))
+            .count()
             + nones
                 .iter()
                 .filter(|day| !self.holidays.contains(day))
