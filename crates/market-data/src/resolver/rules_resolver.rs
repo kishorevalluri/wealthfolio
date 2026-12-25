@@ -398,6 +398,17 @@ impl Resolver for RulesResolver {
             });
         }
 
+        // A share priced from NSE's files with no exchange is delisted: its old
+        // ticker on another provider would be a different, live security (the
+        // bare `HDFC` on Yahoo), so no other provider is asked.
+        if context.preferred_provider.as_deref() == Some("NSE_BHAVCOPY") {
+            if let InstrumentId::Equity { mic, .. } = &context.instrument {
+                if mic.as_deref().is_none_or(|m| m.trim().is_empty()) {
+                    return None;
+                }
+            }
+        }
+
         if provider.as_ref() == "AMFI" {
             return self.resolve_amfi(context).map(|instrument| {
                 Ok(ResolvedInstrument {
@@ -1085,6 +1096,13 @@ mod tests {
         let mut no_isin = make_equity_context("HDFC", None);
         no_isin.preferred_provider = Some("NSE_BHAVCOPY".into());
         assert_eq!(resolve(&no_isin), None);
+
+        // Another provider would read the old ticker as a live share.
+        assert!(resolver.resolve(&"YAHOO".into(), &delisted).is_none());
+        // A listed share chosen for NSE still has Yahoo behind it.
+        let mut listed = make_equity_context("RELIANCE", Some("XNSE"));
+        listed.preferred_provider = Some("NSE_BHAVCOPY".into());
+        assert!(resolver.resolve(&"YAHOO".into(), &listed).is_some());
     }
 
     #[test]

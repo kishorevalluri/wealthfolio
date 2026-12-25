@@ -67,12 +67,14 @@ WHERE asset_id IN (SELECT id FROM nse_bhavcopy_shares);
 DROP TABLE nse_bhavcopy_shares;
 
 -- Delisted Indian shares the import kept as manual assets (no exchange, an
--- INE ISIN, no prices entered by hand) are priced from NSE's files too. A
--- manual share with hand-entered prices, such as an unlisted one, stays manual.
-UPDATE assets
-SET quote_mode = 'MARKET',
-    provider_config = json_set(coalesce(provider_config, '{}'), '$.preferred_provider', 'NSE_BHAVCOPY'),
-    updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+-- INE ISIN) are priced from NSE's files too. Their only prices are usually
+-- the ones the app wrote from their own trades, which don't count; a share
+-- with any other price, such as an unlisted one priced by hand, stays manual.
+-- The ids are kept so down.sql can put them back.
+CREATE TABLE IF NOT EXISTS nse_bhavcopy_from_manual (asset_id TEXT PRIMARY KEY);
+INSERT OR IGNORE INTO nse_bhavcopy_from_manual (asset_id)
+SELECT id
+FROM assets
 WHERE kind = 'INVESTMENT'
   AND quote_mode = 'MANUAL'
   AND instrument_type = 'EQUITY'
@@ -84,4 +86,38 @@ WHERE kind = 'INVESTMENT'
       GLOB 'INE[0-9A-Z][0-9A-Z][0-9A-Z][0-9A-Z][0-9A-Z][0-9A-Z][0-9A-Z][0-9A-Z][0-9A-Z]'
   AND (provider_config IS NULL
        OR (CASE WHEN json_valid(provider_config) THEN json_type(provider_config) END) = 'object')
-  AND NOT EXISTS (SELECT 1 FROM quotes WHERE quotes.asset_id = assets.id);
+  AND NOT EXISTS (
+        SELECT 1 FROM quotes q
+        WHERE q.asset_id = assets.id
+          AND NOT (
+                upper(q.source) = 'MANUAL'
+            AND EXISTS (
+                  SELECT 1 FROM activities a
+                  WHERE a.asset_id = q.asset_id
+                    AND q.day IN (date(a.activity_date), substr(a.activity_date, 1, 10))
+                    AND abs(CAST(a.unit_price AS REAL) - CAST(q.close AS REAL)) < 0.005)));
+
+UPDATE assets
+SET quote_mode = 'MARKET',
+    provider_config = json_set(coalesce(provider_config, '{}'), '$.preferred_provider', 'NSE_BHAVCOPY'),
+    updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+WHERE id IN (SELECT asset_id FROM nse_bhavcopy_from_manual)
+  AND quote_mode = 'MANUAL';
+
+-- Prices from trades on a market-priced share are broker prices, which rank
+-- below a provider's (a manual price would hide NSE's on trade days).
+UPDATE OR IGNORE quotes
+SET source = 'BROKER',
+    id = asset_id || '_' || day || '_BROKER'
+WHERE asset_id IN (SELECT asset_id FROM nse_bhavcopy_from_manual)
+  AND upper(source) = 'MANUAL';
+DELETE FROM quotes
+WHERE asset_id IN (SELECT asset_id FROM nse_bhavcopy_from_manual)
+  AND upper(source) = 'MANUAL';
+
+UPDATE quote_sync_state
+SET data_source = '',
+    error_count = 0,
+    last_error = NULL,
+    updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+WHERE asset_id IN (SELECT asset_id FROM nse_bhavcopy_from_manual);

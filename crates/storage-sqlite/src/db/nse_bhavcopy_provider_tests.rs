@@ -2,6 +2,58 @@ use super::DbAccess;
 use rusqlite::Connection;
 
 const UP: &str = include_str!("../../migrations/2026-12-25-000001_nse_bhavcopy_provider/up.sql");
+const DOWN: &str =
+    include_str!("../../migrations/2026-12-25-000001_nse_bhavcopy_provider/down.sql");
+
+/// A trade of `asset` on `date` at `price`; other required columns get
+/// placeholder values.
+fn insert_activity(conn: &Connection, id: &str, asset: &str, date: &str, price: &str) {
+    let columns: Vec<(String, bool, bool)> = conn
+        .prepare(
+            "SELECT name, \"notnull\", dflt_value IS NOT NULL FROM pragma_table_info('activities')",
+        )
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    let mut names = Vec::new();
+    let mut values = Vec::new();
+    for (name, not_null, has_default) in columns {
+        let value = match name.as_str() {
+            "id" => id.to_string(),
+            "asset_id" => asset.to_string(),
+            "activity_date" => date.to_string(),
+            "unit_price" => price.to_string(),
+            "activity_type" => "BUY".to_string(),
+            "status" => "POSTED".to_string(),
+            _ if not_null && !has_default => "0".to_string(),
+            _ => continue,
+        };
+        names.push(name);
+        values.push(value);
+    }
+    let placeholders: Vec<String> = (1..=values.len()).map(|i| format!("?{i}")).collect();
+    conn.execute_batch("PRAGMA foreign_keys = OFF").unwrap();
+    conn.execute(
+        &format!(
+            "INSERT INTO activities ({}) VALUES ({})",
+            names.join(", "),
+            placeholders.join(", ")
+        ),
+        rusqlite::params_from_iter(values),
+    )
+    .unwrap();
+}
+
+fn insert_quote(conn: &Connection, asset: &str, day: &str, source: &str, close: &str) {
+    conn.execute(
+        "INSERT INTO quotes (id, asset_id, day, source, close, currency, created_at, timestamp)
+         VALUES (?1 || '_' || ?2 || '_' || ?3, ?1, ?2, ?3, ?4, 'INR', ?2, ?2)",
+        rusqlite::params![asset, day, source, close],
+    )
+    .unwrap();
+}
 
 fn insert_asset(
     conn: &Connection,
@@ -206,12 +258,13 @@ fn prices_delisted_manual_shares_from_nse_but_keeps_hand_priced_ones_manual() {
     manual("PREIPO", Some("INE999X01011"), "INR");
     manual("NOISIN", None, "INR");
     manual("USDCO", Some("INE043D01016"), "USD");
-    conn.execute(
-        "INSERT INTO quotes (id, asset_id, day, source, close, currency, created_at, timestamp)
-         VALUES ('m1', 'PREIPO', '2026-12-01', 'MANUAL', '50', 'INR', '2026-12-01', '2026-12-01')",
-        [],
-    )
-    .unwrap();
+    // HDFC's only price is the one the app wrote from its trade (activity
+    // time in IST, quote day in UTC). PREIPO also has a price typed by hand.
+    insert_activity(&conn, "a1", "HDFC", "2023-07-11T00:00:00+05:30", "2700.5");
+    insert_quote(&conn, "HDFC", "2023-07-10", "MANUAL", "2700.50");
+    insert_activity(&conn, "a2", "PREIPO", "2026-11-01", "40");
+    insert_quote(&conn, "PREIPO", "2026-11-01", "MANUAL", "40");
+    insert_quote(&conn, "PREIPO", "2026-12-01", "MANUAL", "50");
 
     conn.execute_batch(UP).unwrap();
 
@@ -227,4 +280,35 @@ fn prices_delisted_manual_shares_from_nse_but_keeps_hand_priced_ones_manual() {
         assert_eq!(mode(id), "MANUAL", "{id}");
         assert_eq!(provider(&conn, id), None, "{id}");
     }
+    // The trade price now ranks below NSE's.
+    assert_eq!(quote_sources(&conn, "HDFC"), vec!["BROKER"]);
+    assert_eq!(quote_sources(&conn, "PREIPO"), vec!["MANUAL", "MANUAL"]);
+
+    // Undo: HDFC is manual again and keeps NSE's prices as manual ones.
+    insert_quote(&conn, "HDFC", "2023-07-12", "NSE_BHAVCOPY", "2710");
+    conn.execute_batch(DOWN).unwrap();
+    assert_eq!(mode("HDFC"), "MANUAL");
+    assert_eq!(provider(&conn, "HDFC"), None);
+    assert_eq!(quote_sources(&conn, "HDFC"), vec!["MANUAL", "MANUAL"]);
+}
+
+#[test]
+fn undo_restores_yahoo_prices_only_for_shares_that_still_exist() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("nse-down.db");
+    DbAccess::plaintext(path.to_str().unwrap())
+        .run_migrations()
+        .unwrap();
+    let conn = Connection::open(path).unwrap();
+    insert_asset(&conn, "TCS", Some("XNSE"), Some("INE467B01029"), None);
+    insert_asset(&conn, "GONE", Some("XNSE"), Some("INE111A01011"), None);
+    insert_quote(&conn, "TCS", "2026-12-01", "YAHOO", "4000");
+    insert_quote(&conn, "GONE", "2026-12-01", "YAHOO", "10");
+    conn.execute_batch(UP).unwrap();
+    conn.execute_batch("PRAGMA foreign_keys = OFF; DELETE FROM assets WHERE id = 'GONE';")
+        .unwrap();
+    conn.execute_batch(DOWN).unwrap();
+    assert_eq!(quote_sources(&conn, "TCS"), vec!["YAHOO"]);
+    assert!(quote_sources(&conn, "GONE").is_empty());
+    assert_eq!(provider(&conn, "TCS"), None);
 }

@@ -52,7 +52,7 @@ const DOWNLOAD_GAP: Duration = Duration::from_millis(250);
 /// Attempts per file before a network failure is reported.
 const DOWNLOAD_ATTEMPTS: u32 = 3;
 /// Parsed day files kept in memory.
-const MEMORY_DAYS: usize = 400;
+const MEMORY_DAYS: usize = 30;
 /// A missing file this many days old is a holiday, not a late file.
 const SETTLED_AFTER_DAYS: u64 = 7;
 /// How long a missing recent file is believed before NSE is asked again.
@@ -564,10 +564,16 @@ impl NseBhavcopyProvider {
                 self.memory().put(date, None);
                 Ok(None)
             }
-            Download::NotFound | Download::Unusable => {
+            Download::NotFound => {
                 self.memory().recent_missing.insert(date, Instant::now());
                 Ok(None)
             }
+            // A block or maintenance page: the day is fetched again next time,
+            // never taken for a holiday.
+            Download::Unusable => Err(MarketDataError::ProviderError {
+                provider: PROVIDER_ID.to_string(),
+                message: format!("NSE sent a page instead of the bhavcopy for {date}"),
+            }),
         }
     }
 
@@ -669,10 +675,12 @@ impl NseBhavcopyProvider {
     /// Quotes for the security between two days, earliest first. Empty when
     /// NSE has no files for the range yet (holidays, today before the file is
     /// out); `NoDataForRange` when it has files but none lists the security,
-    /// so another provider can try. A download failure after some quotes ends
-    /// the range there: the quotes found are returned, and the sync planner
-    /// asks for the earlier days again next time. A failure before any quote
-    /// is returned, so another provider can try.
+    /// so another provider can try. A day that can't be downloaded fails the
+    /// whole range without trying another provider: the sync asks for the
+    /// same range next time, and every day already downloaded is on disk, so
+    /// it carries on from where it stopped. Returning part of the range would
+    /// leave a hole the sync never asks for again, and Yahoo's prices are
+    /// adjusted where NSE's are not.
     async fn quotes(
         &self,
         security: &Security,
@@ -688,11 +696,14 @@ impl NseBhavcopyProvider {
             let file = match self.day(date).await {
                 Ok(Some(file)) => file,
                 Ok(None) => continue,
-                Err(e) if !quotes.is_empty() => {
-                    warn!("NSE bhavcopy stopped at {date}: {e}; returning later days");
-                    break;
+                Err(e) => {
+                    warn!("NSE bhavcopy stopped at {date}: {e}; the range is retried next sync");
+                    return Err(MarketDataError::ValidationFailed {
+                        message: format!(
+                            "NSE's file for {date} could not be downloaded ({e}). The next sync retries."
+                        ),
+                    });
                 }
-                Err(e) => return Err(e),
             };
             files += 1;
             if let Some(row) = file.find(&security) {
@@ -1065,35 +1076,65 @@ RELIANCE,EQ,1000,1010,990,1005,1004,998,100000,100500000,04-JAN-2010\n";
     }
 
     #[tokio::test]
-    async fn a_failure_partway_returns_the_later_days_found() {
+    async fn a_failure_partway_fails_the_range_without_another_provider() {
         let dir = tempfile::tempdir().unwrap();
         // Thursday is cached; Wednesday must be downloaded and can't be.
         cache_day(dir.path(), "2023-07-13", Some(LEGACY));
         let provider = provider_with_cache(dir.path());
-        let quotes = provider
+        let error = provider
             .quotes(
                 &security(Some("RELIANCE"), None),
                 date("2023-07-12"),
                 date("2023-07-13"),
             )
             .await
-            .unwrap();
-        assert_eq!(quotes.len(), 1);
-        assert_eq!(quotes[0].timestamp.date_naive(), date("2023-07-13"));
+            .unwrap_err();
+        // Part of the range would leave a hole the sync never fills, and
+        // Yahoo's adjusted prices would mix with NSE's.
+        assert_eq!(error.retry_class(), crate::errors::RetryClass::Never);
     }
 
     #[tokio::test]
-    async fn an_unreachable_archive_is_an_error_another_provider_can_cover() {
+    async fn an_unreachable_archive_fails_without_another_provider() {
         let dir = tempfile::tempdir().unwrap();
         let provider = provider_with_cache(dir.path());
-        let result = provider
+        let error = provider
             .quotes(
                 &security(Some("RELIANCE"), None),
                 date("2023-07-13"),
                 date("2023-07-13"),
             )
-            .await;
-        let error = result.unwrap_err();
-        assert_ne!(error.retry_class(), crate::errors::RetryClass::Never);
+            .await
+            .unwrap_err();
+        assert_eq!(error.retry_class(), crate::errors::RetryClass::Never);
+    }
+
+    #[tokio::test]
+    async fn a_page_instead_of_the_file_is_an_error_not_a_holiday() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            while let Ok((mut socket, _)) = listener.accept().await {
+                let mut buf = [0u8; 4096];
+                let _ = socket.read(&mut buf).await;
+                let body = "<html>Access denied</html>";
+                let reply = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+                let _ = socket.write_all(reply.as_bytes()).await;
+            }
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let mut provider = provider_with_cache(dir.path());
+        provider.host = format!("http://127.0.0.1:{port}");
+        let day = date("2023-07-13");
+        assert!(provider.day(day).await.is_err());
+        let (zip_path, none_path) = cache_paths(dir.path(), day);
+        assert!(!zip_path.exists() && !none_path.exists());
+        // Not remembered as missing either: asked again, it is fetched again.
+        assert!(provider.memory().get(day).is_none());
     }
 }
