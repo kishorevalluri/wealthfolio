@@ -134,10 +134,15 @@ export interface AppSale {
   gain: number;
   intraday: boolean;
   lots: AppSaleLot[];
+  /** The sell activities behind these rows (empty for intraday trades). */
+  saleActivityIds: string[];
+  accountIds: string[];
 }
 
 export interface SaleRow {
   status: ReconStatus;
+  /** The app's security this row belongs to, when the app has the share. */
+  assetId?: string;
   name: string;
   isin?: string;
   date: string;
@@ -190,9 +195,15 @@ export function appSales(summary: IndianTaxYearSummary): AppSale[] {
         gain: 0,
         intraday: false,
         lots: [],
+        saleActivityIds: [],
+        accountIds: [],
       };
       groups.set(key, sale);
     }
+    const saleId = c.workings?.saleActivityId;
+    if (saleId && !sale.saleActivityIds.includes(saleId)) sale.saleActivityIds.push(saleId);
+    const accountId = c.workings?.accountId;
+    if (accountId && !sale.accountIds.includes(accountId)) sale.accountIds.push(accountId);
     sale.quantity += quantity;
     sale.consideration += consideration;
     sale.cost += num(c.actualCost);
@@ -221,6 +232,8 @@ export function appSales(summary: IndianTaxYearSummary): AppSale[] {
       gain: 0,
       intraday: true,
       lots: [],
+      saleActivityIds: [],
+      accountIds: [],
     };
     sale.intraday = true;
     sale.quantity += num(t.quantity);
@@ -355,7 +368,11 @@ function saleHints(row: SaleRow): string[] {
       !sameQuantity(ais.quantity, app.quantity, ais.entries.length)
     ) {
       hints.push(
-        `Quantities differ: AIS ${units(ais.quantity)}, app ${units(app.quantity)}. Check for a split, bonus or partial import.`,
+        `Quantities differ: AIS ${units(ais.quantity)}, app ${units(app.quantity)}. Check for a split, bonus or partial import.${
+          row.aisDate && row.aisDate !== row.date
+            ? " AIS dates it a day later, so it may also be another sale the app doesn't have: check the contract notes."
+            : ""
+        }`,
       );
     } else if (!sameAmount(ais.consideration, app.consideration)) {
       const qty = app.quantity || 1;
@@ -447,9 +464,9 @@ export function reconcileSales(aisSales: AisSale[], app: AppSale[]): ScripTotals
         if (gap < -1 || gap > 7) return;
         const sameQty = sameQuantity(g.quantity, a.quantity, g.entries.length);
         const sameValue = sameAmount(g.consideration, a.consideration);
-        // A different quantity only pairs on the same day: otherwise it is
-        // more likely another sale.
-        if (!sameQty && gap !== 0) return;
+        // A different quantity only pairs on the trade day or the settlement
+        // day after it: otherwise it is more likely another sale.
+        if (!sameQty && gap !== 0 && gap !== 1) return;
         const fit = sameQty && sameValue ? 0 : sameQty ? 1 : 2;
         pairs.push({ g: gi, a: ai, score: fit * 100 + (gap >= 0 ? gap : 5) });
       });
@@ -481,6 +498,7 @@ export function reconcileSales(aisSales: AisSale[], app: AppSale[]): ScripTotals
       row.hints = saleHints(row);
       rows.push(row);
     }
+    for (const r of rows) r.assetId = key;
     result.push(totals(scrip.name, scrip.isin, rows));
   }
   for (const groups of unmatchedAis.values()) {
@@ -490,6 +508,199 @@ export function reconcileSales(aisSales: AisSale[], app: AppSale[]): ScripTotals
   return result.sort(
     (a, b) => statusRank(a.status) - statusRank(b.status) || a.name.localeCompare(b.name),
   );
+}
+
+// ── What the user can do about a sale row ──────────────────────────────
+
+/** A Health flag on one of the app's sales (no purchase, or a possible move). */
+export interface SaleFlag {
+  kind: "missing-purchase" | "transfer";
+  issueId: string;
+  assetId?: string;
+  isin?: string;
+  /** YYYY-MM-DD, the app's sale date. */
+  saleDate: string;
+}
+
+export interface SaleFigures {
+  quantity: number;
+  unitPrice: number;
+}
+
+export type SaleAction =
+  | { kind: "none" }
+  /** The app has the sale, but a flag keeps it out of the gains: fix that first. */
+  | { kind: "flag"; flag: SaleFlag }
+  /** AIS has a sale the app doesn't: offer to add it with AIS's figures. */
+  | {
+      kind: "add-sale";
+      assetId?: string;
+      isin?: string;
+      name: string;
+      /** AIS date, usually the settlement date. */
+      date: string;
+      figures: SaleFigures;
+    }
+  /** Same sale, other quantity or price: offer AIS's figures on the one sell. */
+  | {
+      kind: "use-ais";
+      activityId: string;
+      accountId: string;
+      before: SaleFigures;
+      after: SaleFigures;
+    };
+
+export interface SaleAdvice {
+  action: SaleAction;
+  /** Why AIS is likely wrong here, and the app's figures should stay. */
+  keepApp?: string;
+}
+
+const roundPrice = (n: number) => Math.round(n * 10_000) / 10_000;
+
+/**
+ * One AIS entry for the whole sale, plus the same sale again lot by lot: the
+ * largest entry equals all the others put together, and the app sold exactly
+ * that largest entry's quantity. Without the app agreeing, lots of 100, 40
+ * and 60 units could just as well be a 200-unit redemption.
+ */
+export function listedWholeAndPerLot(entries: AisSale[], appQuantity: number): boolean {
+  if (entries.length < 3 || entries.some((e) => e.quantity === undefined)) return false;
+  const sorted = [...entries].sort((a, b) => (b.quantity ?? 0) - (a.quantity ?? 0));
+  const [whole, ...rest] = sorted;
+  const wholeQty = whole.quantity ?? 0;
+  if (rest.some((e) => (e.quantity ?? 0) >= wholeQty)) return false;
+  const qty = rest.reduce((s, e) => s + (e.quantity ?? 0), 0);
+  const value = rest.reduce((s, e) => s + e.consideration, 0);
+  return (
+    Math.abs(qty - wholeQty) < 0.01 &&
+    sameAmount(value, whole.consideration) &&
+    Math.abs(appQuantity - wholeQty) < 0.01
+  );
+}
+
+/** Every AIS entry appears an even number of times: the sale reported twice. */
+function reportedInIdenticalPairs(entries: AisSale[]): boolean {
+  if (entries.length < 2 || entries.length % 2 !== 0) return false;
+  const counts = new Map<string, number>();
+  for (const e of entries) {
+    const key = `${e.quantity ?? ""}|${Math.round(e.consideration)}`;
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  return [...counts.values()].every((n) => n % 2 === 0);
+}
+
+function matchingFlag(row: SaleRow, flags: SaleFlag[]): SaleFlag | undefined {
+  const day = row.aisDate ?? row.date;
+  return flags.find((f) => {
+    const sameAsset =
+      (row.assetId !== undefined && f.assetId === row.assetId) ||
+      (row.isin !== undefined && f.isin !== undefined && sameShare(f.isin, row.isin));
+    if (!sameAsset) return false;
+    const gap = daysBetween(f.saleDate, day);
+    return gap >= -1 && gap <= 7;
+  });
+}
+
+/**
+ * What the user can do about one sale row. Nothing here changes data: the
+ * card offers the action and the user decides. Rows where AIS is the one
+ * likely to be wrong get a note to keep the app's figures, and no AIS action.
+ */
+export function saleAdvice(row: SaleRow, flags: SaleFlag[] = []): SaleAdvice {
+  const none: SaleAction = { kind: "none" };
+  const { ais, app } = row;
+  if (!ais || row.status === "match" || row.status === "app-only") return { action: none };
+
+  if (app && listedWholeAndPerLot(ais.entries, app.quantity)) {
+    return {
+      action: none,
+      keepApp:
+        "AIS lists this sale once in full and again lot by lot, so it counts the shares twice. Keep the app's figures.",
+    };
+  }
+  if (
+    app &&
+    ais.quantity !== undefined &&
+    app.quantity > 0 &&
+    Math.abs(ais.quantity - 2 * app.quantity) < 0.01 &&
+    sameAmount(ais.consideration, 2 * app.consideration) &&
+    reportedInIdenticalPairs(ais.entries)
+  ) {
+    return {
+      action: none,
+      keepApp: "AIS counts this sale twice (exactly double the app). Keep the app's figures.",
+    };
+  }
+
+  // The sale is in the app but left out of the gains (or only partly in):
+  // the fix is the flag, not another sale or a bigger quantity.
+  const flagged =
+    row.status === "ais-only" ||
+    (app && ais.quantity !== undefined && ais.quantity > app.quantity + 0.001);
+  const flag = flagged ? matchingFlag(row, flags) : undefined;
+  if (flag) return { action: { kind: "flag", flag } };
+
+  if (row.status === "ais-only") {
+    if (ais.quantity === undefined || ais.quantity <= 0) return { action: none };
+    const action: SaleAction = {
+      kind: "add-sale",
+      assetId: row.assetId,
+      isin: row.isin,
+      name: row.name,
+      date: row.aisDate ?? row.date,
+      figures: {
+        quantity: ais.quantity,
+        unitPrice: roundPrice(ais.consideration / ais.quantity),
+      },
+    };
+    if (/-04-0[1-7]$/.test(action.date)) {
+      return {
+        action,
+        keepApp:
+          "Likely a sale traded in the last days of March that settled in April: it belongs to the previous year. If the previous year has it, keep the app's figures and don't add it.",
+      };
+    }
+    return { action };
+  }
+
+  // A different quantity or price on one sell the app can point to. Several
+  // sells on the day (or intraday trades) can't be split from AIS's total.
+  if (
+    row.status !== "different" ||
+    !app ||
+    app.intraday ||
+    app.saleActivityIds.length !== 1 ||
+    app.accountIds.length !== 1 ||
+    ais.quantity === undefined ||
+    ais.quantity <= 0 ||
+    app.quantity <= 0
+  ) {
+    return { action: none };
+  }
+  const sameQty = sameQuantity(ais.quantity, app.quantity, ais.entries.length);
+  // A different quantity on the next day may be another sale AIS has and
+  // the app doesn't: changing this sale to it would be wrong.
+  if (!sameQty && row.aisDate && row.aisDate !== row.date) {
+    return { action: none };
+  }
+  // Within AIS's rounding, the app's exact quantity stays; only the price moves.
+  const afterQuantity = sameQty ? app.quantity : ais.quantity;
+  return {
+    action: {
+      kind: "use-ais",
+      activityId: app.saleActivityIds[0],
+      accountId: app.accountIds[0],
+      before: {
+        quantity: app.quantity,
+        unitPrice: roundPrice(app.consideration / app.quantity),
+      },
+      after: {
+        quantity: afterQuantity,
+        unitPrice: roundPrice(ais.consideration / afterQuantity),
+      },
+    },
+  };
 }
 
 function statusRank(status: ReconStatus): number {

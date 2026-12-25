@@ -19,7 +19,7 @@ use crate::accounts::{
 };
 use crate::activities::{
     Activity, ActivityServiceTrait, TransferLinkState, TransferPairResolution, ACTIVITY_TYPE_BUY,
-    ACTIVITY_TYPE_TRANSFER_IN,
+    ACTIVITY_TYPE_SELL, ACTIVITY_TYPE_TRANSFER_IN,
 };
 use crate::assets::{Asset, AssetKind, AssetServiceTrait, QuoteMode};
 use crate::errors::Result;
@@ -324,6 +324,9 @@ impl HealthService {
 
         // Filter out dismissed issues (unless data has changed)
         let filtered_issues = self.filter_dismissed_issues(all_issues).await?;
+        // After dismissals: "Not a transfer" on a possible move brings back
+        // the sale's missing-purchase flag.
+        let filtered_issues = own_transfers::hide_missing_purchases_behind_moves(filtered_issues);
 
         // Build status
         let status = HealthStatus::from_issues(filtered_issues);
@@ -818,6 +821,22 @@ impl HealthService {
                 effective_timezone,
             );
 
+            // A sale with its own missing-purchase flag is not listed again in
+            // the general "sells more than was held". Every oversold sale has
+            // one; it is shown once the sale's possible-move flag, if any, is
+            // gone (see hide_missing_purchases_behind_moves).
+            let flagged: HashSet<String> = own_transfer_issues
+                .iter()
+                .filter(|issue| issue.code.as_deref() == Some(own_transfers::MISSING_PURCHASE_CODE))
+                .filter_map(|issue| issue.fix_action.as_ref())
+                .filter_map(|action| action.payload.get("activityId"))
+                .filter_map(|id| id.as_str().map(str::to_owned))
+                .collect();
+            consistency_issues.retain(|issue| {
+                issue.issue_type != ConsistencyIssueType::OversoldActivity
+                    || !flagged.contains(&issue.record_id)
+            });
+
             Ok((
                 consistency_issues,
                 unconfigured_accounts,
@@ -907,7 +926,7 @@ fn gather_possible_transfer_issues(
         .iter()
         .filter(|a| a.is_active && !a.is_archived && a.tracking_mode == TrackingMode::Transactions)
         .collect();
-    if eligible.len() < 2 && statements.is_empty() {
+    if eligible.is_empty() {
         return Vec::new();
     }
     let transfer_accounts: Vec<TransferAccount> = eligible
@@ -973,6 +992,7 @@ fn gather_possible_transfer_issues(
                 date: activity_date_in_tz(activity.activity_date, tz),
                 shortfall: (quantity - held).max(Decimal::ZERO),
                 quantity,
+                is_sale: activity.effective_type() == ACTIVITY_TYPE_SELL,
             })
         })
         .collect();
@@ -1113,13 +1133,27 @@ fn gather_possible_transfer_issues(
                 TransferAsset {
                     id: a.id.clone(),
                     label,
+                    isin: isin_by_asset.get(a.id.as_str()).cloned(),
                 },
             )
         })
         .collect();
+    let missing = own_transfers::missing_purchase_sales(&sales);
+    let isin_lookup = |asset_id: &str| isin_by_asset.get(asset_id).cloned();
+    let mut issues = own_transfers::build_missing_purchase_issues(
+        &missing,
+        &transfer_accounts,
+        &labels,
+        &isin_lookup,
+    );
     let mut all = sale_suggestions;
     all.extend(statement_suggestions);
-    own_transfers::build_possible_transfer_issues(&all, &transfer_accounts, &labels)
+    issues.extend(own_transfers::build_possible_transfer_issues(
+        &all,
+        &transfer_accounts,
+        &labels,
+    ));
+    issues
 }
 
 /// Net worth's stale valuations as of `today`. Without a Net worth service, or
