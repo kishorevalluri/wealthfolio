@@ -10642,8 +10642,12 @@ pub(crate) mod tests {
             ])
             .await
             .expect("preview should succeed");
-        // A provider found it, so it is no closed fund.
-        assert_ne!(preview[0].resolution_source, "closed_fund");
+        // AMFI found it: AMFI's fund, with no ticker asked for.
+        assert_eq!(
+            preview[0].status,
+            ImportAssetPreviewStatus::AutoResolvedNewAsset
+        );
+        assert_eq!(preview[0].resolution_source, "provider_resolution");
         assert_eq!(preview[1].status, ImportAssetPreviewStatus::NeedsFixing);
     }
 

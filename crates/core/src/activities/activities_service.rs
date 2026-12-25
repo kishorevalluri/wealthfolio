@@ -7864,19 +7864,32 @@ impl ActivityServiceTrait for ActivityService {
                     // A closed or merged Indian fund: no provider lists it any
                     // more, but its ISIN is valid. Keep it as a fund named as
                     // on the statement instead of asking for a ticker.
-                    // Only when no provider resolved it: a live fund that only
-                    // AMFI lists has no exchange either, and keeps AMFI's draft.
+                    // A closed fund only when no provider resolved it.
+                    let unlisted_fund = Self::unlisted_fund_isin(
+                        candidate.isin.as_deref(),
+                        candidate.exchange_mic.as_deref(),
+                    );
+                    // A live fund that only AMFI lists has no exchange either:
+                    // AMFI prices it, so it needs no ticker.
+                    if unlisted_fund.is_some()
+                        && resolved.provider_id.as_deref()
+                            == Some(crate::quotes::constants::DATA_SOURCE_AMFI)
+                        && resolved.draft.is_some()
+                    {
+                        return ImportAssetPreviewItem {
+                            key: candidate.key,
+                            status: ImportAssetPreviewStatus::AutoResolvedNewAsset,
+                            resolution_source: "provider_resolution".to_string(),
+                            review_symbol: resolved.review_symbol.clone(),
+                            asset_id: None,
+                            draft: resolved.draft.clone(),
+                            errors: None,
+                            warnings: None,
+                        };
+                    }
                     let unresolved =
                         resolved.provider_id.is_none() && resolved.provider_symbol.is_none();
-                    if let Some(isin) = unresolved
-                        .then(|| {
-                            Self::unlisted_fund_isin(
-                                candidate.isin.as_deref(),
-                                candidate.exchange_mic.as_deref(),
-                            )
-                        })
-                        .flatten()
-                    {
+                    if let Some(isin) = unlisted_fund.filter(|_| unresolved) {
                         return Self::closed_fund_preview(candidate, isin);
                     }
                     let mut errors = HashMap::new();
