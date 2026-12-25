@@ -501,25 +501,26 @@ impl AssetService {
     }
 
     /// A new AMFI fund keeps its ISIN, which AMFI looks funds up by, in its
-    /// identifiers: its symbol may be a scheme code or the scheme's name.
+    /// identifiers: its symbol may be a scheme code or the scheme's name. So
+    /// does a new Indian share or ETF priced by NSE, which matches by ISIN.
     fn amfi_fund_metadata(
         provider_config: Option<&serde_json::Value>,
         isin: Option<&str>,
     ) -> Option<serde_json::Value> {
-        let prefers_amfi = provider_config
+        let preferred = provider_config
             .and_then(|config| config.get("preferred_provider"))
-            .and_then(|provider| provider.as_str())
-            == Some("AMFI");
+            .and_then(|provider| provider.as_str());
         let isin = isin?.trim().to_uppercase();
-        (prefers_amfi
-            && looks_like_isin(&isin)
-            && Self::is_unlisted_indian_fund(
-                Some(&InstrumentType::Equity),
-                None,
-                Some(&isin),
-                None,
-            ))
-        .then(|| serde_json::json!({ "identifiers": { "isin": isin } }))
+        if !looks_like_isin(&isin) {
+            return None;
+        }
+        // NSE finds shares, and listed funds, by ISIN too.
+        let keeps = match preferred {
+            Some("AMFI") => isin.starts_with("INF"),
+            Some("NSE_BHAVCOPY") => isin.starts_with("INE") || isin.starts_with("INF"),
+            _ => false,
+        };
+        keeps.then(|| serde_json::json!({ "identifiers": { "isin": isin } }))
     }
 
     fn inferred_provider_config(
@@ -538,9 +539,15 @@ impl AssetService {
             return Some(serde_json::json!({ "preferred_provider": "AMFI" }));
         }
 
-        // An Indian share with no exchange (a delisted one, say): NSE's daily
-        // files list it by ISIN for the days it traded. Listed shares need no
-        // choice: NSE ranks ahead of Yahoo for XNSE and XBOM.
+        // Indian shares and ETFs are priced from NSE's daily files: NSE and BSE
+        // listings, and a share with no exchange (a delisted one, say), which
+        // NSE's files list by ISIN for the days it traded.
+        if matches!(instrument_type, Some(InstrumentType::Equity))
+            && exchange_mic
+                .is_some_and(|mic| matches!(mic.trim().to_uppercase().as_str(), "XNSE" | "XBOM"))
+        {
+            return Some(serde_json::json!({ "preferred_provider": "NSE_BHAVCOPY" }));
+        }
         if Self::is_unlisted_indian_share(instrument_type, instrument_symbol, isin, exchange_mic) {
             return Some(serde_json::json!({ "preferred_provider": "NSE_BHAVCOPY" }));
         }
@@ -6428,23 +6435,28 @@ mod tests {
             AssetService::inferred_provider_config(mode, instrument_type, symbol, isin, mic)
         };
         let equity = Some(&InstrumentType::Equity);
-        // A listed ETF or fund has an exchange.
-        assert!(infer(
-            equity,
-            Some("INF204KB14I2"),
-            None,
-            Some("XBOM"),
-            QuoteMode::Market
-        )
-        .is_none());
-        assert!(infer(
-            equity,
-            Some("NIFTYBEES"),
-            Some("INF204KB14I2"),
-            Some("XNSE"),
-            QuoteMode::Market
-        )
-        .is_none());
+        // A listed ETF or fund has an exchange, and is priced by NSE, not AMFI.
+        let nse = Some(serde_json::json!({ "preferred_provider": "NSE_BHAVCOPY" }));
+        assert_eq!(
+            infer(
+                equity,
+                Some("INF204KB14I2"),
+                None,
+                Some("XBOM"),
+                QuoteMode::Market
+            ),
+            nse
+        );
+        assert_eq!(
+            infer(
+                equity,
+                Some("NIFTYBEES"),
+                Some("INF204KB14I2"),
+                Some("XNSE"),
+                QuoteMode::Market
+            ),
+            nse
+        );
         // Not an Indian fund ISIN, or not a fund. (An Indian share goes to NSE.)
         assert_eq!(
             infer(equity, Some("INE002A01018"), None, None, QuoteMode::Market),
@@ -6483,14 +6495,21 @@ mod tests {
             infer(Some("ine043d01016"), None, None, QuoteMode::Market),
             nse
         );
-        // Listed shares rank NSE first without a choice; manual assets keep none.
-        assert!(infer(
-            Some("HDFCBANK"),
-            Some("INE040A01034"),
-            Some("XNSE"),
-            QuoteMode::Market
-        )
-        .is_none());
+        // NSE and BSE listings too; other exchanges and manual assets don't.
+        assert_eq!(
+            infer(
+                Some("HDFCBANK"),
+                Some("INE040A01034"),
+                Some("XNSE"),
+                QuoteMode::Market
+            ),
+            nse
+        );
+        assert_eq!(
+            infer(Some("500180"), None, Some("XBOM"), QuoteMode::Market),
+            nse
+        );
+        assert!(infer(Some("AAPL"), None, Some("XNAS"), QuoteMode::Market).is_none());
         assert!(infer(Some("HDFC"), Some("INE001A01036"), None, QuoteMode::Manual).is_none());
     }
 
@@ -6506,6 +6525,12 @@ mod tests {
         assert!(AssetService::amfi_fund_metadata(None, Some("INF879O01027")).is_none());
         assert!(AssetService::amfi_fund_metadata(Some(&amfi), Some("INE002A01018")).is_none());
         assert!(AssetService::amfi_fund_metadata(Some(&amfi), None).is_none());
+        let nse = serde_json::json!({ "preferred_provider": "NSE_BHAVCOPY" });
+        assert_eq!(
+            AssetService::amfi_fund_metadata(Some(&nse), Some("ine001a01036")),
+            Some(serde_json::json!({ "identifiers": { "isin": "INE001A01036" } }))
+        );
+        assert!(AssetService::amfi_fund_metadata(Some(&nse), Some("US0378331005")).is_none());
     }
 
     #[test]

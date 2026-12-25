@@ -260,12 +260,18 @@ impl RulesResolver {
 
     /// Resolve an Indian share for the NSE bhavcopy provider as `SYMBOL|ISIN`.
     ///
+    /// Only a share whose preferred provider is NSE_BHAVCOPY resolves, so NSE's
+    /// as-traded prices never land on top of another provider's adjusted
+    /// history.
     /// - An NSE listing: its ticker is the NSE symbol, plus its ISIN if known.
     /// - A BSE listing: only by ISIN, as a BSE ticker is not an NSE symbol.
-    /// - No exchange: only a share that chose this provider and has an Indian
-    ///   share ISIN (`INE…`), such as a delisted share. Its ticker joins as the
-    ///   NSE symbol unless it is the ISIN itself.
+    /// - No exchange: an Indian share ISIN (`INE…`) is needed, as for a
+    ///   delisted share. Its ticker joins as the NSE symbol unless it is the
+    ///   ISIN itself.
     fn resolve_nse_bhavcopy(&self, context: &QuoteContext) -> Option<ProviderInstrument> {
+        if context.preferred_provider.as_deref() != Some("NSE_BHAVCOPY") {
+            return None;
+        }
         let InstrumentId::Equity { ticker, mic } = &context.instrument else {
             return None;
         };
@@ -285,13 +291,11 @@ impl RulesResolver {
                     .bytes()
                     .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'&' | b'-' | b'_'))
         };
-        let (symbol, isin) = match mic.as_deref() {
+        let mic = mic.as_deref().map(str::trim).filter(|m| !m.is_empty());
+        let (symbol, isin) = match mic.map(str::to_ascii_uppercase).as_deref() {
             Some("XNSE") => (Some(ticker).filter(|t| nse_symbol(t)), isin),
             Some("XBOM") => (None, Some(isin?)),
             None => {
-                if context.preferred_provider.as_deref() != Some("NSE_BHAVCOPY") {
-                    return None;
-                }
                 let isin = isin.filter(|isin| isin.starts_with("INE"))?;
                 (Some(ticker).filter(|t| nse_symbol(t)), Some(isin))
             }
@@ -1024,19 +1028,36 @@ mod tests {
                 .map(|resolved| resolved.unwrap().instrument.to_symbol_string())
         };
 
-        let mut nse = make_equity_context("RELIANCE", Some("XNSE"));
+        let chosen = |mut context: QuoteContext| {
+            context.preferred_provider = Some("NSE_BHAVCOPY".into());
+            context
+        };
+        // Not chosen: never, so NSE doesn't add to another provider's history.
+        assert_eq!(
+            resolve(&make_equity_context("RELIANCE", Some("XNSE"))),
+            None
+        );
+
+        let mut nse = chosen(make_equity_context("RELIANCE", Some("XNSE")));
         assert_eq!(resolve(&nse).as_deref(), Some("RELIANCE|"));
         nse.identifiers.isin = Some("ine002a01018".into());
         assert_eq!(resolve(&nse).as_deref(), Some("RELIANCE|INE002A01018"));
 
         // A BSE code is not an NSE symbol: only the ISIN goes.
-        let mut bse = make_equity_context("500325", Some("XBOM"));
+        let mut bse = chosen(make_equity_context("500325", Some("XBOM")));
         assert_eq!(resolve(&bse), None);
         bse.identifiers.isin = Some("INE002A01018".into());
         assert_eq!(resolve(&bse).as_deref(), Some("|INE002A01018"));
 
         // Other exchanges never.
-        assert_eq!(resolve(&make_equity_context("AAPL", Some("XNAS"))), None);
+        assert_eq!(
+            resolve(&chosen(make_equity_context("AAPL", Some("XNAS")))),
+            None
+        );
+        // A blank exchange is no exchange.
+        let mut blank = chosen(make_equity_context("HDFC", Some("")));
+        blank.identifiers.isin = Some("INE001A01036".into());
+        assert_eq!(resolve(&blank).as_deref(), Some("HDFC|INE001A01036"));
     }
 
     #[test]

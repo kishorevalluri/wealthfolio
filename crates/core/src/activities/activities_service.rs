@@ -3599,7 +3599,8 @@ impl ActivityService {
     }
 
     /// A share of a company in the built-in merger list, delisted since: a
-    /// manual, rupee-quoted equity carrying its ISIN and its old name.
+    /// rupee-quoted equity with no exchange, carrying its ISIN and old name,
+    /// priced from NSE's daily files for the days it traded.
     fn delisted_preview(
         candidate: ImportAssetCandidate,
         merger: &crate::corporate_actions::KnownMerger,
@@ -3621,7 +3622,7 @@ impl ActivityService {
                 .to_string()
         };
         let message = format!(
-            "{symbol} merged into {} ({} shares, record date {}) and is no longer listed, so it was added as a manual asset (taxed as listed equity). The conversion is offered after the import.",
+            "{symbol} merged into {} ({} shares, record date {}) and is no longer listed, so it was added with its past NSE prices (taxed as listed equity). The conversion is offered after the import.",
             merger.new_name,
             merger.ratio_text(),
             merger.record_date().format("%d %b %Y")
@@ -3632,12 +3633,14 @@ impl ActivityService {
             name: Some(merger.old_name.to_string()),
             display_code: Some(symbol.clone()),
             is_active: true,
-            quote_mode: QuoteMode::Manual,
+            quote_mode: QuoteMode::Market,
             quote_ccy: "INR".to_string(),
             instrument_type: Some(InstrumentType::Equity),
             instrument_symbol: Some(symbol.clone()),
             instrument_exchange_mic: None,
-            provider_config: None,
+            provider_config: Some(serde_json::json!({
+                "preferred_provider": crate::quotes::constants::DATA_SOURCE_NSE_BHAVCOPY
+            })),
             provider_id: None,
             provider_symbol: None,
             notes: None,

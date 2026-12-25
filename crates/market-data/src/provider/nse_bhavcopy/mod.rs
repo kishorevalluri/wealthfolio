@@ -13,20 +13,25 @@
 //!   NSE symbol for days without an ISIN column. A split can give a share a new
 //!   ISIN with the same issuer code; the symbol bridges those days.
 //! - Day files are kept on disk (see [`default_cache_dir`]), so every asset and
-//!   every later sync reads a day from NSE once. A day without a file (holiday)
-//!   is remembered once it is a week old; today's file appears in the evening.
+//!   every later sync reads a day from NSE once. Weekends are asked for too, as
+//!   NSE holds special sessions on some (Budget day, Muhurat trading). A day NSE
+//!   answers 404 for is remembered once it is a week old; today's file appears
+//!   in the evening.
 //! - When NSE has no row for the security in a range it has files for, or
-//!   can't be reached, the registry falls back to the next provider (Yahoo).
+//!   can't be reached at all, the registry falls back to the next provider
+//!   (Yahoo). If NSE fails partway through a range, the days read so far are
+//!   returned and the next sync asks for the rest again.
 
 use std::collections::{HashMap, VecDeque};
 use std::io::{Cursor, Read};
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
-use chrono::{DateTime, Datelike, Days, FixedOffset, NaiveDate, NaiveTime, TimeZone, Utc, Weekday};
+use chrono::{DateTime, Datelike, Days, FixedOffset, NaiveDate, NaiveTime, TimeZone, Utc};
 use log::{debug, warn};
 use reqwest::{Client, StatusCode};
 use rust_decimal::Decimal;
@@ -91,7 +96,9 @@ pub fn default_cache_dir() -> Option<PathBuf> {
             .map(PathBuf::from)
             .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".cache")))
     };
-    base.map(|base| base.join("wealthfolio").join("nse-bhavcopy"))
+    // Without a home folder (Android), the system's temporary folder.
+    let base = base.unwrap_or_else(std::env::temp_dir);
+    Some(base.join("wealthfolio").join("nse-bhavcopy"))
 }
 
 // ---------------------------------------------------------------------------
@@ -132,6 +139,10 @@ fn series_rank(series: &str) -> u8 {
         _ => 9,
     }
 }
+
+/// Series of ordinary shares; other series (bonds, NCDs, rights) never stand
+/// in for a share found by symbol.
+const MAX_EQUITY_RANK: u8 = 5;
 
 fn keep_best(map: &mut HashMap<String, (u8, DayRow)>, key: String, rank: u8, row: &DayRow) {
     match map.get(&key) {
@@ -260,7 +271,10 @@ impl DayFile {
             }
         }
         let symbol = security.symbol.as_deref()?;
-        let (_, row) = self.by_symbol.get(symbol)?;
+        let (rank, row) = self.by_symbol.get(symbol)?;
+        if *rank > MAX_EQUITY_RANK {
+            return None;
+        }
         match (security.isin.as_deref(), row.isin.as_deref()) {
             (Some(wanted), Some(found)) if same_issuer(wanted, found) => Some(row),
             (Some(_), Some(_)) => None,
@@ -269,9 +283,14 @@ impl DayFile {
     }
 }
 
-/// Indian ISINs carry the issuer in characters 4 to 7 (`INE` + issuer code).
+/// The same issuer and kind of security: an Indian ISIN is `INE`, a 4-character
+/// issuer code, a 2-character security type (`01` for shares), a serial and a
+/// check digit. A split renumbers the serial only.
 fn same_issuer(a: &str, b: &str) -> bool {
-    a.len() >= 7 && b.len() >= 7 && a[..7] == b[..7]
+    match (a.as_bytes().get(..9), b.as_bytes().get(..9)) {
+        (Some(a), Some(b)) => a == b,
+        _ => false,
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -295,7 +314,7 @@ impl Security {
         let clean = |v: &str| Some(v.trim().to_ascii_uppercase()).filter(|v| !v.is_empty());
         let security = Self {
             symbol: clean(symbol),
-            isin: clean(isin),
+            isin: clean(isin).filter(|isin| crate::resolver::looks_like_isin(isin)),
         };
         (security.symbol.is_some() || security.isin.is_some()).then_some(security)
     }
@@ -358,22 +377,13 @@ fn day_urls(date: NaiveDate) -> [String; 2] {
     }
 }
 
-fn is_weekend(date: NaiveDate) -> bool {
-    matches!(date.weekday(), Weekday::Sat | Weekday::Sun)
-}
-
-/// Weekdays from `first` to `last`, latest first.
-fn weekdays_desc(first: NaiveDate, last: NaiveDate) -> impl Iterator<Item = NaiveDate> {
+/// Days from `first` to `last`, latest first.
+fn days_desc(first: NaiveDate, last: NaiveDate) -> impl Iterator<Item = NaiveDate> {
     let mut day = Some(last);
-    std::iter::from_fn(move || loop {
-        let current = day?;
-        if current < first {
-            return None;
-        }
+    std::iter::from_fn(move || {
+        let current = day.filter(|d| *d >= first)?;
         day = current.checked_sub_days(Days::new(1));
-        if !is_weekend(current) {
-            return Some(current);
-        }
+        Some(current)
     })
 }
 
@@ -392,14 +402,29 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    let tmp = path.with_extension(format!("tmp{}", std::process::id()));
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let tmp = path.with_extension(format!(
+        "tmp{}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
     std::fs::write(&tmp, bytes)?;
     std::fs::rename(&tmp, path)
 }
 
+enum Fetched {
+    Zip(Vec<u8>),
+    NotFound,
+    NotZip,
+}
+
 enum Download {
     File(Vec<u8>),
-    Missing,
+    /// NSE answered 404 for every URL: a day without trading.
+    NotFound,
+    /// A 200 that wasn't a zip (a block or maintenance page): not believed
+    /// for long, and never written to the cache.
+    Unusable,
 }
 
 /// Day files in memory, oldest use evicted first.
@@ -487,7 +512,7 @@ impl NseBhavcopyProvider {
 
     /// A day's file from memory, disk or NSE; `None` for a day without one.
     async fn day(&self, date: NaiveDate) -> Result<Option<Arc<DayFile>>, MarketDataError> {
-        if is_weekend(date) || date > india_today() || date < first_trading_day() {
+        if date > india_today() || date < first_trading_day() {
             return Ok(None);
         }
         if let Some(day) = self.memory().get(date) {
@@ -498,7 +523,8 @@ impl NseBhavcopyProvider {
             return Ok(day);
         }
 
-        // One download at a time; another task may have fetched it meanwhile.
+        // One download at a time, held until the day is cached, so a task
+        // waiting on the same day finds it instead of downloading it again.
         let mut last = self.last_download.lock().await;
         if let Some(day) = self.memory().get(date) {
             return Ok(day);
@@ -508,7 +534,6 @@ impl NseBhavcopyProvider {
         }
         let result = self.download(date).await;
         *last = Some(Instant::now());
-        drop(last);
 
         let settled = india_today()
             .checked_sub_days(Days::new(SETTLED_AFTER_DAYS))
@@ -531,7 +556,7 @@ impl NseBhavcopyProvider {
                 self.memory().put(date, file.clone());
                 Ok(file)
             }
-            Download::Missing if settled => {
+            Download::NotFound if settled => {
                 if let Some(root) = &self.cache_dir {
                     let (_, none_path) = cache_paths(root, date);
                     let _ = write_atomic(&none_path, b"");
@@ -539,7 +564,7 @@ impl NseBhavcopyProvider {
                 self.memory().put(date, None);
                 Ok(None)
             }
-            Download::Missing => {
+            Download::NotFound | Download::Unusable => {
                 self.memory().recent_missing.insert(date, Instant::now());
                 Ok(None)
             }
@@ -564,17 +589,22 @@ impl NseBhavcopyProvider {
         none_path.exists().then_some(None)
     }
 
-    /// Download a day's zip, trying both layouts' URLs. Missing when NSE has
-    /// neither (a holiday, or a file not yet published).
+    /// Download a day's zip, trying both layouts' URLs. `NotFound` when NSE
+    /// answers 404 for both (a holiday, or a file not yet published).
     async fn download(&self, date: NaiveDate) -> Result<Download, MarketDataError> {
+        let mut unusable = false;
         for url in day_urls(date) {
             let url = self.url(url);
             let mut attempt = 0;
             loop {
                 attempt += 1;
                 match self.get(&url).await {
-                    Ok(Some(bytes)) => return Ok(Download::File(bytes)),
-                    Ok(None) => break,
+                    Ok(Fetched::Zip(bytes)) => return Ok(Download::File(bytes)),
+                    Ok(Fetched::NotFound) => break,
+                    Ok(Fetched::NotZip) => {
+                        unusable = true;
+                        break;
+                    }
                     Err(e) if attempt < DOWNLOAD_ATTEMPTS => {
                         debug!("NSE bhavcopy {url} attempt {attempt} failed: {e}");
                         tokio::time::sleep(Duration::from_secs(u64::from(attempt))).await;
@@ -583,11 +613,14 @@ impl NseBhavcopyProvider {
                 }
             }
         }
-        Ok(Download::Missing)
+        Ok(if unusable {
+            Download::Unusable
+        } else {
+            Download::NotFound
+        })
     }
 
-    /// `Ok(None)` for a file NSE doesn't have.
-    async fn get(&self, url: &str) -> Result<Option<Vec<u8>>, MarketDataError> {
+    async fn get(&self, url: &str) -> Result<Fetched, MarketDataError> {
         let response = self
             .client
             .get(url)
@@ -616,14 +649,13 @@ impl NseBhavcopyProvider {
                         provider: PROVIDER_ID.to_string(),
                         message: e.to_string(),
                     })?;
-                // A missing file is sometimes served as an HTML page.
                 if bytes.starts_with(b"PK") {
-                    Ok(Some(bytes.to_vec()))
+                    Ok(Fetched::Zip(bytes.to_vec()))
                 } else {
-                    Ok(None)
+                    Ok(Fetched::NotZip)
                 }
             }
-            StatusCode::NOT_FOUND => Ok(None),
+            StatusCode::NOT_FOUND => Ok(Fetched::NotFound),
             StatusCode::TOO_MANY_REQUESTS => Err(MarketDataError::RateLimited {
                 provider: PROVIDER_ID.to_string(),
             }),
@@ -637,7 +669,10 @@ impl NseBhavcopyProvider {
     /// Quotes for the security between two days, earliest first. Empty when
     /// NSE has no files for the range yet (holidays, today before the file is
     /// out); `NoDataForRange` when it has files but none lists the security,
-    /// so another provider can try.
+    /// so another provider can try. A download failure after some quotes ends
+    /// the range there: the quotes found are returned, and the sync planner
+    /// asks for the earlier days again next time. A failure before any quote
+    /// is returned, so another provider can try.
     async fn quotes(
         &self,
         security: &Security,
@@ -649,9 +684,15 @@ impl NseBhavcopyProvider {
         let mut files = 0usize;
         // Latest first, so a security known by ISIN learns its symbol from
         // recent files before reaching older files without ISINs.
-        for date in weekdays_desc(first.max(first_trading_day()), last) {
-            let Some(file) = self.day(date).await? else {
-                continue;
+        for date in days_desc(first.max(first_trading_day()), last) {
+            let file = match self.day(date).await {
+                Ok(Some(file)) => file,
+                Ok(None) => continue,
+                Err(e) if !quotes.is_empty() => {
+                    warn!("NSE bhavcopy stopped at {date}: {e}; returning later days");
+                    break;
+                }
+                Err(e) => return Err(e),
             };
             files += 1;
             if let Some(row) = file.find(&security) {
@@ -724,7 +765,7 @@ impl MarketDataProvider for NseBhavcopyProvider {
             .checked_sub_days(Days::new(LATEST_LOOKBACK_DAYS))
             .unwrap_or(last);
         let mut files = 0usize;
-        for date in weekdays_desc(first, last) {
+        for date in days_desc(first, last) {
             let Some(file) = self.day(date).await? else {
                 continue;
             };
@@ -844,6 +885,30 @@ RELIANCE,EQ,1000,1010,990,1005,1004,998,100000,100500000,04-JAN-2010\n";
     }
 
     #[test]
+    fn a_symbol_never_stands_for_a_bond_or_another_kind_of_security() {
+        let csv = format!(
+            "{}RELIANCE,N1,1000,1000,1000,1000,1000,1000,10,10000,13-JUL-2023,1,INE002A07AB1,\n",
+            LEGACY.lines().next().unwrap().to_owned() + "\n"
+        );
+        let file = DayFile::parse(&csv).unwrap();
+        // Only the NCD trades under the symbol today: not a price for the share.
+        assert!(file
+            .find(&security(Some("RELIANCE"), Some("INE002A01018")))
+            .is_none());
+        assert!(file.find(&security(Some("RELIANCE"), None)).is_none());
+        // Same issuer, different security type.
+        assert!(!same_issuer("INE002A01018", "INE002A07AB1"));
+        assert!(same_issuer("INE002A01018", "INE002A01026"));
+        // Short or non-ASCII values don't panic.
+        assert!(!same_issuer("INE002A", "INE002A01018"));
+        assert!(!same_issuer("INE002A0é018", "INE002A01018"));
+        assert_eq!(
+            Security::parse("X|INE002A0é01"),
+            Some(security(Some("X"), None))
+        );
+    }
+
+    #[test]
     fn files_without_isins_match_by_symbol() {
         let file = DayFile::parse(NO_ISIN).unwrap();
         assert!(!file.has_isin);
@@ -897,11 +962,16 @@ RELIANCE,EQ,1000,1010,990,1005,1004,998,100000,100500000,04-JAN-2010\n";
     }
 
     #[test]
-    fn weekdays_skip_weekends_latest_first() {
-        let days: Vec<_> = weekdays_desc(date("2026-12-18"), date("2026-12-22")).collect();
+    fn days_run_latest_first_weekends_included() {
+        let days: Vec<_> = days_desc(date("2026-12-18"), date("2026-12-21")).collect();
         assert_eq!(
             days,
-            vec![date("2026-12-22"), date("2026-12-21"), date("2026-12-18")]
+            vec![
+                date("2026-12-21"),
+                date("2026-12-20"),
+                date("2026-12-19"),
+                date("2026-12-18")
+            ]
         );
     }
 
@@ -929,7 +999,9 @@ RELIANCE,EQ,1000,1010,990,1005,1004,998,100000,100500000,04-JAN-2010\n";
         cache_day(dir.path(), "2023-07-11", None);
         cache_day(dir.path(), "2023-07-12", None);
         cache_day(dir.path(), "2023-07-13", Some(LEGACY));
-        cache_day(dir.path(), "2023-07-14", None);
+        for day in ["2023-07-14", "2023-07-15", "2023-07-16"] {
+            cache_day(dir.path(), day, None);
+        }
         let provider = provider_with_cache(dir.path());
         let security = security(None, Some("INE002A01018"));
 
@@ -977,7 +1049,9 @@ RELIANCE,EQ,1000,1010,990,1005,1004,998,100000,100500000,04-JAN-2010\n";
     #[tokio::test]
     async fn a_range_of_holidays_is_empty_not_an_error() {
         let dir = tempfile::tempdir().unwrap();
-        cache_day(dir.path(), "2023-07-14", None);
+        for day in ["2023-07-14", "2023-07-15", "2023-07-16"] {
+            cache_day(dir.path(), day, None);
+        }
         let provider = provider_with_cache(dir.path());
         let quotes = provider
             .quotes(
@@ -988,6 +1062,24 @@ RELIANCE,EQ,1000,1010,990,1005,1004,998,100000,100500000,04-JAN-2010\n";
             .await
             .unwrap();
         assert!(quotes.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_failure_partway_returns_the_later_days_found() {
+        let dir = tempfile::tempdir().unwrap();
+        // Thursday is cached; Wednesday must be downloaded and can't be.
+        cache_day(dir.path(), "2023-07-13", Some(LEGACY));
+        let provider = provider_with_cache(dir.path());
+        let quotes = provider
+            .quotes(
+                &security(Some("RELIANCE"), None),
+                date("2023-07-12"),
+                date("2023-07-13"),
+            )
+            .await
+            .unwrap();
+        assert_eq!(quotes.len(), 1);
+        assert_eq!(quotes[0].timestamp.date_naive(), date("2023-07-13"));
     }
 
     #[tokio::test]

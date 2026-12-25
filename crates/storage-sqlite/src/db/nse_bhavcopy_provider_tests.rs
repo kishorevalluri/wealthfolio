@@ -98,6 +98,8 @@ fn adds_nse_first_and_moves_listed_indian_shares_off_yahoo() {
     insert_asset(&conn, "AAPL", Some("XNAS"), None, None);
     insert_asset(&conn, "WIPRO", Some("XNSE"), None, Some("[]"));
     insert_asset(&conn, "HDFC", None, Some("INE001A01036"), None);
+    // A position closed long ago is no longer synced: it keeps Yahoo.
+    insert_asset(&conn, "SOLD", Some("XNSE"), None, None);
 
     for (id, source) in [
         ("RELIANCE", "YAHOO"),
@@ -105,6 +107,7 @@ fn adds_nse_first_and_moves_listed_indian_shares_off_yahoo() {
         ("TCS", "YAHOO"),
         ("532540", "YAHOO"),
         ("INFY", "YAHOO"),
+        ("SOLD", "YAHOO"),
     ] {
         conn.execute(
             "INSERT INTO quotes (id, asset_id, day, source, close, currency, created_at, timestamp)
@@ -113,6 +116,12 @@ fn adds_nse_first_and_moves_listed_indian_shares_off_yahoo() {
         )
         .unwrap();
     }
+    conn.execute(
+        "INSERT INTO quote_sync_state (asset_id, data_source, position_closed_date)
+         VALUES ('SOLD', 'YAHOO', '2025-01-10')",
+        [],
+    )
+    .unwrap();
     for (id, source) in [("RELIANCE", "YAHOO"), ("INFY", "CUSTOM_SCRAPER")] {
         conn.execute(
             "INSERT INTO quote_sync_state (asset_id, data_source, error_count, last_error)
@@ -135,7 +144,7 @@ fn adds_nse_first_and_moves_listed_indian_shares_off_yahoo() {
         )
         .unwrap();
     assert_eq!(kept_override, "TCS.NS");
-    for id in ["532540", "AAPL", "WIPRO", "HDFC"] {
+    for id in ["532540", "AAPL", "WIPRO", "HDFC", "SOLD"] {
         assert_eq!(provider(&conn, id), None, "{id}");
     }
     assert_eq!(provider(&conn, "INFY").as_deref(), Some("CUSTOM_SCRAPER"));
@@ -145,6 +154,15 @@ fn adds_nse_first_and_moves_listed_indian_shares_off_yahoo() {
     assert!(quote_sources(&conn, "TCS").is_empty());
     assert_eq!(quote_sources(&conn, "532540"), vec!["YAHOO"]);
     assert_eq!(quote_sources(&conn, "INFY"), vec!["YAHOO"]);
+    assert_eq!(quote_sources(&conn, "SOLD"), vec!["YAHOO"]);
+    let backed_up: Vec<String> = conn
+        .prepare("SELECT asset_id FROM quotes_yahoo_before_nse ORDER BY asset_id")
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    assert_eq!(backed_up, vec!["RELIANCE", "TCS"]);
 
     assert_eq!(data_source(&conn, "RELIANCE"), "");
     assert_eq!(data_source(&conn, "INFY"), "CUSTOM_SCRAPER");
@@ -166,4 +184,47 @@ fn adds_nse_first_and_moves_listed_indian_shares_off_yahoo() {
     .unwrap();
     conn.execute_batch(UP).unwrap();
     assert_eq!(quote_sources(&conn, "TCS"), vec!["YAHOO"]);
+}
+
+#[test]
+fn prices_delisted_manual_shares_from_nse_but_keeps_hand_priced_ones_manual() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("nse-delisted.db");
+    DbAccess::plaintext(path.to_str().unwrap())
+        .run_migrations()
+        .unwrap();
+    let conn = Connection::open(path).unwrap();
+    let manual = |id: &str, isin: Option<&str>, ccy: &str| {
+        insert_asset(&conn, id, None, isin, None);
+        conn.execute(
+            "UPDATE assets SET quote_mode = 'MANUAL', quote_ccy = ?2 WHERE id = ?1",
+            rusqlite::params![id, ccy],
+        )
+        .unwrap();
+    };
+    manual("HDFC", Some("INE001A01036"), "INR");
+    manual("PREIPO", Some("INE999X01011"), "INR");
+    manual("NOISIN", None, "INR");
+    manual("USDCO", Some("INE043D01016"), "USD");
+    conn.execute(
+        "INSERT INTO quotes (id, asset_id, day, source, close, currency, created_at, timestamp)
+         VALUES ('m1', 'PREIPO', '2026-12-01', 'MANUAL', '50', 'INR', '2026-12-01', '2026-12-01')",
+        [],
+    )
+    .unwrap();
+
+    conn.execute_batch(UP).unwrap();
+
+    let mode = |id: &str| -> String {
+        conn.query_row("SELECT quote_mode FROM assets WHERE id = ?1", [id], |r| {
+            r.get(0)
+        })
+        .unwrap()
+    };
+    assert_eq!(mode("HDFC"), "MARKET");
+    assert_eq!(provider(&conn, "HDFC").as_deref(), Some("NSE_BHAVCOPY"));
+    for id in ["PREIPO", "NOISIN", "USDCO"] {
+        assert_eq!(mode(id), "MANUAL", "{id}");
+        assert_eq!(provider(&conn, id), None, "{id}");
+    }
 }
