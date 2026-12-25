@@ -26,6 +26,7 @@ import { AccountsSummary } from "./accounts-summary";
 import Balance from "./balance";
 import SavingGoals from "./goals";
 import TopHoldings from "./top-holdings";
+import { GettingStartedCard } from "./getting-started-card";
 import { useDashboardPeriod } from "./use-dashboard-period";
 
 function getDashboardChartMinDomainSpanRatio(period: UITimePeriod | null): number {
@@ -298,6 +299,7 @@ export function DashboardContent({
               />
             </div>
             <div className="space-y-6">
+              <GettingStartedCard />
               <TopHoldings
                 holdings={holdings}
                 isLoading={isHoldingsLoading}

@@ -42,13 +42,15 @@ import React, { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useNavigate } from "react-router-dom";
 import { useAccounts } from "@/hooks/use-accounts";
+import { useHealthStatus } from "@/hooks/use-health";
 import type { Account } from "@/lib/types";
 import { AisReconciliationCard } from "./components/ais-reconciliation-card";
 import { DualRegimeOptimizer } from "./components/dual-regime-optimizer";
 import { HarvestCard } from "./components/harvest-card";
 import { SalesWorkingsTable } from "./components/sales-workings-table";
 import { TaxWalkCard } from "./components/tax-walk-card";
-import { parseSpecialRateGains, sectionNumber } from "./indian-income-tax";
+import { translateIssueText } from "../health/translate-issue";
+import { parseSpecialRateGains, sectionNumber, sectionRef } from "./indian-income-tax";
 
 // ── Financial Year Selector ────────────────────────────────────────────────────
 
@@ -133,11 +135,12 @@ function Sec112ACard({ summary }: { summary: IndianTaxYearSummary }) {
       <CardHeader className="pb-2">
         <div className="flex items-center justify-between">
           <CardTitle className="text-sm font-medium">
-            Section {sectionNumber("112A", summary.fyStartYear)} — LTCG & Tax Harvesting
+            Long-term share gains and the yearly exemption,{" "}
+            {sectionRef("112A", summary.fyStartYear)}
           </CardTitle>
           <Badge variant={used > limit ? "destructive" : "outline"} className="text-2xs">
             {used >= limit
-              ? "Exemption Exhausted"
+              ? "Exemption used up"
               : `₹${Math.round(remainingExemption).toLocaleString("en-IN")} buffer left`}
           </Badge>
         </div>
@@ -145,7 +148,7 @@ function Sec112ACard({ summary }: { summary: IndianTaxYearSummary }) {
       <CardContent className="space-y-4">
         <div className="space-y-1.5">
           <div className="flex justify-between text-xs">
-            <span className="text-muted-foreground">Exemption Threshold Used ({limitLabel})</span>
+            <span className="text-muted-foreground">Yearly exemption used ({limitLabel})</span>
             <span className="font-medium">{percentUsed}%</span>
           </div>
           <Progress value={percentUsed} className="h-2" />
@@ -154,18 +157,18 @@ function Sec112ACard({ summary }: { summary: IndianTaxYearSummary }) {
         <div className="space-y-2 text-sm">
           <div className="flex justify-between">
             <span className="text-muted-foreground">
-              Gross LTCG (Sec {sectionNumber("112A", summary.fyStartYear)})
+              Long-term share gains before set-off ({sectionRef("112A", summary.fyStartYear)})
             </span>
             <AmountDisplay value={gross} currency="INR" isHidden={false} />
           </div>
           <div className="flex justify-between">
-            <span className="text-muted-foreground">Exemption Applied</span>
+            <span className="text-muted-foreground">Exemption used</span>
             <span className="text-success">
               − <AmountDisplay value={exemption} currency="INR" isHidden={false} />
             </span>
           </div>
           <div className="flex justify-between border-t pt-2 font-medium">
-            <span>Taxable LTCG (after set-off)</span>
+            <span>Taxable long-term share gains, after set-off</span>
             <AmountDisplay value={taxable} currency="INR" isHidden={false} />
           </div>
         </div>
@@ -374,6 +377,65 @@ function FillFmvButton() {
       {mutation.isPending && <Icons.Loader className="me-2 h-3.5 w-3.5 animate-spin" />}
       Fill missing 31 Jan 2018 values from price history
     </Button>
+  );
+}
+
+// ── Needs your attention ─────────────────────────────────────────────────────
+
+/**
+ * Everything to check in one place: the tax summary's warnings, missing
+ * 31 Jan 2018 values (with the fill button), and the data problems the
+ * health check found (missing prices, sales with no matching purchase…).
+ */
+function NeedsAttentionCard({ summary }: { summary: IndianTaxYearSummary }) {
+  const { t } = useTranslation();
+  const { data: health } = useHealthStatus();
+  const issues = (health?.issues ?? []).filter((i) => i.severity !== "INFO");
+  const missingFmv = summary.calculations.some(needsFmv2018);
+  if (summary.warnings.length === 0 && issues.length === 0 && !missingFmv) return null;
+  return (
+    <Card className="border-warning-subtle-border bg-warning-subtle">
+      <CardHeader className="pb-2">
+        <CardTitle className="flex items-center gap-2 text-sm font-medium">
+          <Icons.AlertTriangle className="text-warning h-4 w-4" />
+          Needs your attention
+        </CardTitle>
+      </CardHeader>
+      <CardContent className="space-y-3">
+        {summary.warnings.length > 0 && (
+          <ul className="list-disc space-y-1 ps-5 text-sm">
+            {summary.warnings.map((w, i) => (
+              <li key={i}>{w}</li>
+            ))}
+          </ul>
+        )}
+        {missingFmv && (
+          <div className="space-y-1">
+            <FillFmvButton />
+            <p className="text-muted-foreground text-xs">
+              Uses the highest price that day for shares and the NAV for funds, from the prices
+              already stored. Values you set are never changed.
+            </p>
+          </div>
+        )}
+        {issues.length > 0 && (
+          <p className="text-sm">
+            {issues.length === 1
+              ? "1 data problem was found"
+              : `${issues.length} data problems were found`}{" "}
+            (
+            {issues
+              .slice(0, 3)
+              .map((i) => translateIssueText(t, i, "title"))
+              .join("; ")}
+            {issues.length > 3 ? "…" : ""}). Wrong prices or missing purchases change your gains.{" "}
+            <Link to="/health" className="underline">
+              Review them
+            </Link>
+          </p>
+        )}
+      </CardContent>
+    </Card>
   );
 }
 
@@ -677,6 +739,7 @@ export default function TaxPage() {
     return wrap(
       <div className="space-y-6">
         <HoldingsModeNotice accounts={holdingsAccounts} />
+        <NeedsAttentionCard summary={summary} />
         <EmptyPlaceholder
           className="mx-auto flex max-w-xl items-center justify-center pt-8 pb-4"
           icon={<Icons.FileText className="h-10 w-10" />}
@@ -720,9 +783,9 @@ export default function TaxPage() {
       {/* Summary cards */}
       <div className="grid gap-4 md:grid-cols-4">
         <MetricCard
-          title="Total STCG"
+          title="Short-term gains"
           value={summary.stcgTotal}
-          subtitle="Short-Term Capital Gains"
+          subtitle={`Held up to 12 months for shares (${sectionRef("111A", summary.fyStartYear)} and slab rate), before set-off`}
           icon={<Icons.TrendingUp className="text-muted-foreground h-4 w-4" />}
           accent={
             stcgTotal >= 0
@@ -731,9 +794,9 @@ export default function TaxPage() {
           }
         />
         <MetricCard
-          title="Total LTCG"
+          title="Long-term gains"
           value={summary.ltcgTotal}
-          subtitle="Long-Term Capital Gains"
+          subtitle={`Held longer (${sectionRef("112A", summary.fyStartYear)} and ${sectionRef("112", summary.fyStartYear)}), before set-off`}
           icon={<Icons.TrendingUp className="text-muted-foreground h-4 w-4" />}
           accent={
             ltcgTotal >= 0
@@ -742,14 +805,14 @@ export default function TaxPage() {
           }
         />
         <MetricCard
-          title="Est. STCG Tax"
+          title="Tax on short-term gains"
           value={summary.estimatedStcgTax}
-          subtitle="Estimated tax on STCG"
+          subtitle={`${sectionRef("111A", summary.fyStartYear)}, after set-off, before cess`}
           icon={<Icons.Receipt className="text-muted-foreground h-4 w-4" />}
           accent={estStcgTax > 0 ? "border-warning-subtle-border bg-warning-subtle" : undefined}
         />
         <MetricCard
-          title="Est. LTCG Tax"
+          title="Tax on long-term gains"
           value={summary.estimatedLtcgTax}
           subtitle={`After set-off and exemption. Total with 4% cess: ₹${Math.round(
             parseFloat(summary.estimatedTotalTax) || 0,
@@ -759,32 +822,7 @@ export default function TaxPage() {
         />
       </div>
 
-      {summary.warnings.length > 0 && (
-        <Card className="border-warning-subtle-border bg-warning-subtle">
-          <CardHeader className="pb-2">
-            <CardTitle className="flex items-center gap-2 text-sm font-medium">
-              <Icons.AlertTriangle className="text-warning h-4 w-4" />
-              Check before filing
-            </CardTitle>
-          </CardHeader>
-          <CardContent>
-            <ul className="list-disc space-y-1 ps-5 text-sm">
-              {summary.warnings.map((w, i) => (
-                <li key={i}>{w}</li>
-              ))}
-            </ul>
-            {summary.calculations.some(needsFmv2018) && (
-              <div className="mt-3 space-y-1">
-                <FillFmvButton />
-                <p className="text-muted-foreground text-xs">
-                  Uses the highest price that day for shares and the NAV for funds, from the prices
-                  already stored. Values you set are never changed.
-                </p>
-              </div>
-            )}
-          </CardContent>
-        </Card>
-      )}
+      <NeedsAttentionCard summary={summary} />
 
       {/* Detail cards */}
       <TaxWalkCard summary={summary} />

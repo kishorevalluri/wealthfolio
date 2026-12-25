@@ -138,6 +138,10 @@ vi.mock("./goals", () => ({
   default: () => <div>saving-goals</div>,
 }));
 
+vi.mock("./getting-started-card", () => ({
+  GettingStartedCard: () => null,
+}));
+
 vi.mock("./top-holdings", () => ({
   default: () => <div>top-holdings</div>,
 }));
