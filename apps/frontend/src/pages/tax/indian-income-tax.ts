@@ -106,6 +106,7 @@ const WORKINGS_SECTIONS_2025: Record<string, string> = {
   "112A": "198",
   "70": "108",
   "74": "111",
+  "87A": "156",
 };
 
 /**

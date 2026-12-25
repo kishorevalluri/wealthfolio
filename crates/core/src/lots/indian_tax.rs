@@ -433,6 +433,39 @@ pub struct IndianCapitalGainCalculation {
     pub workings: IndianGainWorkings,
 }
 
+/// One line of the year's walk from gains to tax: every gain taxed the same
+/// way (one section at one rate), and what each set-off step took from it.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IndianTaxWalkRow {
+    pub section: Option<IndianTaxSection>,
+    pub long_term: bool,
+    /// Special rate, or 0 for slab rate.
+    pub rate: Decimal,
+    /// The rate in force before 23 Jul 2024 (or, for Section 112, 20% with indexation).
+    pub before_budget_2024: bool,
+    /// Sum of the gains of this type
+    pub gains: Decimal,
+    /// Sum of the losses of this type (a positive amount), netted first
+    pub losses: Decimal,
+    /// Loss left after netting, passed on to other types (Section 70)
+    pub loss_passed_on: Decimal,
+    /// This year's short-term losses of other types set off here (Section 70)
+    pub st_loss_set_off: Decimal,
+    /// This year's long-term losses of other types set off here (Section 70)
+    pub lt_loss_set_off: Decimal,
+    /// Earlier years' short-term losses set off here (Section 74)
+    pub bf_st_loss_set_off: Decimal,
+    /// Earlier years' long-term losses set off here (Section 74)
+    pub bf_lt_loss_set_off: Decimal,
+    /// Section 112A yearly exemption used here
+    pub exemption: Decimal,
+    /// What is left to tax
+    pub taxable: Decimal,
+    /// Tax at the special rate, before cess (0 for slab rate)
+    pub tax: Decimal,
+}
+
 /// Gains taxed at one special rate, after loss set-off and the Section 112A
 /// exemption. Used for surcharge and the basic exemption adjustment, which
 /// depend on the person's other income.
@@ -572,6 +605,10 @@ pub struct IndianTaxYearSummary {
     /// Special-rate gains by section and rate, after set-off and exemption.
     /// Only rates with a positive amount are listed.
     pub special_rate_gains: Vec<IndianSpecialRateGain>,
+    /// The year's walk from gains to tax, one row per section and rate, in
+    /// the order the set-off works through them
+    #[serde(default)]
+    pub tax_walk: Vec<IndianTaxWalkRow>,
     /// Things the person should check before filing
     pub warnings: Vec<String>,
     /// ClearTax workbooks the year needs (5,000 rows per sheet per file)
@@ -628,8 +665,14 @@ fn bucket_for(section: IndianTaxSection, disposal_date: NaiveDate) -> Option<Buc
     }
 }
 
-/// Uses `loss` against the positive buckets in `order`, returning what is left.
-fn absorb(loss: Decimal, order: &[Bucket], nets: &mut HashMap<Bucket, Decimal>) -> Decimal {
+/// Uses `loss` against the positive buckets in `order`, returning what is
+/// left and adding what each bucket took to `taken`.
+fn absorb(
+    loss: Decimal,
+    order: &[Bucket],
+    nets: &mut HashMap<Bucket, Decimal>,
+    taken: &mut HashMap<Bucket, Decimal>,
+) -> Decimal {
     let mut left = loss;
     for bucket in order {
         if left <= Decimal::ZERO {
@@ -640,9 +683,25 @@ fn absorb(loss: Decimal, order: &[Bucket], nets: &mut HashMap<Bucket, Decimal>) 
             let used = left.min(*gain);
             *gain -= used;
             left -= used;
+            *taken.entry(*bucket).or_insert(Decimal::ZERO) += used;
         }
     }
     left
+}
+
+/// Section, rate, term and pre-budget flag of a bucket, for the walk.
+fn bucket_facts(bucket: Bucket) -> (Option<IndianTaxSection>, Decimal, bool, bool) {
+    use IndianTaxSection::*;
+    match bucket {
+        Bucket::Stcg111aPre => (Some(Sec111a), Decimal::new(15, 2), false, true),
+        Bucket::Stcg111aPost => (Some(Sec111a), Decimal::new(20, 2), false, false),
+        Bucket::StcgSlab => (None, Decimal::ZERO, false, false),
+        Bucket::Ltcg112aPre => (Some(Sec112a), Decimal::new(10, 2), true, true),
+        Bucket::Ltcg112aPost => (Some(Sec112a), Decimal::new(125, 3), true, false),
+        Bucket::Ltcg112Pre => (Some(Sec112), Decimal::new(20, 2), true, true),
+        Bucket::Ltcg112PreProviso => (Some(Sec112), Decimal::new(10, 2), true, true),
+        Bucket::Ltcg112Post => (Some(Sec112), Decimal::new(125, 3), true, false),
+    }
 }
 
 fn parse_date(value: &str) -> Option<NaiveDate> {
@@ -686,6 +745,8 @@ pub fn calculate_indian_capital_gains(
         ..Default::default()
     };
     let mut nets: HashMap<Bucket, Decimal> = HashMap::new();
+    let mut bucket_gains: HashMap<Bucket, Decimal> = HashMap::new();
+    let mut bucket_losses: HashMap<Bucket, Decimal> = HashMap::new();
     let mut missing_open_dates = 0usize;
     let mut non_fifo = false;
     let mut missing_fmv: std::collections::BTreeSet<String> = Default::default();
@@ -877,6 +938,12 @@ pub fn calculate_indian_capital_gains(
         }
         if let Some(bucket) = bucket {
             *nets.entry(bucket).or_insert(Decimal::ZERO) += gross_gain;
+            let side = if gross_gain >= Decimal::ZERO {
+                &mut bucket_gains
+            } else {
+                &mut bucket_losses
+            };
+            *side.entry(bucket).or_insert(Decimal::ZERO) += gross_gain.abs();
         }
 
         summary.calculations.push(IndianCapitalGainCalculation {
@@ -937,8 +1004,10 @@ pub fn calculate_indian_capital_gains(
     // against short-term gains and whatever long-term gain is left.
     let mut stcl = Decimal::ZERO;
     let mut ltcl = Decimal::ZERO;
+    let mut passed_on: HashMap<Bucket, Decimal> = HashMap::new();
     for (bucket, value) in nets.iter_mut() {
         if *value < Decimal::ZERO {
+            passed_on.insert(*bucket, -*value);
             if ST_ORDER.contains(bucket) {
                 stcl += -*value;
             } else {
@@ -947,17 +1016,21 @@ pub fn calculate_indian_capital_gains(
             *value = Decimal::ZERO;
         }
     }
-    let ltcl_left = absorb(ltcl, &LT_ORDER, &mut nets);
-    let stcl_after_st = absorb(stcl, &ST_ORDER, &mut nets);
-    let stcl_left = absorb(stcl_after_st, &LT_ORDER, &mut nets);
+    let mut lt_taken = HashMap::new();
+    let mut st_taken = HashMap::new();
+    let mut bf_lt_taken = HashMap::new();
+    let mut bf_st_taken = HashMap::new();
+    let ltcl_left = absorb(ltcl, &LT_ORDER, &mut nets, &mut lt_taken);
+    let stcl_after_st = absorb(stcl, &ST_ORDER, &mut nets, &mut st_taken);
+    let stcl_left = absorb(stcl_after_st, &LT_ORDER, &mut nets, &mut st_taken);
 
     // ── Section 74: earlier years' losses, after this year's own set-off ──
     // The same rules: long-term loss only against long-term gains.
     let bf_ltcl = brought_forward.ltcl.max(Decimal::ZERO);
     let bf_stcl = brought_forward.stcl.max(Decimal::ZERO);
-    let bf_ltcl_left = absorb(bf_ltcl, &LT_ORDER, &mut nets);
-    let bf_stcl_after_st = absorb(bf_stcl, &ST_ORDER, &mut nets);
-    let bf_stcl_left = absorb(bf_stcl_after_st, &LT_ORDER, &mut nets);
+    let bf_ltcl_left = absorb(bf_ltcl, &LT_ORDER, &mut nets, &mut bf_lt_taken);
+    let bf_stcl_after_st = absorb(bf_stcl, &ST_ORDER, &mut nets, &mut bf_st_taken);
+    let bf_stcl_left = absorb(bf_stcl_after_st, &LT_ORDER, &mut nets, &mut bf_st_taken);
     summary.stcl_brought_forward = bf_stcl;
     summary.ltcl_brought_forward = bf_ltcl;
     summary.stcl_brought_forward_set_off = bf_stcl - bf_stcl_left;
@@ -970,10 +1043,15 @@ pub fn calculate_indian_capital_gains(
     let mut ltcg_112a_pre = get(&nets, Bucket::Ltcg112aPre);
     let exemption_limit = sec_112a_exemption_for_fy(fy_start_year);
     let mut exemption_left = exemption_limit;
-    for pool in [&mut ltcg_112a_post, &mut ltcg_112a_pre] {
+    let mut exemption_by_bucket = HashMap::new();
+    for (bucket, pool) in [
+        (Bucket::Ltcg112aPost, &mut ltcg_112a_post),
+        (Bucket::Ltcg112aPre, &mut ltcg_112a_pre),
+    ] {
         let used = exemption_left.min(*pool);
         *pool -= used;
         exemption_left -= used;
+        exemption_by_bucket.insert(bucket, used);
     }
     summary.sec_112a_exemption_applied = exemption_limit - exemption_left;
     summary.sec_112a_ltcg_taxable = ltcg_112a_post + ltcg_112a_pre;
@@ -1021,6 +1099,39 @@ pub fn calculate_indian_capital_gains(
         amount,
     })
     .collect();
+    // ── The walk, short-term first, each in set-off order ──
+    let amount = |m: &HashMap<Bucket, Decimal>, b: Bucket| m.get(&b).copied().unwrap_or_default();
+    for bucket in ST_ORDER.iter().chain(LT_ORDER.iter()).copied() {
+        let gains = amount(&bucket_gains, bucket);
+        let losses = amount(&bucket_losses, bucket);
+        if gains.is_zero() && losses.is_zero() {
+            continue;
+        }
+        let (section, rate, long_term, before_budget_2024) = bucket_facts(bucket);
+        let exemption = amount(&exemption_by_bucket, bucket);
+        let taxable = match bucket {
+            Bucket::Ltcg112aPost => ltcg_112a_post,
+            Bucket::Ltcg112aPre => ltcg_112a_pre,
+            _ => get(&nets, bucket),
+        };
+        summary.tax_walk.push(IndianTaxWalkRow {
+            section,
+            long_term,
+            rate,
+            before_budget_2024,
+            gains,
+            losses,
+            loss_passed_on: amount(&passed_on, bucket),
+            st_loss_set_off: amount(&st_taken, bucket),
+            lt_loss_set_off: amount(&lt_taken, bucket),
+            bf_st_loss_set_off: amount(&bf_st_taken, bucket),
+            bf_lt_loss_set_off: amount(&bf_lt_taken, bucket),
+            exemption,
+            taxable,
+            tax: taxable * rate,
+        });
+    }
+
     let special_tax = summary.estimated_stcg_tax + summary.estimated_ltcg_tax;
     summary.health_education_cess = special_tax * Decimal::new(4, 2);
     summary.estimated_total_tax = special_tax + summary.health_education_cess;
@@ -1992,6 +2103,72 @@ mod tests {
         assert_eq!(summary.stcl_carried_forward, dec!(50000));
         assert_eq!(summary.estimated_stcg_tax, dec!(0));
         assert_eq!(summary.sec_112a_ltcg_taxable, dec!(0));
+    }
+
+    #[test]
+    fn the_tax_walk_shows_each_set_off_step() {
+        // ST: gain 50k and loss 80k (net loss 30k passed on). LT 112A: gains
+        // 2,00,000 and a 10k loss. Brought forward LTCL 20k.
+        let sales = [
+            sale(
+                "a",
+                EquityListed,
+                date(2025, 5, 1),
+                date(2025, 8, 1),
+                dec!(100000),
+                dec!(150000),
+            ),
+            sale(
+                "b",
+                EquityListed,
+                date(2025, 5, 1),
+                date(2025, 9, 1),
+                dec!(100000),
+                dec!(20000),
+            ),
+            sale(
+                "c",
+                EquityListed,
+                date(2022, 5, 1),
+                date(2025, 8, 1),
+                dec!(100000),
+                dec!(300000),
+            ),
+            sale(
+                "d",
+                EquityListed,
+                date(2022, 5, 1),
+                date(2025, 8, 1),
+                dec!(50000),
+                dec!(40000),
+            ),
+        ];
+        let summary = run_with(
+            &sales,
+            &HashMap::new(),
+            IndianLossesBroughtForward {
+                stcl: dec!(0),
+                ltcl: dec!(20000),
+            },
+            2025,
+        );
+        assert_eq!(summary.tax_walk.len(), 2);
+        let st = &summary.tax_walk[0];
+        assert_eq!(st.section, Some(IndianTaxSection::Sec111a));
+        assert_eq!((st.gains, st.losses), (dec!(50000), dec!(80000)));
+        assert_eq!(st.loss_passed_on, dec!(30000));
+        assert_eq!(st.taxable, dec!(0));
+        let lt = &summary.tax_walk[1];
+        assert_eq!(lt.section, Some(IndianTaxSection::Sec112a));
+        assert!(lt.long_term);
+        assert_eq!((lt.gains, lt.losses), (dec!(200000), dec!(10000)));
+        assert_eq!(lt.st_loss_set_off, dec!(30000));
+        assert_eq!(lt.bf_lt_loss_set_off, dec!(20000));
+        assert_eq!(lt.exemption, dec!(125000));
+        // 2,00,000 − 10,000 − 30,000 − 20,000 − 1,25,000
+        assert_eq!(lt.taxable, dec!(15000));
+        assert_eq!(lt.tax, dec!(1875));
+        assert_eq!(summary.sec_112a_ltcg_taxable, lt.taxable);
     }
 
     #[test]
