@@ -13,7 +13,7 @@
 //! actions check uses it to propose the conversion into the new company's
 //! shares.
 
-use chrono::NaiveDate;
+use chrono::{Datelike, NaiveDate};
 use rust_decimal::Decimal;
 
 /// One company merged into another: `new_shares` of the new company for every
@@ -38,6 +38,22 @@ impl KnownMerger {
     pub fn record_date(&self) -> NaiveDate {
         let (y, m, d) = self.record;
         NaiveDate::from_ymd_opt(y, m, d).expect("hard-coded record date is valid")
+    }
+
+    /// The ex-date: the record date under T+1 settlement (fully in place from
+    /// 27 Jan 2023), the trading day before it under T+2. A share bought on
+    /// the ex-date or later doesn't take part.
+    pub fn ex_date(&self) -> NaiveDate {
+        let record = self.record_date();
+        let t_plus_one = NaiveDate::from_ymd_opt(2023, 1, 27).expect("valid date");
+        if record >= t_plus_one {
+            return record;
+        }
+        let mut ex = record - chrono::Duration::days(1);
+        while matches!(ex.weekday(), chrono::Weekday::Sat | chrono::Weekday::Sun) {
+            ex -= chrono::Duration::days(1);
+        }
+        ex
     }
 
     /// Shares of the new company for every share of the old one.
@@ -296,6 +312,11 @@ mod tests {
             m.record_date(),
             NaiveDate::from_ymd_opt(2023, 7, 13).unwrap()
         );
+        // T+1: the ex-date is the record date.
+        assert_eq!(m.ex_date(), m.record_date());
+        // T+2 (GSK Consumer, record date Friday 17 Apr 2020): the day before.
+        let gsk = merger_for(Some("INE264A01014"), None).unwrap();
+        assert_eq!(gsk.ex_date(), NaiveDate::from_ymd_opt(2020, 4, 16).unwrap());
         assert_eq!(merger_for(None, Some("HDFC.NS")), Some(m));
         assert_eq!(merger_for(None, Some("INE001A01036")), Some(m));
         // An ISIN decides: HDFC Bank's ISIN with the symbol HDFC is not HDFC Ltd.

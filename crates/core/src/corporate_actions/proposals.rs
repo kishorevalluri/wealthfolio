@@ -405,9 +405,12 @@ pub fn propose_corporate_actions(
                     continue;
                 }
                 // The built-in list proposes the merger itself, with its terms.
+                // Only when the list handles it: shares held on its ex-date.
                 if kind == ActionKind::NeedsReview
-                    && known_merger_of(asset)
-                        .is_some_and(|m| (m.record_date() - action.ex_date).num_days().abs() <= 90)
+                    && known_merger_of(asset).is_some_and(|m| {
+                        (m.record_date() - action.ex_date).num_days().abs() <= 90
+                            && held_before(list, m.ex_date()) > Decimal::ZERO
+                    })
                 {
                     continue;
                 }
@@ -548,26 +551,37 @@ pub fn propose_known_mergers(
         if record_date > today {
             continue;
         }
-        // Shares bought on the record date settle after it.
-        let held = held_before(&list, record_date);
+        let ex_date = merger.ex_date();
+        let held = held_before(&list, ex_date);
         if held <= Decimal::ZERO {
             continue;
         }
-        // Recorded already: a conversion out of the old share around the
-        // record date, or the shares leaving it some other way (a transfer or
-        // a sale entered for the merger) from the record date on. The old
-        // share no longer trades then, so nothing else moves it.
-        let converted = list.iter().any(|a| {
-            let offset = (day(a) - record_date).num_days();
-            let ty = effective_activity_type(&a.activity_type, a.activity_type_override.as_deref());
-            let conversion_out =
-                ty == ACTIVITY_TYPE_ADJUSTMENT && subtype(a) == ACTIVITY_SUBTYPE_CONVERSION_OUT;
-            let other_outflow = ty == ACTIVITY_TYPE_SELL || ty == ACTIVITY_TYPE_TRANSFER_OUT;
-            (conversion_out
-                && (-MERGER_RECORDED_BEFORE_DAYS..=MERGER_RECORDED_AFTER_DAYS).contains(&offset))
-                || (other_outflow && (0..=MERGER_RECORDED_AFTER_DAYS).contains(&offset))
+        // Recorded already when the shares held have left the old share from
+        // the ex-date on: by a conversion out or a transfer or sale entered
+        // for the merger. The old share no longer trades then, so nothing
+        // else moves it; a small sale alone (such as the cash for a fraction)
+        // is not the merger. A conversion dated up to 15 days early already
+        // lowered `held`, so it counts by itself.
+        let is_conversion_out = |a: &&Activity| {
+            effective_activity_type(&a.activity_type, a.activity_type_override.as_deref())
+                == ACTIVITY_TYPE_ADJUSTMENT
+                && subtype(a) == ACTIVITY_SUBTYPE_CONVERSION_OUT
+        };
+        let offset = |a: &&Activity| (day(a) - ex_date).num_days();
+        let early_conversion = list.iter().any(|a| {
+            is_conversion_out(a) && (-MERGER_RECORDED_BEFORE_DAYS..0).contains(&offset(a))
         });
-        if converted {
+        let moved_out: Decimal = list
+            .iter()
+            .filter(|a| (0..=MERGER_RECORDED_AFTER_DAYS).contains(&offset(a)))
+            .filter(|a| {
+                let ty =
+                    effective_activity_type(&a.activity_type, a.activity_type_override.as_deref());
+                is_conversion_out(a) || ty == ACTIVITY_TYPE_SELL || ty == ACTIVITY_TYPE_TRANSFER_OUT
+            })
+            .map(|a| a.quantity.unwrap_or_default().abs())
+            .sum();
+        if early_conversion || moved_out >= held {
             recorded += 1;
             continue;
         }

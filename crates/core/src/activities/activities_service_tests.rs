@@ -10543,6 +10543,42 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
+    async fn test_preview_import_assets_keeps_using_an_existing_asset_under_the_old_symbol() {
+        let asset_service = Arc::new(MockAssetService::new());
+        asset_service.add_asset(create_test_asset_with_instrument(
+            "cadila",
+            "CADILAHC",
+            Some("XNSE"),
+            Some(InstrumentType::Equity),
+            "INR",
+        ));
+        let activity_service = indian_activity_service(asset_service.clone());
+        let preview = activity_service
+            .preview_import_assets(vec![indian_candidate("cadila", "CADILAHC", None)])
+            .await
+            .expect("preview should succeed");
+        let batches = asset_service
+            .resolve_import_asset_input_batches
+            .lock()
+            .unwrap();
+        assert_eq!(batches[0][0].source_symbol, "CADILAHC");
+        assert_eq!(preview[0].asset_id.as_deref(), Some("cadila"));
+    }
+
+    #[tokio::test]
+    async fn test_preview_import_assets_trusts_the_rows_own_currency_over_a_rupee_account() {
+        let asset_service = Arc::new(MockAssetService::new());
+        let activity_service = indian_activity_service(asset_service.clone());
+        let mut usd_row = indian_candidate("usd-row", "IDFC", None);
+        usd_row.currency = Some("USD".to_string());
+        let preview = activity_service
+            .preview_import_assets(vec![usd_row])
+            .await
+            .expect("preview should succeed");
+        assert_ne!(preview[0].resolution_source, "delisted_manual");
+    }
+
+    #[tokio::test]
     async fn test_check_import_uses_mic_currency_as_quote_ccy_fallback() {
         let account_service = Arc::new(MockAccountService::new());
         let asset_service = Arc::new(MockAssetService::new());

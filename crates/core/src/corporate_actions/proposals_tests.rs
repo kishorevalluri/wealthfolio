@@ -549,3 +549,33 @@ fn a_holding_worth_less_than_one_new_share_is_flagged_for_review() {
     assert_eq!(proposals[0].to_quantity, None);
     assert_eq!(proposals[0].cash_fraction, Some(dec!(0.9)));
 }
+
+#[test]
+fn a_small_sale_after_the_record_date_is_not_the_merger() {
+    // 0.2 of a share sold for cash is not the 15 shares converting.
+    let hdfc = with_isin(asset("hdfc", "HDFC"), "INE001A01036");
+    let activities = vec![
+        act("z", "hdfc", "BUY", "2022-03-01", "15", "2000"),
+        act("z", "hdfc", "SELL", "2023-08-01", "0.2", "1600"),
+    ];
+    let (proposals, recorded) =
+        propose_known_mergers(&[account("z")], &[hdfc], &activities, d("2026-12-25"));
+    assert_eq!(recorded, 0);
+    assert_eq!(proposals.len(), 1);
+    assert_eq!(proposals[0].held_quantity, dec!(15));
+}
+
+#[test]
+fn under_t_plus_two_a_buy_on_the_ex_date_does_not_count() {
+    // GSK Consumer: record date Fri 17 Apr 2020, ex-date Thu 16 Apr.
+    let gsk = with_isin(asset("gsk", "GSKCONS"), "INE264A01014");
+    let activities = vec![
+        act("z", "gsk", "BUY", "2020-01-10", "2", "8000"),
+        act("z", "gsk", "BUY", "2020-04-16", "1", "8000"),
+    ];
+    let (proposals, _) =
+        propose_known_mergers(&[account("z")], &[gsk], &activities, d("2026-12-25"));
+    assert_eq!(proposals[0].held_quantity, dec!(2));
+    assert_eq!(proposals[0].to_quantity, Some(dec!(8)));
+    assert_eq!(proposals[0].cash_fraction, Some(dec!(0.78)));
+}

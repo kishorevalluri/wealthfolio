@@ -96,13 +96,8 @@ pub async fn nse_corporate_action_proposals_for_active_accounts(
         return Ok(CorporateActionProposals::default());
     }
     let activities = activity_service.get_activities_by_account_ids(&ids)?;
-    let mut asset_ids: Vec<String> = activities
-        .iter()
-        .filter_map(|a| a.asset_id.clone())
-        .collect();
-    asset_ids.sort();
-    asset_ids.dedup();
-    let assets = asset_service.get_assets_by_asset_ids(&asset_ids).await?;
+    // All assets: a merger's new company may have no activities yet.
+    let assets = asset_service.get_assets()?;
     let client = NseClient::new()?;
     let today = chrono::Local::now().date_naive();
     Ok(nse_corporate_action_proposals(

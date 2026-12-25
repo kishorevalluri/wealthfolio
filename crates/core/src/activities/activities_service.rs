@@ -3544,29 +3544,32 @@ impl ActivityService {
         }
     }
 
-    /// Whether a candidate names an Indian listing by itself: rupees, or an
-    /// Indian exchange.
-    fn candidate_looks_indian(candidate: &ImportAssetCandidate) -> bool {
-        let inr = |v: &Option<String>| {
+    /// Whether a candidate's own currency or exchange says it is Indian:
+    /// Some(true) for rupees or an Indian exchange, Some(false) for any other
+    /// currency or exchange, None when it gives neither.
+    fn candidate_is_indian(candidate: &ImportAssetCandidate) -> Option<bool> {
+        let given = |v: &Option<String>| {
             v.as_deref()
-                .is_some_and(|c| c.trim().eq_ignore_ascii_case("INR"))
+                .map(|s| s.trim().to_uppercase())
+                .filter(|s| !s.is_empty())
         };
-        inr(&candidate.currency)
-            || inr(&candidate.quote_ccy)
-            || candidate
-                .exchange_mic
-                .as_deref()
-                .is_some_and(|m| matches!(m.trim().to_uppercase().as_str(), "XNSE" | "XBOM"))
+        if let Some(mic) = given(&candidate.exchange_mic) {
+            return Some(matches!(mic.as_str(), "XNSE" | "XBOM"));
+        }
+        given(&candidate.currency)
+            .or_else(|| given(&candidate.quote_ccy))
+            .map(|ccy| ccy == "INR")
     }
 
     /// Whether a candidate is an Indian share: its own currency or exchange,
-    /// else a rupee account.
-    fn is_indian_candidate(&self, candidate: &ImportAssetCandidate) -> bool {
-        Self::candidate_looks_indian(candidate)
-            || self
-                .account_service
-                .get_account(&candidate.account_id)
-                .is_ok_and(|account| account.currency.eq_ignore_ascii_case("INR"))
+    /// else its account's currency.
+    fn is_indian_candidate(
+        &self,
+        candidate: &ImportAssetCandidate,
+        account_currency: &str,
+    ) -> bool {
+        Self::candidate_is_indian(candidate)
+            .unwrap_or_else(|| account_currency.eq_ignore_ascii_case("INR"))
     }
 
     /// A rename from the built-in list. Matching by symbol alone (no ISIN)
@@ -7652,23 +7655,35 @@ impl ActivityServiceTrait for ActivityService {
             return Ok(Vec::new());
         }
 
+        let account_currency_of = |candidate: &ImportAssetCandidate| {
+            self.account_service
+                .get_account(&candidate.account_id)
+                .ok()
+                .map(|account| account.currency)
+                .or_else(|| self.account_service.get_base_currency())
+                .unwrap_or_else(|| "USD".to_string())
+        };
+        // Shares already in the portfolio under their old symbol keep being
+        // used: a rename only redirects a symbol the portfolio doesn't have.
+        let existing_symbols: HashSet<String> = self
+            .asset_service
+            .get_assets()?
+            .into_iter()
+            .filter(|asset| asset.quote_ccy.eq_ignore_ascii_case("INR"))
+            .filter_map(|asset| asset.instrument_symbol)
+            .map(|symbol| symbol.trim().to_uppercase())
+            .collect();
         let inputs: Vec<ImportAssetResolutionInput> = candidates
             .iter()
             .map(|candidate| {
-                let account_currency = self
-                    .account_service
-                    .get_account(&candidate.account_id)
-                    .ok()
-                    .map(|account| account.currency)
-                    .or_else(|| self.account_service.get_base_currency())
-                    .unwrap_or_else(|| "USD".to_string());
+                let account_currency = account_currency_of(candidate);
                 // A renamed Indian share is looked up under its current NSE
                 // symbol: the providers no longer know the old one.
                 let renamed = Self::known_rename(
                     candidate,
-                    account_currency.eq_ignore_ascii_case("INR")
-                        || Self::candidate_looks_indian(candidate),
-                );
+                    self.is_indian_candidate(candidate, &account_currency),
+                )
+                .filter(|r| !existing_symbols.contains(r.old_symbol));
                 let source_symbol = renamed
                     .map(|r| r.new_symbol.to_string())
                     .unwrap_or_else(|| candidate.symbol.clone());
@@ -7751,7 +7766,7 @@ impl ActivityServiceTrait for ActivityService {
                 // A share of a company that merged into another is gone from
                 // the providers; a provider match on its old symbol would be
                 // some other listing. Keep it as a manual asset.
-                let indian = self.is_indian_candidate(&candidate);
+                let indian = self.is_indian_candidate(&candidate, &account_currency_of(&candidate));
                 if let Some(merger) = Self::known_merger(&candidate, indian) {
                     return Self::delisted_preview(candidate, merger);
                 }
