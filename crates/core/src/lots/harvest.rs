@@ -28,6 +28,7 @@ use super::{
     IndianAssetTaxClassification, IndianTaxSection, IndianTaxYearSummary, LotFmv2018, LotRecord,
     LotRepositoryTrait,
 };
+use crate::accounts::AccountServiceTrait;
 use crate::activities::ActivityServiceTrait;
 use crate::assets::{Asset, AssetServiceTrait};
 use crate::errors::Result;
@@ -403,6 +404,7 @@ pub async fn compute_indian_harvest_plan(
     lots_repo: &dyn LotRepositoryTrait,
     asset_service: &dyn AssetServiceTrait,
     activity_service: &dyn ActivityServiceTrait,
+    account_service: &dyn AccountServiceTrait,
     quote_service: &dyn QuoteServiceTrait,
     account_ids: &[String],
     today: NaiveDate,
@@ -419,9 +421,15 @@ pub async fn compute_indian_harvest_plan(
         return Ok(plan);
     }
 
-    let summary =
-        compute_indian_tax_summary(lots_repo, asset_service, activity_service, account_ids, fy)
-            .await?;
+    let summary = compute_indian_tax_summary(
+        lots_repo,
+        asset_service,
+        activity_service,
+        account_service,
+        account_ids,
+        fy,
+    )
+    .await?;
     plan.exemption_used = summary.sec_112a_exemption_applied;
     plan.exemption_left = (plan.exemption_limit - plan.exemption_used).max(Decimal::ZERO);
     plan.losses_available = summary.stcl_carried_forward + summary.ltcl_carried_forward;

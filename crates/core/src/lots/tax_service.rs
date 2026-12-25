@@ -10,10 +10,11 @@ use super::{
     IndianDisposalCharges, IndianLossesBroughtForward, IndianTaxAssetInfo, IndianTaxYearSummary,
     LotDisposal, LotFmv2018, LotRecord, LotRepositoryTrait,
 };
+use crate::accounts::{account_types, Account, AccountServiceTrait, TrackingMode};
 use crate::activities::{
     is_conversion_row, spin_off_cost_share, Activity, ActivityServiceTrait,
-    ConversionPairResolution, ACTIVITY_SUBTYPE_BUYBACK, ACTIVITY_TYPE_SPLIT,
-    ACTIVITY_TYPE_TRANSFER_IN, ACTIVITY_TYPE_TRANSFER_OUT,
+    ConversionPairResolution, ACTIVITY_SUBTYPE_BUYBACK, ACTIVITY_SUBTYPE_POSITION_OPEN,
+    ACTIVITY_TYPE_SELL, ACTIVITY_TYPE_SPLIT, ACTIVITY_TYPE_TRANSFER_IN, ACTIVITY_TYPE_TRANSFER_OUT,
 };
 use crate::assets::{Asset, AssetServiceTrait, InstrumentType};
 use crate::errors::{Result, ValidationError};
@@ -543,6 +544,105 @@ fn carry_losses_forward(losses: &mut Vec<LossYear>, summary: &IndianTaxYearSumma
     }
 }
 
+/// Accounts whose sales the lot engine matches with purchases, as the health
+/// check counts them: active transactions-mode securities or crypto accounts.
+fn lot_tracked_accounts(accounts: &[Account]) -> std::collections::HashSet<&str> {
+    accounts
+        .iter()
+        .filter(|account| {
+            account.is_active
+                && !account.is_archived
+                && account.tracking_mode == TrackingMode::Transactions
+                && matches!(
+                    account.account_type.as_str(),
+                    account_types::SECURITIES | account_types::CRYPTOCURRENCY
+                )
+        })
+        .map(|account| account.id.as_str())
+        .collect()
+}
+
+/// Sales this financial year with units the lot engine had no purchase for.
+/// Those units are in no capital gains row, so each share is named with the
+/// units missing: a purchase, an ESOP allotment or a transfer in was never
+/// recorded.
+///
+/// Only accounts the lot engine tracks count (`lot_accounts`): a holdings-mode
+/// account has no lots at all and its own warning. A sale that opens a
+/// position (writing an option) has no purchase by design.
+fn sales_without_purchases(
+    activities: &[Activity],
+    disposals: &[LotDisposal],
+    fy_start_year: i32,
+    lot_accounts: &std::collections::HashSet<&str>,
+    skip_assets: &std::collections::HashSet<&str>,
+    asset_info: &HashMap<String, IndianTaxAssetInfo>,
+) -> Vec<String> {
+    let (Some(first_day), Some(last_day)) = (
+        NaiveDate::from_ymd_opt(fy_start_year, 4, 1),
+        NaiveDate::from_ymd_opt(fy_start_year + 1, 3, 31),
+    ) else {
+        return Vec::new();
+    };
+    let mut relieved: HashMap<&str, Decimal> = HashMap::new();
+    for d in disposals {
+        // Short lots record signed quantities; only the size counts here.
+        let quantity = Decimal::from_str(&d.quantity).unwrap_or_default().abs();
+        *relieved.entry(d.disposal_activity_id.as_str()).or_default() += quantity;
+    }
+    // Asset -> (units missing, sales with units missing), in first-seen order.
+    let mut missing: Vec<(&str, Decimal, usize)> = Vec::new();
+    for a in activities {
+        let Some(asset_id) = a.asset_id.as_deref() else {
+            continue;
+        };
+        // Indian financial years run on Indian time; times are stored in UTC.
+        let date = (a.activity_date + chrono::Duration::minutes(330)).date_naive();
+        let opens_position = a.subtype.as_deref().is_some_and(|s| {
+            s.trim()
+                .eq_ignore_ascii_case(ACTIVITY_SUBTYPE_POSITION_OPEN)
+        });
+        if !a.is_posted()
+            || a.effective_type().trim() != ACTIVITY_TYPE_SELL
+            || opens_position
+            || !lot_accounts.contains(a.account_id.as_str())
+            || date < first_day
+            || date > last_day
+            || skip_assets.contains(asset_id)
+        {
+            continue;
+        }
+        let sold = a.quantity.unwrap_or_default().abs();
+        let gap = sold - relieved.get(a.id.as_str()).copied().unwrap_or_default();
+        // A thousandth of a unit is rounding, not a missing purchase.
+        if gap <= Decimal::new(1, 3) {
+            continue;
+        }
+        match missing.iter_mut().find(|(id, _, _)| *id == asset_id) {
+            Some(entry) => {
+                entry.1 += gap;
+                entry.2 += 1;
+            }
+            None => missing.push((asset_id, gap, 1)),
+        }
+    }
+    missing
+        .into_iter()
+        .map(|(asset_id, units, sales)| {
+            let name = asset_info
+                .get(asset_id)
+                .map(|info| match &info.symbol {
+                    Some(symbol) if !info.name.is_empty() => format!("{} ({symbol})", info.name),
+                    Some(symbol) => symbol.clone(),
+                    None if !info.name.is_empty() => info.name.clone(),
+                    None => asset_id.to_string(),
+                })
+                .unwrap_or_else(|| asset_id.to_string());
+            format!("{name}: {} unit(s) in {sales} sale(s)", units.normalize())
+        })
+        .collect()
+}
+
 /// Disposals, under a method other than FIFO same-day, that relieved a lot
 /// bought before the sale date while the account bought the same asset that
 /// day: the exchange netted those trades, the lot engine did not.
@@ -587,6 +687,7 @@ pub async fn compute_indian_tax_summary(
     lots_repo: &dyn LotRepositoryTrait,
     asset_service: &dyn AssetServiceTrait,
     activity_service: &dyn ActivityServiceTrait,
+    account_service: &dyn AccountServiceTrait,
     account_ids: &[String],
     fy_start_year: i32,
 ) -> Result<IndianTaxYearSummary> {
@@ -762,16 +863,59 @@ pub async fn compute_indian_tax_summary(
                 interest,
             });
     }
+    // Activity times are UTC, so a sale just after midnight in India can fall
+    // on the day before: count disposals a few days either side of the year.
+    let relieved_disposals = match (
+        NaiveDate::from_ymd_opt(fy_start_year, 3, 28),
+        NaiveDate::from_ymd_opt(fy_start_year + 1, 4, 3),
+    ) {
+        (Some(from), Some(to)) => {
+            lots_repo
+                .get_lot_disposals_for_accounts_in_date_range(account_ids, from, to)
+                .await?
+        }
+        _ => Vec::new(),
+    };
+    // Accounts the lot engine tracks, as the health check counts them: a
+    // holdings-mode account has no lots by design and its own warning, while
+    // a transactions account with only sales (an ESOP demat) needs this most.
+    let tracked_accounts = account_service.get_accounts_by_ids(account_ids)?;
+    let lot_accounts = lot_tracked_accounts(&tracked_accounts);
+    let mut unmatched_skip = nps_assets.clone();
+    unmatched_skip.extend(
+        assets
+            .iter()
+            .filter(|a| a.instrument_type == Some(InstrumentType::Option))
+            .map(|a| a.id.as_str()),
+    );
+    let unmatched = sales_without_purchases(
+        &activities,
+        &relieved_disposals,
+        fy_start_year,
+        &lot_accounts,
+        &unmatched_skip,
+        &asset_info_map,
+    );
+    let unmatched_warning = (!unmatched.is_empty()).then(|| {
+        format!(
+            "Some sales have no purchase recorded for them, so they are left out of capital \
+             gains: {}. Add the missing purchase (for ESOP shares, at their market value on \
+             the allotment date), or record the transfer in from another account.",
+            unmatched.join("; ")
+        )
+    });
     if disposals.is_empty()
         && summary.stcl_carried_forward.is_zero()
         && summary.ltcl_carried_forward.is_zero()
     {
         return Ok(IndianTaxYearSummary {
             other_sources,
+            warnings: unmatched_warning.into_iter().collect(),
             ..empty()
         });
     }
     summary.other_sources = other_sources;
+    summary.warnings.extend(unmatched_warning);
 
     // Funds whose tax type was guessed: a debt or international fund guessed as
     // an equity fund is taxed at the wrong rate, so ask for it to be set.
@@ -1098,6 +1242,124 @@ mod tests {
         assert!(!is_lot_carried_on(&activity("SELL", None)));
         assert!(!is_lot_carried_on(&activity("SELL", Some("BUYBACK"))));
         assert!(!is_lot_carried_on(&activity("ADJUSTMENT", None)));
+    }
+
+    #[test]
+    fn sales_with_units_no_purchase_covered_are_named() {
+        let sell_in = |account: &str, id: &str, asset: &str, date: &str, quantity: &str| {
+            let a: Activity = serde_json::from_value(serde_json::json!({
+                "id": id,
+                "accountId": account,
+                "assetId": asset,
+                "activityType": "SELL",
+                "status": "POSTED",
+                "activityDate": format!("{date}T05:00:00Z"),
+                "quantity": quantity,
+                "currency": "INR",
+                "isUserModified": false,
+                "needsReview": false,
+                "createdAt": "2025-01-01T00:00:00Z",
+                "updatedAt": "2025-01-01T00:00:00Z",
+            }))
+            .expect("test activity");
+            a
+        };
+        let sell = |id: &str, asset: &str, date: &str, quantity: &str| {
+            sell_in("acc", id, asset, date, quantity)
+        };
+        let relieved = |activity_id: &str, quantity: &str| -> LotDisposal {
+            let mut d = sale("lot", "2025-06-02", "FIFO");
+            d.disposal_activity_id = activity_id.to_string();
+            d.quantity = quantity.to_string();
+            d
+        };
+        let activities = vec![
+            // No lot at all behind these two.
+            sell("s1", "qa-esop", "2025-06-02", "7"),
+            sell("s2", "qa-esop", "2025-09-15", "4"),
+            // 12 sold, only 9 held.
+            sell("s3", "qa-share", "2025-07-01", "12"),
+            // Fully covered, a rounding gap, the year before, an NPS debit.
+            sell("s4", "qa-share", "2025-08-01", "5"),
+            sell("s5", "qa-fund", "2025-08-01", "10.2345"),
+            sell("s6", "qa-esop", "2025-03-20", "3"),
+            sell("s7", "qa-nps", "2025-08-01", "6"),
+            // A holdings-mode account: no lots by design.
+            sell_in("holdings", "s8", "qa-esop", "2025-08-01", "9"),
+            // Writing an option opens a position.
+            {
+                let mut a = sell("s9", "qa-share", "2025-08-01", "1");
+                a.subtype = Some("POSITION_OPEN".to_string());
+                a
+            },
+            // 00:30 in India on 1 Apr 2026 is 31 Mar in UTC: next year's sale.
+            {
+                let mut a = sell("s10", "qa-share", "2026-03-31", "2");
+                a.activity_date = "2026-03-31T19:00:00Z".parse().expect("time");
+                a
+            },
+        ];
+        let disposals = vec![
+            relieved("s3", "9"),
+            relieved("s4", "5"),
+            relieved("s5", "10.2340"),
+            // A short lot's disposal is signed; 4 of 4 units still covered.
+            relieved("s11", "-4"),
+        ];
+        let skip: std::collections::HashSet<&str> = ["qa-nps"].into_iter().collect();
+        let mut info = HashMap::new();
+        info.insert(
+            "qa-esop".to_string(),
+            IndianTaxAssetInfo {
+                name: "Sample Tech Ltd".to_string(),
+                symbol: Some("SAMPLETECH".to_string()),
+                isin: None,
+            },
+        );
+        let mut activities = activities;
+        activities.push(sell("s11", "qa-share", "2025-08-02", "4"));
+        let lot_accounts: std::collections::HashSet<&str> = ["acc"].into_iter().collect();
+        let lines =
+            sales_without_purchases(&activities, &disposals, 2025, &lot_accounts, &skip, &info);
+        assert_eq!(
+            lines,
+            vec![
+                "Sample Tech Ltd (SAMPLETECH): 11 unit(s) in 2 sale(s)".to_string(),
+                "qa-share: 3 unit(s) in 1 sale(s)".to_string(),
+            ]
+        );
+    }
+
+    #[test]
+    fn only_transactions_securities_accounts_are_checked_for_missing_purchases() {
+        let account = |id: &str, mode: &str, kind: &str, archived: bool| -> Account {
+            serde_json::from_value(serde_json::json!({
+                "id": id,
+                "name": id,
+                "accountType": kind,
+                "currency": "INR",
+                "isDefault": false,
+                "isActive": true,
+                "isArchived": archived,
+                "trackingMode": mode,
+                "createdAt": "2025-01-01T00:00:00",
+                "updatedAt": "2025-01-01T00:00:00",
+            }))
+            .expect("test account")
+        };
+        let accounts = vec![
+            // Only sales imported so far: no lots at all, still checked.
+            account("sells-only", "TRANSACTIONS", "SECURITIES", false),
+            account("holdings", "HOLDINGS", "SECURITIES", false),
+            account("cash", "TRANSACTIONS", "CASH", false),
+            account("old", "TRANSACTIONS", "SECURITIES", true),
+        ];
+        let ids: Vec<&str> = {
+            let mut v: Vec<&str> = lot_tracked_accounts(&accounts).into_iter().collect();
+            v.sort();
+            v
+        };
+        assert_eq!(ids, vec!["sells-only"]);
     }
 
     #[test]

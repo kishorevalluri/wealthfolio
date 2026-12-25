@@ -15,7 +15,7 @@ use super::{
     compute_indian_harvest_plan, compute_indian_tax_summary, IndianTaxYearSummary, LotRecord,
     LotRepositoryTrait,
 };
-use crate::accounts::Account;
+use crate::accounts::{Account, AccountServiceTrait};
 use crate::activities::ActivityServiceTrait;
 use crate::assets::AssetServiceTrait;
 use crate::errors::{Error, Result};
@@ -141,6 +141,7 @@ pub async fn compute_indian_report(
     lots_repo: &dyn LotRepositoryTrait,
     asset_service: &dyn AssetServiceTrait,
     activity_service: &dyn ActivityServiceTrait,
+    account_service: &dyn AccountServiceTrait,
     quote_service: &dyn QuoteServiceTrait,
     accounts: &[Account],
     base_currency: &str,
@@ -161,6 +162,7 @@ pub async fn compute_indian_report(
         lots_repo,
         asset_service,
         activity_service,
+        account_service,
         &account_ids,
         fy_start_year,
     )
@@ -169,6 +171,7 @@ pub async fn compute_indian_report(
         lots_repo,
         asset_service,
         activity_service,
+        account_service,
         quote_service,
         &account_ids,
         today,
