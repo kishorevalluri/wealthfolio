@@ -10438,6 +10438,113 @@ pub(crate) mod tests {
         )
     }
 
+    /// An import row as the review step sends it once the assets step has
+    /// picked a draft: the draft's symbol, quote mode, currency and type.
+    fn row_from_draft(
+        line: i32,
+        account_id: &str,
+        currency: &str,
+        isin: Option<&str>,
+        draft: &crate::assets::NewAsset,
+    ) -> ActivityImport {
+        ActivityImport {
+            id: None,
+            date: "2024-03-05".to_string(),
+            symbol: draft.instrument_symbol.clone().unwrap_or_default(),
+            activity_type: "BUY".to_string(),
+            quantity: Some(dec!(7)),
+            unit_price: Some(dec!(812.35)),
+            currency: currency.to_string(),
+            fee: Some(dec!(0)),
+            tax: None,
+            amount: Some(dec!(5686.45)),
+            comment: None,
+            account_id: Some(account_id.to_string()),
+            account_name: None,
+            symbol_name: draft.name.clone(),
+            exchange_mic: draft.instrument_exchange_mic.clone(),
+            quote_ccy: Some(draft.quote_ccy.clone()),
+            instrument_type: draft
+                .instrument_type
+                .as_ref()
+                .map(|t| t.as_db_str().to_string()),
+            quote_mode: Some(match draft.quote_mode {
+                QuoteMode::Market => "MARKET".to_string(),
+                QuoteMode::Manual => "MANUAL".to_string(),
+            }),
+            provider_id: None,
+            provider_symbol: None,
+            errors: None,
+            warnings: None,
+            duplicate_of_id: None,
+            duplicate_of_line_number: None,
+            is_draft: false,
+            is_valid: true,
+            line_number: Some(line),
+            fx_rate: None,
+            subtype: None,
+            asset_id: None,
+            isin: isin.map(str::to_string),
+            force_import: false,
+            is_external: None,
+            source_group_id: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn test_check_import_accepts_delisted_merger_shares_from_the_assets_step() {
+        let asset_service = Arc::new(MockAssetService::new());
+        let activity_service = indian_activity_service(asset_service.clone());
+
+        let preview = activity_service
+            .preview_import_assets(vec![
+                indian_candidate("cigniti", "CIGNITITEC", Some("INE675C01017")),
+                indian_candidate("hdfc", "HDFC", None),
+            ])
+            .await
+            .expect("preview should succeed");
+        let cigniti = preview[0].draft.as_ref().expect("cigniti draft");
+        let hdfc = preview[1].draft.as_ref().expect("hdfc draft");
+        assert_eq!(cigniti.quote_mode, QuoteMode::Market);
+        assert_eq!(cigniti.instrument_exchange_mic, None);
+
+        // A market-priced Indian share with no exchange that is not on the
+        // merger list still has to be searched for.
+        let mut other = row_from_draft(3, "acc-in", "INR", Some("INE009A01021"), cigniti);
+        other.symbol = "OLDCO".to_string();
+        // Matching by symbol alone needs the row to be Indian.
+        let us_hdfc = row_from_draft(4, "acc-us", "USD", None, hdfc);
+
+        let result = activity_service
+            .check_activities_import(vec![
+                row_from_draft(1, "acc-in", "INR", Some("INE675C01017"), cigniti),
+                row_from_draft(2, "acc-in", "INR", None, hdfc),
+                other,
+                us_hdfc,
+            ])
+            .await
+            .expect("import check should succeed");
+
+        let by_line = |line: i32| {
+            result
+                .iter()
+                .find(|a| a.line_number == Some(line))
+                .expect("row")
+        };
+        for line in [1, 2] {
+            let row = by_line(line);
+            assert!(row.is_valid, "line {line}: {:?}", row.errors);
+            assert_eq!(row.exchange_mic, None);
+            assert_eq!(row.quote_mode.as_deref(), Some("MARKET"));
+        }
+        assert_eq!(by_line(1).symbol, "CIGNITITEC");
+        for line in [3, 4] {
+            let row = by_line(line);
+            assert!(!row.is_valid, "line {line} should need fixing");
+            assert!(row.errors.as_ref().unwrap().contains_key("symbol"));
+        }
+    }
+
     #[tokio::test]
     async fn test_preview_import_assets_keeps_a_merged_indian_share_as_manual() {
         let asset_service = Arc::new(MockAssetService::new());

@@ -5,6 +5,7 @@ import type { ImportAssetPreviewItem, ImportMappingData } from "@/lib/types";
 import type { DraftActivity } from "../context";
 import { HoldingsFormat } from "../steps/holdings-mapping-step";
 import {
+  applyAssetResolution,
   canProceedFromAssetReviewStep,
   holdingsImportHasAssets,
   type AssetReviewProceedInput,
@@ -204,5 +205,45 @@ describe("canProceedFromAssetReviewStep", () => {
         }),
       ),
     ).toBe(true);
+  });
+});
+
+describe("applyAssetResolution", () => {
+  it("drops a row's earlier symbol errors once the asset is chosen", () => {
+    const draft = createDraft({
+      symbol: "OLDCO",
+      currency: "INR",
+      assetCandidateKey: "acc-1:OLDCO",
+      status: "error",
+      errors: {
+        symbol: ["Could not find 'OLDCO' in market data."],
+        quantity: ["Quantity is required"],
+      },
+      localErrorMessages: {
+        symbol: [{ key: "activity:validation.symbol_required", originalMessage: "x" }],
+        quantity: [{ key: "activity:validation.quantity_required", originalMessage: "y" }],
+      },
+    });
+
+    const [row] = applyAssetResolution(
+      [draft],
+      "acc-1:OLDCO",
+      {
+        kind: "INVESTMENT",
+        name: "Old Co",
+        isActive: true,
+        quoteMode: "MANUAL",
+        quoteCcy: "INR",
+        instrumentType: "EQUITY",
+        instrumentSymbol: "OLDCO",
+        instrumentExchangeMic: "XNSE",
+      },
+      { importAssetKey: "acc-1:OLDCO" },
+    );
+
+    expect(row.errors).toEqual({ quantity: ["Quantity is required"] });
+    expect(Object.keys(row.localErrorMessages ?? {})).toEqual(["quantity"]);
+    expect(row.quoteMode).toBe("MANUAL");
+    expect(row.exchangeMic).toBe("XNSE");
   });
 });
