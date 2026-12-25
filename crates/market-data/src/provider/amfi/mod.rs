@@ -8,8 +8,11 @@
 //!   expires.
 //! - History comes from the endpoint behind AMFI's NAV history page. It is not
 //!   documented as an API and rejects spans of 1,825 days or more, so a long
-//!   range is fetched in yearly windows, up to the first window without NAVs
-//!   after earlier ones.
+//!   range is fetched in windows of just under five years, up to the first
+//!   window without NAVs after earlier ones.
+//! - AMFI's server answers HTTP 429 to an address that sends requests too fast,
+//!   and keeps doing so while requests continue. Requests are therefore spaced
+//!   out, and after a 429 every request waits out a pause before trying again.
 //! - Many closed and merged funds are missing from `NAVAll.txt`. Their ISINs are
 //!   looked up in AMFI's NAV history report, which lists every NAV published on
 //!   a day, for days in the requested range. The codes in every report read are
@@ -51,9 +54,20 @@ const REPORT_URL: &str = "https://portal.amfiindia.com/DownloadNAVHistoryReport_
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 /// How long a downloaded `NAVAll.txt` is reused, so a sync's funds share one copy.
 const NAV_ALL_TTL: Duration = Duration::from_secs(60 * 60);
-/// Days per history request. AMFI rejects spans of 1,825 days or more, and a
-/// year of NAVs takes it about five seconds to serve.
-const HISTORY_WINDOW_DAYS: u64 = 365;
+/// Days per history request. AMFI rejects spans of 1,825 days or more; five
+/// years of one fund's NAVs is about 250 KB and comes back in under a second,
+/// so fewer, longer requests keep under its rate limit.
+const HISTORY_WINDOW_DAYS: u64 = 1_820;
+/// Requests a minute to AMFI. Its server refused requests about every three
+/// seconds with HTTP 429, so they are spaced five seconds apart.
+const REQUESTS_PER_MINUTE: u32 = 12;
+/// How long every request waits after an HTTP 429. AMFI keeps refusing an
+/// address while it sends requests and accepts it again about a minute after
+/// they stop.
+const BLOCKED_PAUSE: Duration = Duration::from_secs(90);
+/// Times a request refused with HTTP 429 is tried again, each after
+/// [`BLOCKED_PAUSE`], before the call fails as rate limited.
+const BLOCKED_RETRIES: usize = 2;
 /// Maximum report days per ISIN lookup, at about 1 MB a day. Quote sync
 /// requests a new fund's history from 45 days before its first activity;
 /// nine lookups reach about two months into the range.
@@ -254,6 +268,10 @@ pub struct AmfiProvider {
     /// Held while downloading, so concurrent lookups share reports.
     reports: Mutex<ReportIndex>,
     request_limiter: RateLimiter,
+    /// Until when requests wait after AMFI answered HTTP 429.
+    blocked_until: std::sync::Mutex<Option<Instant>>,
+    /// [`BLOCKED_PAUSE`]; tests shorten it.
+    blocked_pause: Duration,
 }
 
 /// Where AMFI's files are downloaded from; tests use a local server.
@@ -289,8 +307,8 @@ impl AmfiProvider {
         request_limiter.configure(
             &Cow::Borrowed(PROVIDER_ID),
             RateLimitConfig {
-                requests_per_minute: 30,
-                burst_capacity: 2.0,
+                requests_per_minute: REQUESTS_PER_MINUTE,
+                burst_capacity: 1.0,
             },
         );
 
@@ -300,21 +318,64 @@ impl AmfiProvider {
             nav_all: Mutex::new(None),
             reports: Mutex::new(ReportIndex::default()),
             request_limiter,
+            blocked_until: std::sync::Mutex::new(None),
+            blocked_pause: BLOCKED_PAUSE,
         }
     }
 
+    /// Send a request, spaced out by the rate limiter. A request refused with
+    /// HTTP 429 pauses every request and is tried again up to
+    /// [`BLOCKED_RETRIES`] times.
     async fn send(&self, request: RequestBuilder) -> Result<(StatusCode, String), MarketDataError> {
         let provider_id: ProviderId = Cow::Borrowed(PROVIDER_ID);
-        self.request_limiter.acquire(&provider_id).await;
-        let response = request.send().await.map_err(request_error)?;
-        let status = response.status();
-        if status == StatusCode::TOO_MANY_REQUESTS {
-            return Err(MarketDataError::RateLimited {
-                provider: PROVIDER_ID.to_string(),
-            });
+        let mut retries = 0;
+        loop {
+            self.wait_while_blocked().await;
+            self.request_limiter.acquire(&provider_id).await;
+            let attempt = request
+                .try_clone()
+                .ok_or_else(|| provider_error("request can't be sent again".to_string()))?;
+            let response = attempt.send().await.map_err(request_error)?;
+            let status = response.status();
+            if status != StatusCode::TOO_MANY_REQUESTS {
+                let body = response.text().await.map_err(request_error)?;
+                return Ok((status, body));
+            }
+            self.block();
+            if retries == BLOCKED_RETRIES {
+                return Err(MarketDataError::RateLimited {
+                    provider: PROVIDER_ID.to_string(),
+                });
+            }
+            retries += 1;
+            debug!("AMFI: HTTP 429, trying again after a pause ({retries}/{BLOCKED_RETRIES})");
         }
-        let body = response.text().await.map_err(request_error)?;
-        Ok((status, body))
+    }
+
+    fn lock_blocked(&self) -> std::sync::MutexGuard<'_, Option<Instant>> {
+        self.blocked_until
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// Pause every request for [`Self::blocked_pause`] from now.
+    fn block(&self) {
+        let until = Instant::now() + self.blocked_pause;
+        let mut blocked = self.lock_blocked();
+        *blocked = Some(blocked.map_or(until, |current| current.max(until)));
+    }
+
+    /// Wait until no pause is in force; another 429 can extend it meanwhile.
+    async fn wait_while_blocked(&self) {
+        loop {
+            let until = *self.lock_blocked();
+            match until {
+                Some(until) if until > Instant::now() => {
+                    tokio::time::sleep_until(until.into()).await;
+                }
+                _ => return,
+            }
+        }
     }
 
     /// The parsed `NAVAll.txt`, downloaded at most once per [`NAV_ALL_TTL`].
@@ -636,7 +697,7 @@ impl MarketDataProvider for AmfiProvider {
 
     fn rate_limit(&self) -> RateLimit {
         RateLimit {
-            requests_per_minute: 30,
+            requests_per_minute: REQUESTS_PER_MINUTE,
             max_concurrency: 2,
             min_delay: Duration::from_millis(500),
         }
@@ -1332,8 +1393,8 @@ Tata Mutual Fund\r
     #[tokio::test]
     async fn history_stops_at_the_first_empty_window_after_navs() {
         let (provider, requests) = local_provider(|target| {
-            // NAVs only in the window starting on 1 January 2016.
-            if param(target, "from_date") == Some("2016-01-01") {
+            // NAVs only in the window starting on 26 December 2014.
+            if param(target, "from_date") == Some("2014-12-26") {
                 (200, history_body(&[("2016-06-30", "11.92")]))
             } else {
                 (200, history_body(&[]))
@@ -1341,14 +1402,58 @@ Tata Mutual Fund\r
         })
         .await;
 
-        let quotes = history(&provider, "101828", "2015-01-01", "2020-12-31")
+        let quotes = history(&provider, "101828", "2010-01-01", "2026-12-31")
             .await
             .expect("NAVs of a closed fund");
         assert_eq!(quotes.len(), 1);
         // An empty window before the first NAVs doesn't stop the requests.
         assert_eq!(
             requested(&requests, "/history", "from_date"),
-            vec!["2015-01-01", "2016-01-01", "2016-12-31"]
+            vec!["2010-01-01", "2014-12-26", "2019-12-20"]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_refused_request_is_tried_again_after_a_pause() {
+        let refusals = Arc::new(std::sync::atomic::AtomicUsize::new(2));
+        let left = Arc::clone(&refusals);
+        let (mut provider, requests) = local_provider(move |_| {
+            let refuse = left
+                .fetch_update(
+                    std::sync::atomic::Ordering::SeqCst,
+                    std::sync::atomic::Ordering::SeqCst,
+                    |n| n.checked_sub(1),
+                )
+                .is_ok();
+            if refuse {
+                (429, "Too Many Requests".to_string())
+            } else {
+                (200, history_body(&[("2026-10-28", "88.8018")]))
+            }
+        })
+        .await;
+        provider.blocked_pause = Duration::from_millis(50);
+
+        let started = Instant::now();
+        let quotes = history(&provider, "122639", "2026-10-01", "2026-10-31")
+            .await
+            .expect("NAVs once AMFI accepts the request again");
+        assert_eq!(quotes.len(), 1);
+        assert_eq!(requested(&requests, "/history", "sd_id").len(), 3);
+        assert!(started.elapsed() >= Duration::from_millis(100));
+    }
+
+    #[tokio::test]
+    async fn a_request_refused_every_time_fails_as_rate_limited() {
+        let (mut provider, requests) =
+            local_provider(|_| (429, "Too Many Requests".to_string())).await;
+        provider.blocked_pause = Duration::from_millis(10);
+
+        let result = history(&provider, "122639", "2026-10-01", "2026-10-31").await;
+        assert!(matches!(result, Err(MarketDataError::RateLimited { .. })));
+        assert_eq!(
+            requested(&requests, "/history", "sd_id").len(),
+            BLOCKED_RETRIES + 1
         );
     }
 
