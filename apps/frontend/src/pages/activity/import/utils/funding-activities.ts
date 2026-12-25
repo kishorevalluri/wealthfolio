@@ -1,3 +1,4 @@
+import { formatZonedDateKey } from "@/features/spending/lib/timezone";
 import { ActivityType } from "@/lib/constants";
 import type { ActivityImport } from "@/lib/types";
 
@@ -41,23 +42,15 @@ export function tradeCashEffect(activity: ActivityImport): number | null {
   if (type !== ActivityType.BUY && type !== ActivityType.SELL) return null;
 
   const amount = Math.abs(toNumber(activity.amount));
-  const gross = Math.abs(
-    toNumber(activity.quantity) * toNumber(activity.unitPrice),
-  );
-  const charges =
-    Math.abs(toNumber(activity.fee)) + Math.abs(toNumber(activity.tax));
-  const withCharges =
-    type === ActivityType.BUY ? gross + charges : gross - charges;
+  const gross = Math.abs(toNumber(activity.quantity) * toNumber(activity.unitPrice));
+  const charges = Math.abs(toNumber(activity.fee)) + Math.abs(toNumber(activity.tax));
+  const withCharges = type === ActivityType.BUY ? gross + charges : gross - charges;
 
   let cash: number;
   if (amount === 0) {
     if (gross === 0) return null;
     cash = withCharges;
-  } else if (
-    charges > 0 &&
-    gross > 0 &&
-    Math.abs(amount - gross) <= HALF_MINOR_UNIT
-  ) {
+  } else if (charges > 0 && gross > 0 && Math.abs(amount - gross) <= HALF_MINOR_UNIT) {
     cash = withCharges;
   } else {
     cash = amount;
@@ -84,16 +77,18 @@ export function shouldOfferFunding(activities: ActivityImport[]): boolean {
   );
 }
 
-/** The calendar day of an import date, which may also carry a time. */
-function dayOf(date: ActivityImport["date"]): string | null {
-  if (date instanceof Date) {
-    return Number.isNaN(date.getTime())
-      ? null
-      : date.toISOString().slice(0, 10);
+/**
+ * The calendar day of an import date in the app's time zone, which is the day
+ * the portfolio counts it on. A date parsed from a file is midnight in the
+ * browser's zone, so in India its UTC form falls on the day before.
+ */
+function dayOf(date: ActivityImport["date"], timezone?: string | null): string | null {
+  if (typeof date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(date.trim())) {
+    return date.trim();
   }
-  const text = date?.trim();
-  if (!text) return null;
-  return /^\d{4}-\d{2}-\d{2}/.test(text) ? text.slice(0, 10) : text;
+  if (!date) return null;
+  const instant = date instanceof Date ? date : new Date(date);
+  return Number.isNaN(instant.getTime()) ? null : formatZonedDateKey(instant, timezone);
 }
 
 export interface FundingLabels {
@@ -105,13 +100,15 @@ export interface FundingLabels {
 
 /**
  * One DEPOSIT or WITHDRAWAL per account, day and currency that nets out the
- * cash of that day's trades. Days whose trades net to zero get none. Rows are
- * numbered after `firstLineNumber` so they never take a file row's number.
+ * cash of that day's trades, by day in `timezone` (the app's). Days whose
+ * trades net to zero get none. Rows are numbered after `firstLineNumber` so
+ * they never take a file row's number.
  */
 export function buildFundingActivities(
   activities: ActivityImport[],
   labels: FundingLabels,
   firstLineNumber: number,
+  timezone?: string | null,
 ): ActivityImport[] {
   interface DayTotal {
     accountId: string;
@@ -123,7 +120,7 @@ export function buildFundingActivities(
 
   for (const activity of activities) {
     const cash = tradeCashEffect(activity);
-    const day = dayOf(activity.date);
+    const day = dayOf(activity.date, timezone);
     if (cash === null || day === null || !activity.accountId) continue;
     const currency = activity.currency?.trim() ?? "";
     const key = `${activity.accountId}\u0000${day}\u0000${currency}`;

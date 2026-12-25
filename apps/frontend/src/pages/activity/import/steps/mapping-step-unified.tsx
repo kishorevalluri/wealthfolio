@@ -12,12 +12,7 @@ import { CardContent } from "@wealthfolio/ui/components/ui/card";
 import { Icons } from "@wealthfolio/ui/components/ui/icons";
 import { Input } from "@wealthfolio/ui/components/ui/input";
 import { Label } from "@wealthfolio/ui/components/ui/label";
-import {
-  Tabs,
-  TabsContent,
-  TabsList,
-  TabsTrigger,
-} from "@wealthfolio/ui/components/ui/tabs";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@wealthfolio/ui/components/ui/tabs";
 import { stripBidiControls } from "@wealthfolio/ui/lib/formatting";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -35,33 +30,17 @@ import {
   useImportContext,
 } from "../context";
 import { TemplatePicker } from "../components/template-picker";
-import {
-  computeFieldMappings,
-  useImportMapping,
-} from "../hooks/use-import-mapping";
-import {
-  autoMatchAccountMappings,
-  collectCsvAccountValues,
-} from "../utils/account-matching";
-import {
-  ACTIVITY_SKIP,
-  isCorporateActionLabel,
-  isFieldMapped,
-} from "../utils/draft-utils";
-import {
-  symbolIsIdentified,
-  findMappedActivityType,
-} from "../utils/validation-utils";
+import { computeFieldMappings, useImportMapping } from "../hooks/use-import-mapping";
+import { autoMatchAccountMappings, collectCsvAccountValues } from "../utils/account-matching";
+import { ACTIVITY_SKIP, isCorporateActionLabel, isFieldMapped } from "../utils/draft-utils";
+import { symbolIsIdentified, findMappedActivityType } from "../utils/validation-utils";
 import {
   createDefaultActivityMapping,
   createDefaultParseConfig,
   isDefaultActivityTemplateId,
   prependDefaultActivityTemplate,
 } from "../utils/default-activity-template";
-import {
-  isStatementFile,
-  mergeDetectedParseConfig,
-} from "../utils/import-flow-utils";
+import { isStatementFile, mergeDetectedParseConfig } from "../utils/import-flow-utils";
 import {
   activityTypeAllowedForImportProfile,
   getActivityImportProfileForImportContext,
@@ -120,27 +99,15 @@ export function MappingStepUnified() {
   }, [parsedRows, headers]);
 
   // Rows skipped here are left out of the mapping checks below and of the import
-  const skippedRowSet = useMemo(
-    () => new Set(skippedRowIndexes),
-    [skippedRowIndexes],
-  );
+  const skippedRowSet = useMemo(() => new Set(skippedRowIndexes), [skippedRowIndexes]);
   const keptData = useMemo(
     () => data.filter((_, rowIndex) => !skippedRowSet.has(rowIndex)),
     [data, skippedRowSet],
   );
   // Rows go by position in parsedRows: a CSV column named "lineNumber" replaces row.lineNumber
-  const rowPositions = useMemo(
-    () => new Map(data.map((row, rowIndex) => [row, rowIndex])),
-    [data],
-  );
-  const rowIndexOf = useCallback(
-    (row: CsvRowData) => rowPositions.get(row) ?? -1,
-    [rowPositions],
-  );
-  const rowNumberOf = useCallback(
-    (row: CsvRowData) => rowIndexOf(row) + 1,
-    [rowIndexOf],
-  );
+  const rowPositions = useMemo(() => new Map(data.map((row, rowIndex) => [row, rowIndex])), [data]);
+  const rowIndexOf = useCallback((row: CsvRowData) => rowPositions.get(row) ?? -1, [rowPositions]);
+  const rowNumberOf = useCallback((row: CsvRowData) => rowIndexOf(row) + 1, [rowIndexOf]);
 
   // Use the import mapping hook
   const {
@@ -152,9 +119,7 @@ export function MappingStepUnified() {
     handleAccountIdMapping,
   } = useImportMapping({
     accountId,
-    defaultMapping:
-      mapping ||
-      createDefaultActivityMapping(accountId || "", initialImportProfile),
+    defaultMapping: mapping || createDefaultActivityMapping(accountId || "", initialImportProfile),
   });
 
   const importProfile = useMemo(
@@ -185,10 +150,7 @@ export function MappingStepUnified() {
   const effectiveActivityMappings = useMemo(
     () =>
       isTransactionImportProfile(importProfile)
-        ? mergeActivityMappingsForImportProfile(
-            localMapping.activityMappings,
-            importProfile,
-          )
+        ? mergeActivityMappingsForImportProfile(localMapping.activityMappings, importProfile)
         : localMapping.activityMappings,
     [importProfile, localMapping.activityMappings],
   );
@@ -213,8 +175,7 @@ export function MappingStepUnified() {
       ),
     [allTemplates, importProfile],
   );
-  const effectiveSelectedTemplateId =
-    state.selectedTemplateId ?? templates[0]?.id ?? null;
+  const effectiveSelectedTemplateId = state.selectedTemplateId ?? templates[0]?.id ?? null;
 
   // Sync localMapping to context whenever it changes (covers auto-detection, user edits, etc.)
   useEffect(() => {
@@ -270,8 +231,8 @@ export function MappingStepUnified() {
   );
 
   // Check if all required fields are mapped
-  const requiredFieldsMapped = importProfile.requiredMappingFields.every(
-    (field) => isFieldMapped(localMapping.fieldMappings[field], headers),
+  const requiredFieldsMapped = importProfile.requiredMappingFields.every((field) =>
+    isFieldMapped(localMapping.fieldMappings[field], headers),
   );
 
   // Count how many fields are mapped
@@ -281,8 +242,7 @@ export function MappingStepUnified() {
   );
   const mappedFieldsCount = Object.entries(localMapping.fieldMappings).filter(
     ([field, headerName]) =>
-      visibleFieldSet.has(field as ImportFormat) &&
-      isFieldMapped(headerName, headers),
+      visibleFieldSet.has(field as ImportFormat) && isFieldMapped(headerName, headers),
   ).length;
   const totalFields = importProfile.visibleMappingFields.length;
 
@@ -324,12 +284,7 @@ export function MappingStepUnified() {
       distinctSymbols: Array.from(needed),
       invalidSymbols: Array.from(invalid),
     };
-  }, [
-    keptData,
-    effectiveActivityMappings,
-    getMappedValue,
-    importProfile.assetResolutionEnabled,
-  ]);
+  }, [keptData, effectiveActivityMappings, getMappedValue, importProfile.assetResolutionEnabled]);
 
   // Account ID mappings
   const distinctAccountIds = useMemo(() => {
@@ -343,15 +298,10 @@ export function MappingStepUnified() {
     );
   }, [keptData, localMapping.fieldMappings, getMappedValue]);
 
-  const validAccountIds = useMemo(
-    () => new Set(accounts.map((account) => account.id)),
-    [accounts],
-  );
+  const validAccountIds = useMemo(() => new Set(accounts.map((account) => account.id)), [accounts]);
   const invalidAccounts = useMemo(() => {
     return distinctAccountIds.filter(
-      (account) =>
-        !validAccountIds.has(account) &&
-        !localMapping.accountMappings?.[account],
+      (account) => !validAccountIds.has(account) && !localMapping.accountMappings?.[account],
     );
   }, [distinctAccountIds, localMapping.accountMappings, validAccountIds]);
 
@@ -362,9 +312,7 @@ export function MappingStepUnified() {
     updateMapping({
       accountMappings: {
         ...localMapping.accountMappings,
-        ...Object.fromEntries(
-          invalidAccounts.map((account) => [account, accountId]),
-        ),
+        ...Object.fromEntries(invalidAccounts.map((account) => [account, accountId])),
       },
     });
   }, [accountId, invalidAccounts, localMapping.accountMappings, updateMapping]);
@@ -379,9 +327,7 @@ export function MappingStepUnified() {
     }
 
     return keptData.reduce((count, row) => {
-      return getMappedValue(row, ImportFormat.ACCOUNT)?.trim()
-        ? count
-        : count + 1;
+      return getMappedValue(row, ImportFormat.ACCOUNT)?.trim() ? count : count + 1;
     }, 0);
   }, [
     accountId,
@@ -400,9 +346,7 @@ export function MappingStepUnified() {
       return [];
     }
 
-    return keptData.filter(
-      (row) => !getMappedValue(row, ImportFormat.ACCOUNT)?.trim(),
-    );
+    return keptData.filter((row) => !getMappedValue(row, ImportFormat.ACCOUNT)?.trim());
   }, [
     accountId,
     keptData,
@@ -413,10 +357,7 @@ export function MappingStepUnified() {
 
   // Activity type mappings
   const { distinctActivityTypes } = useMemo(() => {
-    const activityTypeMap = new Map<
-      string,
-      { row: CsvRowData; count: number }
-    >();
+    const activityTypeMap = new Map<string, { row: CsvRowData; count: number }>();
 
     keptData.forEach((row) => {
       const csvType = getMappedValue(row, ImportFormat.ACTIVITY_TYPE);
@@ -435,38 +376,30 @@ export function MappingStepUnified() {
     });
 
     return {
-      distinctActivityTypes: Array.from(activityTypeMap.entries()).map(
-        ([type, d]) => ({
-          csvType: type,
-          row: d.row,
-          count: d.count,
-          appType: (() => {
-            const mapped = findMappedActivityType(
-              type,
-              effectiveActivityMappings || {},
-            ) as string | null;
-            return mapped === ACTIVITY_SKIP ||
-              activityTypeAllowedForImportProfile(mapped, importProfile)
-              ? mapped
-              : null;
-          })(),
-        }),
-      ),
+      distinctActivityTypes: Array.from(activityTypeMap.entries()).map(([type, d]) => ({
+        csvType: type,
+        row: d.row,
+        count: d.count,
+        appType: (() => {
+          const mapped = findMappedActivityType(type, effectiveActivityMappings || {}) as
+            | string
+            | null;
+          return mapped === ACTIVITY_SKIP ||
+            activityTypeAllowedForImportProfile(mapped, importProfile)
+            ? mapped
+            : null;
+        })(),
+      })),
     };
   }, [keptData, effectiveActivityMappings, getMappedValue, importProfile]);
 
   // Count unmapped items
   // Corporate-action legs pair by ISIN on review, so they need no type only
   // when an ISIN column is mapped.
-  const isinMapped = isFieldMapped(
-    localMapping.fieldMappings[ImportFormat.ISIN],
-    headers,
-  );
+  const isinMapped = isFieldMapped(localMapping.fieldMappings[ImportFormat.ISIN], headers);
   const activitiesToMapCount = useMemo(() => {
     return distinctActivityTypes.filter(
-      (activity) =>
-        !activity.appType &&
-        !(isinMapped && isCorporateActionLabel(activity.csvType)),
+      (activity) => !activity.appType && !(isinMapped && isCorporateActionLabel(activity.csvType)),
     ).length;
   }, [distinctActivityTypes, isinMapped]);
 
@@ -481,12 +414,7 @@ export function MappingStepUnified() {
     }
 
     return Boolean(accountId);
-  }, [
-    accountId,
-    accountsToMapCount,
-    localMapping.fieldMappings,
-    missingAccountRowsCount,
-  ]);
+  }, [accountId, accountsToMapCount, localMapping.fieldMappings, missingAccountRowsCount]);
 
   const accountsDescription = useMemo(() => {
     if (!localMapping.fieldMappings[ImportFormat.ACCOUNT]) {
@@ -501,10 +429,7 @@ export function MappingStepUnified() {
       });
     }
 
-    if (
-      localMapping.fieldMappings[ImportFormat.ACCOUNT] &&
-      localMapping.accountMappings?.[""]
-    ) {
+    if (localMapping.fieldMappings[ImportFormat.ACCOUNT] && localMapping.accountMappings?.[""]) {
       return t("activity:import.mapping.blankAccountRowsAssigned");
     }
 
@@ -567,10 +492,7 @@ export function MappingStepUnified() {
   ]);
 
   // Data to display in mapping table (prioritize rows needing mapping, exclude cash-only symbols)
-  const nonCashSymbolSet = useMemo(
-    () => new Set(distinctSymbols),
-    [distinctSymbols],
-  );
+  const nonCashSymbolSet = useMemo(() => new Set(distinctSymbols), [distinctSymbols]);
 
   const { distinctSymbolRows } = useMemo(() => {
     const symbolMap = new Map<string, { row: CsvRowData; count: number }>();
@@ -591,23 +513,15 @@ export function MappingStepUnified() {
     });
 
     return {
-      distinctSymbolRows: Array.from(symbolMap.entries()).map(
-        ([symbol, d]) => ({
-          symbol,
-          row: d.row,
-          count: d.count,
-          isValid: !invalidSymbols.includes(symbol),
-          mappedSymbol: localMapping.symbolMappings?.[symbol],
-        }),
-      ),
+      distinctSymbolRows: Array.from(symbolMap.entries()).map(([symbol, d]) => ({
+        symbol,
+        row: d.row,
+        count: d.count,
+        isValid: !invalidSymbols.includes(symbol),
+        mappedSymbol: localMapping.symbolMappings?.[symbol],
+      })),
     };
-  }, [
-    keptData,
-    getMappedValue,
-    invalidSymbols,
-    localMapping.symbolMappings,
-    nonCashSymbolSet,
-  ]);
+  }, [keptData, getMappedValue, invalidSymbols, localMapping.symbolMappings, nonCashSymbolSet]);
 
   const { distinctAccountRows } = useMemo(() => {
     const accountMap = new Map<string, { row: CsvRowData; count: number }>();
@@ -625,15 +539,13 @@ export function MappingStepUnified() {
     });
 
     return {
-      distinctAccountRows: Array.from(accountMap.entries()).map(
-        ([account, d]) => ({
-          accountId: account,
-          row: d.row,
-          count: d.count,
-          isValid: !invalidAccounts.includes(account),
-          mappedAccount: localMapping.accountMappings?.[account],
-        }),
-      ),
+      distinctAccountRows: Array.from(accountMap.entries()).map(([account, d]) => ({
+        accountId: account,
+        row: d.row,
+        count: d.count,
+        isValid: !invalidAccounts.includes(account),
+        mappedAccount: localMapping.accountMappings?.[account],
+      })),
     };
   }, [keptData, getMappedValue, invalidAccounts, localMapping.accountMappings]);
 
@@ -701,10 +613,7 @@ export function MappingStepUnified() {
   const [accountFilter, setAccountFilter] = useState<Set<string>>(new Set());
   const [statusFilter, setStatusFilter] = useState<Set<string>>(new Set());
   const hasActiveFilters =
-    typeFilter.size > 0 ||
-    symbolFilter.size > 0 ||
-    accountFilter.size > 0 ||
-    statusFilter.size > 0;
+    typeFilter.size > 0 || symbolFilter.size > 0 || accountFilter.size > 0 || statusFilter.size > 0;
   const skippedCount = data.length - keptData.length;
 
   const filterOptions = useMemo(() => {
@@ -742,17 +651,12 @@ export function MappingStepUnified() {
 
   const filteredRows = useMemo(() => {
     if (!hasActiveFilters) return [];
-    const matches = (
-      filter: Set<string>,
-      row: CsvRowData,
-      field: ImportFormat,
-    ) => filter.size === 0 || filter.has(getMappedValue(row, field)?.trim());
+    const matches = (filter: Set<string>, row: CsvRowData, field: ImportFormat) =>
+      filter.size === 0 || filter.has(getMappedValue(row, field)?.trim());
     return data.filter(
       (row, rowIndex) =>
         (statusFilter.size === 0 ||
-          statusFilter.has(
-            skippedRowSet.has(rowIndex) ? "skipped" : "included",
-          )) &&
+          statusFilter.has(skippedRowSet.has(rowIndex) ? "skipped" : "included")) &&
         matches(typeFilter, row, ImportFormat.ACTIVITY_TYPE) &&
         matches(symbolFilter, row, ImportFormat.SYMBOL) &&
         matches(accountFilter, row, ImportFormat.ACCOUNT),
@@ -773,19 +677,14 @@ export function MappingStepUnified() {
     () =>
       hasActiveFilters
         ? filteredRows
-        : [
-            ...dataToMap,
-            ...data.filter((_, rowIndex) => skippedRowSet.has(rowIndex)),
-          ],
+        : [...dataToMap, ...data.filter((_, rowIndex) => skippedRowSet.has(rowIndex))],
     [data, dataToMap, filteredRows, hasActiveFilters, skippedRowSet],
   );
 
   // The header checkbox covers every matching row with a filter on, and every row without one
   const { headerRowIndexes, includedRowsState } = useMemo(() => {
     const indexes = (hasActiveFilters ? filteredRows : data).map(rowIndexOf);
-    const skipped = indexes.filter((rowIndex) =>
-      skippedRowSet.has(rowIndex),
-    ).length;
+    const skipped = indexes.filter((rowIndex) => skippedRowSet.has(rowIndex)).length;
     const state: "all" | "some" | "none" =
       skipped === 0 ? "all" : skipped === indexes.length ? "none" : "some";
     return { headerRowIndexes: indexes, includedRowsState: state };
@@ -794,9 +693,7 @@ export function MappingStepUnified() {
   const updateSkippedRows = useCallback(
     (rowIndexes: number[], skip: boolean) => {
       const next = new Set(skippedRowSet);
-      rowIndexes.forEach((rowIndex) =>
-        skip ? next.add(rowIndex) : next.delete(rowIndex),
-      );
+      rowIndexes.forEach((rowIndex) => (skip ? next.add(rowIndex) : next.delete(rowIndex)));
       dispatch(setSkippedRows(Array.from(next).sort((a, b) => a - b)));
     },
     [dispatch, skippedRowSet],
@@ -806,8 +703,7 @@ export function MappingStepUnified() {
     [rowIndexOf, skippedRowSet],
   );
   const setRowIncluded = useCallback(
-    (row: CsvRowData, included: boolean) =>
-      updateSkippedRows([rowIndexOf(row)], !included),
+    (row: CsvRowData, included: boolean) => updateSkippedRows([rowIndexOf(row)], !included),
     [rowIndexOf, updateSkippedRows],
   );
   const setHeaderRowsIncluded = useCallback(
@@ -848,9 +744,7 @@ export function MappingStepUnified() {
     },
     onError: (error) => {
       setTemplateError(
-        error instanceof Error
-          ? error.message
-          : t("activity:import.template.failedToSave"),
+        error instanceof Error ? error.message : t("activity:import.template.failedToSave"),
       );
     },
   });
@@ -867,9 +761,7 @@ export function MappingStepUnified() {
     },
     onError: (error) => {
       setTemplateError(
-        error instanceof Error
-          ? error.message
-          : t("activity:import.template.failedToDelete"),
+        error instanceof Error ? error.message : t("activity:import.template.failedToDelete"),
       );
     },
   });
@@ -911,10 +803,7 @@ export function MappingStepUnified() {
           const parsed = await parseCsv(state.file, nextParseConfig);
           nextHeaders = parsed.headers;
           nextRows = parsed.rows;
-          nextParseConfig = mergeDetectedParseConfig(
-            nextParseConfig,
-            parsed.detectedConfig,
-          );
+          nextParseConfig = mergeDetectedParseConfig(nextParseConfig, parsed.detectedConfig);
           dispatch(setParsedData(parsed.headers, parsed.rows));
           dispatch(setParseConfig(nextParseConfig));
         }
@@ -929,15 +818,10 @@ export function MappingStepUnified() {
           sanitizeImportMappingForProfile(
             {
               accountId: accountId || "",
-              name: isDefaultActivityTemplateId(template.id)
-                ? ""
-                : template.name,
+              name: isDefaultActivityTemplateId(template.id) ? "" : template.name,
               fieldMappings: nextFieldMappings,
               activityMappings: isTransactionImportProfile(importProfile)
-                ? mergeActivityMappingsForImportProfile(
-                    template.activityMappings,
-                    importProfile,
-                  )
+                ? mergeActivityMappingsForImportProfile(template.activityMappings, importProfile)
                 : template.activityMappings,
               symbolMappings: template.symbolMappings,
               accountMappings: autoMatchAccountMappings(
@@ -958,9 +842,7 @@ export function MappingStepUnified() {
         dispatch(setSelectedTemplate(template.id, template.scope));
       } catch (error) {
         setTemplateError(
-          error instanceof Error
-            ? error.message
-            : t("activity:import.template.failedToApply"),
+          error instanceof Error ? error.message : t("activity:import.template.failedToApply"),
         );
       }
     },
@@ -985,10 +867,7 @@ export function MappingStepUnified() {
       const mappingToSave = isTransactionImportProfile(importProfile)
         ? { ...localMapping, activityMappings: effectiveActivityMappings }
         : localMapping;
-      const sanitized = sanitizeImportMappingForProfile(
-        mappingToSave,
-        importProfile,
-      );
+      const sanitized = sanitizeImportMappingForProfile(mappingToSave, importProfile);
       return {
         id,
         name: templateName.trim(),
@@ -1002,13 +881,7 @@ export function MappingStepUnified() {
         parseConfig: state.parseConfig,
       };
     },
-    [
-      effectiveActivityMappings,
-      importProfile,
-      localMapping,
-      state.parseConfig,
-      templateName,
-    ],
+    [effectiveActivityMappings, importProfile, localMapping, state.parseConfig, templateName],
   );
 
   const handleSaveTemplate = useCallback(() => {
@@ -1095,9 +968,7 @@ export function MappingStepUnified() {
           </div>
 
           <div className="space-y-1.5">
-            <Label htmlFor="import-template-name">
-              {t("activity:import.template.name")}
-            </Label>
+            <Label htmlFor="import-template-name">{t("activity:import.template.name")}</Label>
             <Input
               id="import-template-name"
               value={templateName}
@@ -1113,9 +984,7 @@ export function MappingStepUnified() {
           <div className="flex flex-wrap items-end gap-2">
             <Button
               onClick={handleSaveTemplate}
-              disabled={
-                saveTemplateMutation.isPending || templateName.trim() === ""
-              }
+              disabled={saveTemplateMutation.isPending || templateName.trim() === ""}
             >
               {saveTemplateMutation.isPending
                 ? t("activity:import.template.saving")
@@ -1125,28 +994,24 @@ export function MappingStepUnified() {
                   ? t("activity:import.template.update")
                   : t("activity:import.template.save")}
             </Button>
-            {state.selectedTemplateId &&
-              state.selectedTemplateScope === "USER" && (
-                <>
-                  <Button
-                    variant="outline"
-                    onClick={handleSaveAsNewTemplate}
-                    disabled={
-                      saveTemplateMutation.isPending ||
-                      templateName.trim() === ""
-                    }
-                  >
-                    {t("activity:import.template.saveAsNew")}
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    onClick={handleDeleteTemplate}
-                    disabled={deleteTemplateMutation.isPending}
-                  >
-                    {t("activity:import.template.delete")}
-                  </Button>
-                </>
-              )}
+            {state.selectedTemplateId && state.selectedTemplateScope === "USER" && (
+              <>
+                <Button
+                  variant="outline"
+                  onClick={handleSaveAsNewTemplate}
+                  disabled={saveTemplateMutation.isPending || templateName.trim() === ""}
+                >
+                  {t("activity:import.template.saveAsNew")}
+                </Button>
+                <Button
+                  variant="ghost"
+                  onClick={handleDeleteTemplate}
+                  disabled={deleteTemplateMutation.isPending}
+                >
+                  {t("activity:import.template.delete")}
+                </Button>
+              </>
+            )}
           </div>
         </div>
 
@@ -1173,9 +1038,7 @@ export function MappingStepUnified() {
           })}
           icon={Icons.ListChecks}
           className="mb-0"
-          rightIcon={
-            requiredFieldsMapped ? Icons.CheckCircle : Icons.AlertCircle
-          }
+          rightIcon={requiredFieldsMapped ? Icons.CheckCircle : Icons.AlertCircle}
         />
 
         <ImportAlert
@@ -1188,9 +1051,7 @@ export function MappingStepUnified() {
           })}
           icon={Icons.Activity}
           className="mb-0"
-          rightIcon={
-            activitiesToMapCount === 0 ? Icons.CheckCircle : Icons.AlertCircle
-          }
+          rightIcon={activitiesToMapCount === 0 ? Icons.CheckCircle : Icons.AlertCircle}
         />
 
         {importProfile.assetResolutionEnabled && (
@@ -1204,9 +1065,7 @@ export function MappingStepUnified() {
             })}
             icon={Icons.Tag}
             className="mb-0"
-            rightIcon={
-              symbolsToMapCount === 0 ? Icons.CheckCircle : Icons.AlertCircle
-            }
+            rightIcon={symbolsToMapCount === 0 ? Icons.CheckCircle : Icons.AlertCircle}
           />
         )}
 
@@ -1226,12 +1085,9 @@ export function MappingStepUnified() {
           variant="warning"
           size="sm"
           title={t("activity:import.mapping.accountsUnlinkedTitle")}
-          description={t(
-            "activity:import.mapping.accountsUnlinkedDescription",
-            {
-              name: selectedAccount.name,
-            },
-          )}
+          description={t("activity:import.mapping.accountsUnlinkedDescription", {
+            name: selectedAccount.name,
+          })}
           className="shrink-0"
         >
           <Button
@@ -1249,8 +1105,7 @@ export function MappingStepUnified() {
       )}
 
       {!accountsReady &&
-        (missingAccountRowsCount > 0 ||
-          !localMapping.fieldMappings[ImportFormat.ACCOUNT]) && (
+        (missingAccountRowsCount > 0 || !localMapping.fieldMappings[ImportFormat.ACCOUNT]) && (
           <ImportAlert
             variant="destructive"
             size="sm"
@@ -1306,10 +1161,7 @@ export function MappingStepUnified() {
           </div>
 
           <CardContent className="flex flex-1 flex-col overflow-y-auto p-0">
-            <TabsContent
-              value="preview"
-              className="m-0 flex min-h-0 flex-1 flex-col border-0 p-0"
-            >
+            <TabsContent value="preview" className="m-0 flex min-h-0 flex-1 flex-col border-0 p-0">
               <div className="flex shrink-0 flex-wrap items-center gap-2 pb-2">
                 {filterOptions.types.length > 0 && (
                   <FacetedFilter
@@ -1382,10 +1234,7 @@ export function MappingStepUnified() {
               />
             </TabsContent>
 
-            <TabsContent
-              value="raw"
-              className="m-0 flex min-h-0 flex-1 flex-col border-0 p-0"
-            >
+            <TabsContent value="raw" className="m-0 flex min-h-0 flex-1 flex-col border-0 p-0">
               <CSVFileViewer data={csvData} className="min-h-0 w-full flex-1" />
             </TabsContent>
           </CardContent>

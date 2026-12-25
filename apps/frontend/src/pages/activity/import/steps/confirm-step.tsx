@@ -21,12 +21,10 @@ import { ImportAlert } from "../components/import-alert";
 import { createAsset, recordGmailImport } from "@/adapters";
 import { draftToActivityImport } from "../utils/draft-utils";
 import { buildNewAssetFromDraft } from "../utils/asset-review-utils";
-import {
-  buildFundingActivities,
-  shouldOfferFunding,
-} from "../utils/funding-activities";
+import { buildFundingActivities, shouldOfferFunding } from "../utils/funding-activities";
 import type { ActivityType } from "@/lib/constants";
 import { Spinner } from "@wealthfolio/ui";
+import { useSettingsContext } from "@/lib/settings-provider";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Types
@@ -60,12 +58,9 @@ function willBeImported(draft: DraftActivity): boolean {
 }
 
 function hasDuplicateWarning(draft: DraftActivity): boolean {
-  const hasDuplicateLineNumber =
-    typeof draft.duplicateOfLineNumber === "number";
+  const hasDuplicateLineNumber = typeof draft.duplicateOfLineNumber === "number";
   return Boolean(
-    draft.duplicateOfId ||
-    hasDuplicateLineNumber ||
-    draft.warnings?._duplicate?.length,
+    draft.duplicateOfId || hasDuplicateLineNumber || draft.warnings?._duplicate?.length,
   );
 }
 
@@ -109,8 +104,7 @@ function computeSummary(draftActivities: DraftActivity[]): ImportSummary {
       case "skipped": {
         summary.skipped++;
         const skipReason = draft.skipReason ?? "Manual";
-        summary.bySkipReason[skipReason] =
-          (summary.bySkipReason[skipReason] ?? 0) + 1;
+        summary.bySkipReason[skipReason] = (summary.bySkipReason[skipReason] ?? 0) + 1;
         break;
       }
       case "duplicate": {
@@ -122,15 +116,13 @@ function computeSummary(draftActivities: DraftActivity[]): ImportSummary {
           summary.warnings++;
         }
         const duplicateType = draft.activityType ?? "UNKNOWN";
-        summary.byType[duplicateType] =
-          (summary.byType[duplicateType] ?? 0) + 1;
+        summary.byType[duplicateType] = (summary.byType[duplicateType] ?? 0) + 1;
         break;
       }
       case "error": {
         summary.errors++;
         const errorKey = "Validation Error";
-        summary.bySkipReason[errorKey] =
-          (summary.bySkipReason[errorKey] ?? 0) + 1;
+        summary.bySkipReason[errorKey] = (summary.bySkipReason[errorKey] ?? 0) + 1;
         break;
       }
     }
@@ -217,9 +209,7 @@ const ACTIVITY_TYPE_CONFIG: Record<ActivityType, ActivityTypeDisplayConfig> = {
 };
 
 function getActivityTypeConfig(type: string) {
-  return (
-    ACTIVITY_TYPE_CONFIG[type as ActivityType] ?? ACTIVITY_TYPE_CONFIG.UNKNOWN
-  );
+  return ACTIVITY_TYPE_CONFIG[type as ActivityType] ?? ACTIVITY_TYPE_CONFIG.UNKNOWN;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -243,6 +233,7 @@ function translateSkipReason(t: TFunction, reason: string): string {
 export function ConfirmStep() {
   const { state, dispatch } = useImportContext();
   const { t } = useTranslation();
+  const { settings } = useSettingsContext();
   const [importError, setImportError] = useState<string | null>(null);
   const [isPreparingAssets, setIsPreparingAssets] = useState(false);
 
@@ -311,10 +302,7 @@ export function ConfirmStep() {
 
   const isProcessing = confirmImportMutation.isPending || isPreparingAssets;
 
-  const summary = useMemo(
-    () => computeSummary(state.draftActivities),
-    [state.draftActivities],
-  );
+  const summary = useMemo(() => computeSummary(state.draftActivities), [state.draftActivities]);
 
   const skippedTotal = summary.skipped + summary.errors;
 
@@ -328,21 +316,16 @@ export function ConfirmStep() {
     [t],
   );
   const funding = useMemo(() => {
-    const rows = state.draftActivities
-      .filter(willBeImported)
-      .map(draftToActivityImport);
+    const rows = state.draftActivities.filter(willBeImported).map(draftToActivityImport);
     if (!shouldOfferFunding(rows)) return null;
-    const lastLine = state.draftActivities.reduce(
-      (max, d) => Math.max(max, d.rowIndex + 1),
-      0,
-    );
-    const added = buildFundingActivities(rows, fundingLabels, lastLine);
+    const lastLine = state.draftActivities.reduce((max, d) => Math.max(max, d.rowIndex + 1), 0);
+    const added = buildFundingActivities(rows, fundingLabels, lastLine, settings?.timezone);
     return {
       activities: added,
       deposits: added.filter((a) => a.activityType === "DEPOSIT").length,
       withdrawals: added.filter((a) => a.activityType === "WITHDRAWAL").length,
     };
-  }, [state.draftActivities, fundingLabels]);
+  }, [state.draftActivities, fundingLabels, settings?.timezone]);
   const [addFunding, setAddFunding] = useState(true);
   const fundingToAdd = funding && addFunding ? funding.activities : [];
 
@@ -354,12 +337,8 @@ export function ConfirmStep() {
 
     const nextDrafts = state.draftActivities.map((draft) => {
       const resolvedAssetId =
-        (draft.importAssetKey
-          ? assetIdByKey[draft.importAssetKey]
-          : undefined) ||
-        (draft.assetCandidateKey
-          ? assetIdByKey[draft.assetCandidateKey]
-          : undefined);
+        (draft.importAssetKey ? assetIdByKey[draft.importAssetKey] : undefined) ||
+        (draft.assetCandidateKey ? assetIdByKey[draft.assetCandidateKey] : undefined);
 
       if (!resolvedAssetId) {
         return draft;
@@ -401,10 +380,7 @@ export function ConfirmStep() {
     // cleared server-side so they bypass the DB unique constraint and are inserted.
     // Non-forced duplicates are dropped by the backend dedup logic.
     const draftsToImport = state.draftActivities.filter(
-      (d) =>
-        d.status === "valid" ||
-        d.status === "warning" ||
-        d.status === "duplicate",
+      (d) => d.status === "valid" || d.status === "warning" || d.status === "duplicate",
     );
     if (draftsToImport.length === 0) {
       setImportError(t("activity:import.confirm.noValidActivities"));
@@ -416,10 +392,7 @@ export function ConfirmStep() {
     const createdAssetIdsByKey: Record<string, string> = {};
 
     try {
-      const pendingAssets = new Map<
-        string,
-        ReturnType<typeof buildNewAssetFromDraft>
-      >();
+      const pendingAssets = new Map<string, ReturnType<typeof buildNewAssetFromDraft>>();
 
       for (const pending of Object.values(state.pendingImportAssets)) {
         pendingAssets.set(pending.key, pending.draft);
@@ -454,12 +427,8 @@ export function ConfirmStep() {
           ...draft,
           assetId:
             draft.assetId ||
-            (draft.importAssetKey
-              ? createdAssetIdsByKey[draft.importAssetKey]
-              : undefined) ||
-            (draft.assetCandidateKey
-              ? createdAssetIdsByKey[draft.assetCandidateKey]
-              : undefined),
+            (draft.importAssetKey ? createdAssetIdsByKey[draft.importAssetKey] : undefined) ||
+            (draft.assetCandidateKey ? createdAssetIdsByKey[draft.assetCandidateKey] : undefined),
         }),
       );
 
@@ -469,9 +438,7 @@ export function ConfirmStep() {
     } catch (error) {
       persistCreatedAssets(createdAssetIdsByKey);
       setImportError(
-        error instanceof Error
-          ? error.message
-          : t("activity:import.confirm.failedToPrepareAssets"),
+        error instanceof Error ? error.message : t("activity:import.confirm.failedToPrepareAssets"),
       );
     } finally {
       setIsPreparingAssets(false);
@@ -491,11 +458,7 @@ export function ConfirmStep() {
           description={importError}
         >
           <div className="mt-4">
-            <Button
-              variant="destructive"
-              onClick={() => setImportError(null)}
-              size="sm"
-            >
+            <Button variant="destructive" onClick={() => setImportError(null)} size="sm">
               {t("activity:import.confirm.tryAgain")}
             </Button>
           </div>
@@ -529,18 +492,13 @@ export function ConfirmStep() {
           title={t("activity:import.confirm.readyTitle", {
             count: summary.toImport,
           })}
-          description={t(
-            "activity:import.confirm.forcedDuplicatesDescription",
-            {
-              count: summary.forcedDuplicates,
-            },
-          )}
+          description={t("activity:import.confirm.forcedDuplicatesDescription", {
+            count: summary.forcedDuplicates,
+          })}
         />
       ) : (
         <div>
-          <p className="text-muted-foreground">
-            {t("activity:import.confirm.reviewSummary")}
-          </p>
+          <p className="text-muted-foreground">{t("activity:import.confirm.reviewSummary")}</p>
         </div>
       )}
 
@@ -567,12 +525,8 @@ export function ConfirmStep() {
               <Icons.Import className="text-primary-foreground h-5 w-5" />
             </div>
             <div>
-              <div className="text-primary text-sm">
-                {t("activity:import.confirm.toImport")}
-              </div>
-              <div className="text-primary text-2xl font-semibold">
-                {summary.toImport}
-              </div>
+              <div className="text-primary text-sm">{t("activity:import.confirm.toImport")}</div>
+              <div className="text-primary text-2xl font-semibold">{summary.toImport}</div>
             </div>
           </div>
 
@@ -585,9 +539,7 @@ export function ConfirmStep() {
               <div className="text-muted-foreground text-sm">
                 {t("activity:import.confirm.skipped")}
               </div>
-              <div className="text-muted-foreground text-2xl font-semibold">
-                {skippedTotal}
-              </div>
+              <div className="text-muted-foreground text-2xl font-semibold">{skippedTotal}</div>
             </div>
           </div>
         </div>
@@ -658,10 +610,7 @@ export function ConfirmStep() {
             disabled={isProcessing}
             className="mt-0.5"
           />
-          <label
-            htmlFor="import-add-funding"
-            className="cursor-pointer space-y-1"
-          >
+          <label htmlFor="import-add-funding" className="cursor-pointer space-y-1">
             <span className="block text-sm font-medium">
               {t("activity:import.confirm.fundingTitle")}
             </span>

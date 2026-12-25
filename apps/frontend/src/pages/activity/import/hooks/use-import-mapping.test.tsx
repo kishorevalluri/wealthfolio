@@ -21,9 +21,7 @@ function createWrapper() {
   });
 
   return function Wrapper({ children }: { children: ReactNode }) {
-    return (
-      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
-    );
+    return <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>;
   };
 }
 
@@ -38,14 +36,7 @@ describe("CSV column auto-mapping", () => {
     "Credit Amount",
     "Balance",
   ];
-  const canonicalHeaders = [
-    "date",
-    "account",
-    "amount",
-    "activityType",
-    "subtype",
-    "comment",
-  ];
+  const canonicalHeaders = ["date", "account", "amount", "activityType", "subtype", "comment"];
 
   const profiles = [
     { name: "investment", profile: DEFAULT_ACTIVITY_IMPORT_PROFILE },
@@ -98,11 +89,7 @@ describe("CSV column auto-mapping", () => {
       };
 
       expect(
-        computeFieldMappings(
-          [...bankHeaders, ...canonicalHeaders],
-          saved,
-          profile,
-        ),
+        computeFieldMappings([...bankHeaders, ...canonicalHeaders], saved, profile),
       ).toMatchObject(saved);
     });
 
@@ -119,27 +106,14 @@ describe("CSV column auto-mapping", () => {
 
   it("prefers canonical investment fields over earlier aliases", () => {
     expect(
-      initializeColumnMapping([
-        "Ticker",
-        "Price",
-        "Total",
-        "symbol",
-        "unitPrice",
-        "amount",
-      ]),
+      initializeColumnMapping(["Ticker", "Price", "Total", "symbol", "unitPrice", "amount"]),
     ).toEqual({ symbol: "symbol", unitPrice: "unitPrice", amount: "amount" });
   });
 
   it("maps a trade list's side column to the activity type", () => {
-    expect(
-      initializeColumnMapping(["Date", "Side", "Symbol"]).activityType,
-    ).toBe("Side");
-    expect(
-      initializeColumnMapping(["Date", "Buy/Sell", "Symbol"]).activityType,
-    ).toBe("Buy/Sell");
-    expect(
-      initializeColumnMapping(["Date", "B/S", "Symbol"]).activityType,
-    ).toBe("B/S");
+    expect(initializeColumnMapping(["Date", "Side", "Symbol"]).activityType).toBe("Side");
+    expect(initializeColumnMapping(["Date", "Buy/Sell", "Symbol"]).activityType).toBe("Buy/Sell");
+    expect(initializeColumnMapping(["Date", "B/S", "Symbol"]).activityType).toBe("B/S");
   });
 
   it("continues matching exact, word-boundary, and substring aliases without canonical columns", () => {
@@ -160,26 +134,16 @@ describe("CSV column auto-mapping", () => {
     });
   });
 
-  it.each([
-    CASH_TRANSACTION_IMPORT_PROFILE,
-    CREDIT_CARD_TRANSACTION_IMPORT_PROFILE,
-  ])(
+  it.each([CASH_TRANSACTION_IMPORT_PROFILE, CREDIT_CARD_TRANSACTION_IMPORT_PROFILE])(
     "treats a bank's Amount column as canonical alongside Debit and Credit ($label)",
     (profile) => {
       expect(
-        computeFieldMappings(
-          ["Date", "Amount", "Debit", "Credit"],
-          undefined,
-          profile,
-        ),
+        computeFieldMappings(["Date", "Amount", "Debit", "Credit"], undefined, profile),
       ).toEqual({ date: "Date", amount: "Amount" });
     },
   );
 
-  it.each([
-    CASH_TRANSACTION_IMPORT_PROFILE,
-    CREDIT_CARD_TRANSACTION_IMPORT_PROFILE,
-  ])(
+  it.each([CASH_TRANSACTION_IMPORT_PROFILE, CREDIT_CARD_TRANSACTION_IMPORT_PROFILE])(
     "preserves debit/credit fallbacks when there is no canonical amount ($label)",
     (profile) => {
       expect(
@@ -207,16 +171,8 @@ describe("useImportMapping activity type mappings", () => {
   });
 
   it("auto-maps tax and withholding aliases", () => {
-    const tradeMapping = initializeColumnMapping([
-      "Date",
-      "Stamp Duty",
-      "Amount",
-    ]);
-    const incomeMapping = initializeColumnMapping([
-      "Date",
-      "Withholding Tax",
-      "Amount",
-    ]);
+    const tradeMapping = initializeColumnMapping(["Date", "Stamp Duty", "Amount"]);
+    const incomeMapping = initializeColumnMapping(["Date", "Withholding Tax", "Amount"]);
 
     expect(tradeMapping[ImportFormat.TAX]).toBe("Stamp Duty");
     expect(incomeMapping[ImportFormat.TAX]).toBe("Withholding Tax");
@@ -227,12 +183,10 @@ describe("useImportMapping activity type mappings", () => {
       wrapper: createWrapper(),
     });
 
-    expect(result.current.mapping.activityMappings[ActivityType.BUY]).toEqual([
-      "BUY",
+    expect(result.current.mapping.activityMappings[ActivityType.BUY]).toEqual(["BUY"]);
+    expect(result.current.mapping.activityMappings[ActivityType.WITHDRAWAL]).toEqual([
+      "WITHDRAWAL",
     ]);
-    expect(
-      result.current.mapping.activityMappings[ActivityType.WITHDRAWAL],
-    ).toEqual(["WITHDRAWAL"]);
   });
 
   it("stores full normalized labels and clears mappings without leaving empty keys", () => {
@@ -254,23 +208,18 @@ describe("useImportMapping activity type mappings", () => {
     );
 
     act(() => {
-      result.current.handleActivityTypeMapping(
-        "Dividend Qualified",
-        ActivityType.DIVIDEND,
-      );
+      result.current.handleActivityTypeMapping("Dividend Qualified", ActivityType.DIVIDEND);
     });
 
-    expect(
-      result.current.mapping.activityMappings[ActivityType.DIVIDEND],
-    ).toEqual(["DIVIDEND_QUALIFIED"]);
+    expect(result.current.mapping.activityMappings[ActivityType.DIVIDEND]).toEqual([
+      "DIVIDEND_QUALIFIED",
+    ]);
 
     act(() => {
       result.current.handleActivityTypeMapping("Dividend Qualified", "");
     });
 
-    expect(
-      result.current.mapping.activityMappings[ActivityType.DIVIDEND],
-    ).toBeUndefined();
+    expect(result.current.mapping.activityMappings[ActivityType.DIVIDEND]).toBeUndefined();
     expect(result.current.mapping.activityMappings[""]).toBeUndefined();
   });
 
@@ -293,25 +242,17 @@ describe("useImportMapping activity type mappings", () => {
     );
 
     act(() => {
-      result.current.handleActivityTypeMapping(
-        "Transfer Out Fee",
-        ActivityType.FEE,
-      );
+      result.current.handleActivityTypeMapping("Transfer Out Fee", ActivityType.FEE);
     });
 
     act(() => {
-      result.current.handleActivityTypeMapping(
-        "Transfer Out",
-        ActivityType.TRANSFER_OUT,
-      );
+      result.current.handleActivityTypeMapping("Transfer Out", ActivityType.TRANSFER_OUT);
     });
 
-    expect(result.current.mapping.activityMappings[ActivityType.FEE]).toEqual([
-      "TRANSFER_OUT_FEE",
+    expect(result.current.mapping.activityMappings[ActivityType.FEE]).toEqual(["TRANSFER_OUT_FEE"]);
+    expect(result.current.mapping.activityMappings[ActivityType.TRANSFER_OUT]).toEqual([
+      "TRANSFER_OUT",
     ]);
-    expect(
-      result.current.mapping.activityMappings[ActivityType.TRANSFER_OUT],
-    ).toEqual(["TRANSFER_OUT"]);
   });
 
   it("preserves provider metadata when mapping a CSV symbol from search", () => {
@@ -339,14 +280,12 @@ describe("useImportMapping activity type mappings", () => {
     });
 
     expect(result.current.mapping.symbolMappings["SHOP.TO"]).toBe("SHOP");
-    expect(result.current.mapping.symbolMappingMeta?.["SHOP.TO"]).toMatchObject(
-      {
-        exchangeMic: "XTSE",
-        quoteCcy: "CAD",
-        instrumentType: "EQUITY",
-        providerId: "YAHOO",
-        providerSymbol: "SHOP.TO",
-      },
-    );
+    expect(result.current.mapping.symbolMappingMeta?.["SHOP.TO"]).toMatchObject({
+      exchangeMic: "XTSE",
+      quoteCcy: "CAD",
+      instrumentType: "EQUITY",
+      providerId: "YAHOO",
+      providerSymbol: "SHOP.TO",
+    });
   });
 });

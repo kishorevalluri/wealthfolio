@@ -1,11 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { ActivityType } from "@/lib/constants";
 import type { ActivityImport } from "@/lib/types";
-import {
-  buildFundingActivities,
-  shouldOfferFunding,
-  tradeCashEffect,
-} from "./funding-activities";
+import { buildFundingActivities, shouldOfferFunding, tradeCashEffect } from "./funding-activities";
 
 const labels = { deposit: "Money in (added)", withdrawal: "Money out (added)" };
 
@@ -25,24 +21,18 @@ function row(overrides: Partial<ActivityImport>): ActivityImport {
 
 describe("tradeCashEffect", () => {
   it("uses the amount as the final cash of a trade", () => {
-    expect(
-      tradeCashEffect(
-        row({ amount: 1000, quantity: 9.99, unitPrice: 100, fee: 1 }),
-      ),
-    ).toBe(-1000);
-    expect(
-      tradeCashEffect(
-        row({ activityType: ActivityType.SELL, amount: "1500.5" }),
-      ),
-    ).toBe(1500.5);
+    expect(tradeCashEffect(row({ amount: 1000, quantity: 9.99, unitPrice: 100, fee: 1 }))).toBe(
+      -1000,
+    );
+    expect(tradeCashEffect(row({ activityType: ActivityType.SELL, amount: "1500.5" }))).toBe(
+      1500.5,
+    );
   });
 
   it("treats an amount equal to quantity x price as the value before charges", () => {
-    expect(
-      tradeCashEffect(
-        row({ amount: 500, quantity: 10, unitPrice: 50, fee: 0.25 }),
-      ),
-    ).toBe(-500.25);
+    expect(tradeCashEffect(row({ amount: 500, quantity: 10, unitPrice: 50, fee: 0.25 }))).toBe(
+      -500.25,
+    );
     expect(
       tradeCashEffect(
         row({
@@ -57,9 +47,7 @@ describe("tradeCashEffect", () => {
   });
 
   it("adds charges to a purchase and takes them off a sale when there is no amount", () => {
-    expect(
-      tradeCashEffect(row({ quantity: 10, unitPrice: 50, fee: 2, tax: 1 })),
-    ).toBe(-503);
+    expect(tradeCashEffect(row({ quantity: 10, unitPrice: 50, fee: 2, tax: 1 }))).toBe(-503);
     expect(
       tradeCashEffect(
         row({
@@ -74,9 +62,7 @@ describe("tradeCashEffect", () => {
   });
 
   it("ignores rows that are not trades or have no figures", () => {
-    expect(
-      tradeCashEffect(row({ activityType: ActivityType.DIVIDEND, amount: 10 })),
-    ).toBeNull();
+    expect(tradeCashEffect(row({ activityType: ActivityType.DIVIDEND, amount: 10 }))).toBeNull();
     expect(tradeCashEffect(row({ quantity: 5 }))).toBeNull();
   });
 });
@@ -119,11 +105,9 @@ describe("shouldOfferFunding", () => {
   });
 
   it("does not offer it without trades", () => {
-    expect(
-      shouldOfferFunding([
-        row({ activityType: ActivityType.DIVIDEND, amount: 5 }),
-      ]),
-    ).toBe(false);
+    expect(shouldOfferFunding([row({ activityType: ActivityType.DIVIDEND, amount: 5 })])).toBe(
+      false,
+    );
   });
 });
 
@@ -145,6 +129,7 @@ describe("buildFundingActivities", () => {
       ],
       labels,
       3,
+      "UTC",
     );
 
     expect(funding).toEqual([
@@ -183,6 +168,7 @@ describe("buildFundingActivities", () => {
       ],
       labels,
       0,
+      "UTC",
     );
 
     expect(funding).toHaveLength(1);
@@ -201,6 +187,7 @@ describe("buildFundingActivities", () => {
       ],
       labels,
       0,
+      "UTC",
     );
 
     expect(funding.map((f) => [f.accountId, f.currency, f.amount])).toEqual([
@@ -210,8 +197,26 @@ describe("buildFundingActivities", () => {
     ]);
   });
 
+  it("puts each trade on its day in the app's time zone", () => {
+    // Midnight in India on 22 Dec is the evening of 21 Dec in UTC.
+    const funding = buildFundingActivities(
+      [
+        row({ date: "2022-12-21T04:35:33.000Z", amount: 1000 }),
+        row({ date: "2022-12-21T18:30:00.000Z", activityType: ActivityType.SELL, amount: 400 }),
+      ],
+      labels,
+      0,
+      "Asia/Kolkata",
+    );
+
+    expect(funding.map((f) => [f.activityType, f.amount])).toEqual([
+      [ActivityType.DEPOSIT, 1000],
+      [ActivityType.WITHDRAWAL, 400],
+    ]);
+  });
+
   it("totals in whole paise so many small rows add up exactly", () => {
     const rows = Array.from({ length: 10 }, () => row({ amount: 0.1 }));
-    expect(buildFundingActivities(rows, labels, 0)[0]?.amount).toBe(1);
+    expect(buildFundingActivities(rows, labels, 0, "UTC")[0]?.amount).toBe(1);
   });
 });
