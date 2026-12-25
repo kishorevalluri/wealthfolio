@@ -130,9 +130,15 @@ static CHARGE: LazyLock<Regex> = LazyLock::new(|| {
 /// units and the unit balance, with no amount or NAV.
 static ALLOTMENT: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(&format!(
-        r"(?i)^({DATE})\s+(creation\s+of\s+units[^*\d()]{{0,80}}?)\s+([\d,]+\.\d+)\s+([\d,]+\.\d+)(?:\s|$)"
+        r"(?i)^({DATE})\s+(creation\s+of\s+units[^*]{{0,120}}?)\s+([\d,]+\.\d+)\s+([\d,]+\.\d+)(?:\s|$)"
     ))
     .expect("hard-coded regex is valid")
+});
+
+/// "Opening Unit Balance: 100.000", which starts a scheme's rows.
+static OPENING: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)Opening\s+Unit\s+Balance\s*:\s*([\d,]+\.\d+)")
+        .expect("hard-coded regex is valid")
 });
 
 /// "10-Mar-2023 IDCW Paid @ Rs.1.00 per unit 1,234.00": a payout with no units.
@@ -254,6 +260,8 @@ enum Event {
         desc: String,
         amount: Decimal,
     },
+    /// The units a scheme's rows start from.
+    Opening(Decimal),
     /// Units allotted with no amount (a segregated portfolio's creation).
     Allotment {
         date: String,
@@ -302,6 +310,11 @@ pub fn parse_cams_kfin_cas(text: &str) -> (Vec<String>, Vec<Vec<String>>) {
             start,
             Event::Scheme(clean_scheme(name), caps[1].replace(' ', "").to_uppercase()),
         ));
+    }
+    for caps in OPENING.captures_iter(&stream) {
+        if let Some(units) = number(&caps[1]) {
+            events.push((caps.get(0).expect("match").start(), Event::Opening(units)));
+        }
     }
     // Each transaction starts with its date and ends before the next date,
     // so a row is read within its own stretch of text.
@@ -364,6 +377,8 @@ pub fn parse_cams_kfin_cas(text: &str) -> (Vec<String>, Vec<Vec<String>>) {
     events.sort_by_key(|(start, _)| *start);
 
     let mut rows: Vec<Row> = Vec::new();
+    // Units each scheme's rows start from, by folio and ISIN.
+    let mut openings: Vec<(String, String, Decimal)> = Vec::new();
     let mut folio = String::new();
     let mut scheme = String::new();
     let mut isin = String::new();
@@ -492,6 +507,11 @@ pub fn parse_cams_kfin_cas(text: &str) -> (Vec<String>, Vec<Vec<String>>) {
                     comment: format!("CAS: {desc}"),
                 });
             }
+            Event::Opening(units) => {
+                if !isin.is_empty() && !units.is_zero() {
+                    openings.push((folio.clone(), isin.clone(), units));
+                }
+            }
             Event::Allotment {
                 date,
                 desc,
@@ -525,7 +545,7 @@ pub fn parse_cams_kfin_cas(text: &str) -> (Vec<String>, Vec<Vec<String>>) {
         }
     }
 
-    let rows = pair_segregations(rows);
+    let rows = pair_segregations(rows, &openings);
     (headers, rows.iter().map(Row::cells).collect())
 }
 
@@ -543,7 +563,7 @@ fn statement_date(date: &str) -> Option<chrono::NaiveDate> {
 /// portfolio is usually created after the defaulted bond is written down to
 /// nil, so the share is 0, with a note to check it. With no such scheme the
 /// credit stays alone, and the import takes the units in at no cost.
-fn pair_segregations(rows: Vec<Row>) -> Vec<Row> {
+fn pair_segregations(rows: Vec<Row>, openings: &[(String, String, Decimal)]) -> Vec<Row> {
     if !rows.iter().any(|r| r.kind == SEGREGATION_IN) {
         return rows;
     }
@@ -578,8 +598,22 @@ fn pair_segregations(rows: Vec<Row>) -> Vec<Row> {
         };
         let issuer = row.isin.get(..7).unwrap_or_default();
         // Units of each other scheme of the fund house in the folio, held at
-        // the end of the segregation day.
+        // the end of the segregation day, from the units it opened with.
         let mut held: Vec<(String, String, Decimal)> = Vec::new();
+        for (folio, isin, units) in openings {
+            if *folio != row.folio || *isin == row.isin || isin.get(..7) != Some(issuer) {
+                continue;
+            }
+            let scheme = merged
+                .iter()
+                .find(|r| r.folio == *folio && r.isin == *isin)
+                .map(|r| r.scheme.clone())
+                .unwrap_or_default();
+            match held.iter_mut().find(|(i, _, _)| i == isin) {
+                Some(entry) => entry.2 += *units,
+                None => held.push((isin.clone(), scheme, *units)),
+            }
+        }
         for other in &merged {
             if other.folio != row.folio
                 || other.isin == row.isin
@@ -596,7 +630,12 @@ fn pair_segregations(rows: Vec<Row>) -> Vec<Row> {
                 -other.units
             };
             match held.iter_mut().find(|(isin, _, _)| *isin == other.isin) {
-                Some(entry) => entry.2 += signed,
+                Some(entry) => {
+                    entry.2 += signed;
+                    if entry.1.is_empty() {
+                        entry.1 = other.scheme.clone();
+                    }
+                }
                 None => held.push((other.isin.clone(), other.scheme.clone(), signed)),
             }
         }
@@ -852,5 +891,38 @@ The cost of acquisition of units allotted in the segregated portfolio is proport
             .filter(|r| r["ISIN"] == "INF000X01EE5" && r["Transaction Description"] == REDEMPTION)
             .collect();
         assert_eq!(payouts.len(), 2);
+    }
+
+    #[test]
+    fn counts_units_held_from_the_opening_balance() {
+        // A statement that starts after the purchases: the main scheme opens
+        // with units, and the portfolio's name holds digits and brackets.
+        let text = r#"
+Example Mutual Fund
+Folio No: 2222222 / 0 PAN: XXXXX0000X KYC: OK PAN: OK
+EX1-Example Credit Risk Fund - Direct Plan - Growth (Non-Demat) - ISIN: INF000X01CC5(Advisor: 0000000000) Registrar : CAMS
+Opening Unit Balance: 500.000
+19-Mar-2020 Redemption Of Units (2,200.00) (200.000) 11.0000 300.000
+Closing Unit Balance: 300.000
+EX3-Example Credit Risk Fund-Segregated Portfolio 2 (9.50% Example Ltd-01JAN22) (Non-Demat) - ISIN: INF000X01EE7(Advisor: 0000000000) Registrar : CAMS
+Opening Unit Balance: 0.000
+24-Jan-2020 Creation of units - Segregated Portfolio 2 (Example Ltd) 500.000 500.000
+Closing Unit Balance: 500.000
+"#;
+        let (_, rows) = parse_cams_kfin_cas(text);
+        let rows = by_header(&rows);
+        let legs: Vec<_> = rows
+            .iter()
+            .filter(|r| r["Transaction Description"].starts_with("SEGREGATION"))
+            .collect();
+        assert_eq!(legs.len(), 2, "{rows:#?}");
+        assert_eq!(legs[0]["Transaction Description"], SEGREGATION_OUT);
+        assert_eq!(legs[0]["ISIN"], "INF000X01CC5");
+        assert_eq!(
+            legs[0]["Scheme Name"],
+            "Example Credit Risk Fund - Direct Plan - Growth"
+        );
+        assert_eq!(legs[0]["Units"], "500");
+        assert_eq!(legs[1]["Units"], "500");
     }
 }

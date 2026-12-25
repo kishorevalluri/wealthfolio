@@ -1072,8 +1072,12 @@ export const SEGREGATION_CREDIT_LABEL = "SEGREGATION CREDIT";
  * (Section 2(42A)) and a share of the unit's cost (Section 49(2AG)). That is
  * a demerger, so a debit and a credit of one account and day become one
  * (SPIN_OFF_OUT with the share as its price, and SPIN_OFF_IN, sharing a group
- * id). A credit left alone, with no type mapped, becomes a buy at a price of
- * 0; a debit left alone carries nothing and is skipped.
+ * id). A fund house can carve out several schemes on one day, so a debit
+ * pairs with the credit of the same fund house and the same units (one
+ * segregated unit per main unit), the first after it when several match, as
+ * the parser writes each debit just before its credit. A credit left alone,
+ * with no type mapped, becomes a buy at a price of 0; a debit left alone
+ * carries nothing and is skipped.
  */
 function pairSegregations(
   drafts: DraftActivity[],
@@ -1105,11 +1109,26 @@ function pairSegregations(
     } as DraftActivity;
   };
   const isinOf = (index: number) => drafts[index].isin!.trim().toUpperCase();
+  const issuerOf = (index: number) => isinOf(index).slice(0, 7);
+  const sameUnits = (a: number, b: number) =>
+    Math.abs(Number(drafts[a].quantity) - Number(drafts[b].quantity)) <= 0.001;
   for (const { debits, credits } of groups.values()) {
-    const paired =
-      debits.length === 1 && credits.length === 1 && isinOf(debits[0]) !== isinOf(credits[0]);
-    if (paired) {
-      const [debit, credit] = [debits[0], credits[0]];
+    const openCredits = [...credits];
+    const unpairedDebits: number[] = [];
+    for (const debit of debits) {
+      const matches = openCredits.filter(
+        (credit) =>
+          issuerOf(credit) === issuerOf(debit) &&
+          isinOf(credit) !== isinOf(debit) &&
+          sameUnits(debit, credit),
+      );
+      const credit =
+        matches.length === 1 ? matches[0] : (matches.find((c) => c > debit) ?? matches[0]);
+      if (credit === undefined) {
+        unpairedDebits.push(debit);
+        continue;
+      }
+      openCredits.splice(openCredits.indexOf(credit), 1);
       const groupId = [
         "cas-seg",
         drafts[debit].accountId,
@@ -1138,9 +1157,8 @@ function pairSegregations(
         fee: undefined,
         tax: undefined,
       });
-      continue;
     }
-    for (const credit of credits) {
+    for (const credit of openCredits) {
       if (drafts[credit].activityType) continue;
       revalidate(credit, {
         ...drafts[credit],
@@ -1151,7 +1169,7 @@ function pairSegregations(
         tax: undefined,
       });
     }
-    for (const debit of debits) {
+    for (const debit of unpairedDebits) {
       if (drafts[debit].activityType) continue;
       result[debit] = {
         ...drafts[debit],

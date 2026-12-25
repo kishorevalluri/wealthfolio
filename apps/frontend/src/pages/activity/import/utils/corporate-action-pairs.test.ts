@@ -436,6 +436,24 @@ describe("Mutual fund segregated portfolios", () => {
     expect(Number(sent.unitPrice)).toBe(0);
   });
 
+  it("pairs several segregations of one fund house on one day by units", () => {
+    const drafts = draftsFor([
+      seg("SEGREGATION DEBIT", "INF000X01CC3", "310", "0"),
+      seg("SEGREGATION CREDIT", "INF000X01EE5", "310", "0"),
+      seg("SEGREGATION DEBIT", "INF000X01FF1", "120.5", "0"),
+      seg("SEGREGATION CREDIT", "INF000X01GG9", "120.5", "0"),
+    ]);
+    expect(drafts.map((d) => d.subtype)).toEqual([
+      ACTIVITY_SUBTYPES.SPIN_OFF_OUT,
+      ACTIVITY_SUBTYPES.SPIN_OFF_IN,
+      ACTIVITY_SUBTYPES.SPIN_OFF_OUT,
+      ACTIVITY_SUBTYPES.SPIN_OFF_IN,
+    ]);
+    expect(drafts[1].sourceGroupId).toBe(drafts[0].sourceGroupId);
+    expect(drafts[3].sourceGroupId).toBe(drafts[2].sourceGroupId);
+    expect(drafts[2].sourceGroupId).not.toBe(drafts[0].sourceGroupId);
+  });
+
   it("takes a segregation credit with no debit in at no cost", () => {
     const [pocket] = draftsFor([seg("SEGREGATION CREDIT", "INF000X01EE5", "310", "0")]);
     expect(pocket.activityType).toBe(ActivityType.BUY);

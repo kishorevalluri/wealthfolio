@@ -3658,21 +3658,16 @@ impl ActivityService {
         }
     }
 
-    /// The ISIN of an import row that names an Indian mutual fund (`INF…`)
-    /// with no exchange: a fund held with the fund house, not a listed ETF.
-    fn closed_fund_isin(candidate: &ImportAssetCandidate) -> Option<String> {
-        let has_exchange = candidate
-            .exchange_mic
-            .as_deref()
-            .is_some_and(|mic| !mic.trim().is_empty());
-        if has_exchange {
+    /// The ISIN of an import row that names an Indian mutual fund (`INF…`,
+    /// check digit verified) with no exchange: a fund held with the fund
+    /// house, not a listed ETF.
+    fn unlisted_fund_isin(isin: Option<&str>, exchange_mic: Option<&str>) -> Option<String> {
+        if exchange_mic.is_some_and(|mic| !mic.trim().is_empty()) {
             return None;
         }
-        candidate
-            .isin
-            .as_deref()
-            .map(|isin| isin.trim().to_uppercase())
-            .filter(|isin| isin.starts_with("INF") && crate::utils::isin::looks_like_isin(isin))
+        isin.map(|isin| isin.trim().to_uppercase())
+            .filter(|isin| isin.starts_with("INF"))
+            .filter(|isin| crate::utils::isin::parse_isin(isin).is_ok())
     }
 
     /// A closed or merged Indian fund that no price source lists any more (AMFI
@@ -5962,7 +5957,22 @@ impl ActivityService {
             // with no MIC are still matched.
             let is_equity = effective_kind == AssetKind::Investment
                 && effective_instrument_type.as_ref() == Some(&InstrumentType::Equity);
-            if is_equity && resolved_mic.is_none() && !is_manual_quote && existing_id.is_none() {
+            // An Indian mutual fund held with the fund house has no exchange:
+            // AMFI prices it by its ISIN, also a closed or merged one that the
+            // assets step added from the statement.
+            let is_unlisted_fund = is_equity
+                && resolved_mic.is_none()
+                && Self::unlisted_fund_isin(
+                    activity.isin.as_deref().or(Some(activity.symbol.as_str())),
+                    activity.exchange_mic.as_deref(),
+                )
+                .is_some();
+            if is_equity
+                && resolved_mic.is_none()
+                && !is_manual_quote
+                && !is_unlisted_fund
+                && existing_id.is_none()
+            {
                 activity.is_valid = false;
                 let mut errors = std::collections::HashMap::new();
                 errors.insert(
@@ -7854,7 +7864,19 @@ impl ActivityServiceTrait for ActivityService {
                     // A closed or merged Indian fund: no provider lists it any
                     // more, but its ISIN is valid. Keep it as a fund named as
                     // on the statement instead of asking for a ticker.
-                    if let Some(isin) = Self::closed_fund_isin(&candidate) {
+                    // Only when no provider resolved it: a live fund that only
+                    // AMFI lists has no exchange either, and keeps AMFI's draft.
+                    let unresolved =
+                        resolved.provider_id.is_none() && resolved.provider_symbol.is_none();
+                    if let Some(isin) = unresolved
+                        .then(|| {
+                            Self::unlisted_fund_isin(
+                                candidate.isin.as_deref(),
+                                candidate.exchange_mic.as_deref(),
+                            )
+                        })
+                        .flatten()
+                    {
                         return Self::closed_fund_preview(candidate, isin);
                     }
                     let mut errors = HashMap::new();
