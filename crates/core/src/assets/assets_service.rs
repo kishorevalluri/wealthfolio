@@ -479,6 +479,22 @@ impl AssetService {
             })
     }
 
+    /// An Indian share (`INE...` ISIN, as its symbol or a separate identifier)
+    /// with no exchange.
+    fn is_unlisted_indian_share(
+        instrument_type: Option<&InstrumentType>,
+        instrument_symbol: Option<&str>,
+        isin: Option<&str>,
+        exchange_mic: Option<&str>,
+    ) -> bool {
+        matches!(instrument_type, Some(InstrumentType::Equity))
+            && exchange_mic.is_none_or(|mic| mic.trim().is_empty())
+            && [instrument_symbol, isin].into_iter().flatten().any(|id| {
+                let id = id.trim();
+                looks_like_isin(id) && id.get(..3).is_some_and(|p| p.eq_ignore_ascii_case("INE"))
+            })
+    }
+
     /// The ISIN in an asset's `metadata.identifiers`, if it has one.
     fn metadata_isin(metadata: Option<&serde_json::Value>) -> Option<&str> {
         metadata?.get("identifiers")?.get("isin")?.as_str()
@@ -520,6 +536,13 @@ impl AssetService {
         // AMFI publishes the NAVs of these funds; Yahoo has none for them.
         if Self::is_unlisted_indian_fund(instrument_type, instrument_symbol, isin, exchange_mic) {
             return Some(serde_json::json!({ "preferred_provider": "AMFI" }));
+        }
+
+        // An Indian share with no exchange (a delisted one, say): NSE's daily
+        // files list it by ISIN for the days it traded. Listed shares need no
+        // choice: NSE ranks ahead of Yahoo for XNSE and XBOM.
+        if Self::is_unlisted_indian_share(instrument_type, instrument_symbol, isin, exchange_mic) {
+            return Some(serde_json::json!({ "preferred_provider": "NSE_BHAVCOPY" }));
         }
 
         if matches!(instrument_type, Some(InstrumentType::Equity))
@@ -6422,8 +6445,11 @@ mod tests {
             QuoteMode::Market
         )
         .is_none());
-        // Not an Indian fund ISIN, or not a fund.
-        assert!(infer(equity, Some("INE002A01018"), None, None, QuoteMode::Market).is_none());
+        // Not an Indian fund ISIN, or not a fund. (An Indian share goes to NSE.)
+        assert_eq!(
+            infer(equity, Some("INE002A01018"), None, None, QuoteMode::Market),
+            Some(serde_json::json!({ "preferred_provider": "NSE_BHAVCOPY" }))
+        );
         assert!(infer(equity, Some("US0378331005"), None, None, QuoteMode::Market).is_none());
         assert!(infer(
             Some(&InstrumentType::Bond),
@@ -6435,6 +6461,37 @@ mod tests {
         .is_none());
         // Manual assets are not priced by a provider.
         assert!(infer(equity, Some("INF879O01027"), None, None, QuoteMode::Manual).is_none());
+    }
+
+    #[test]
+    fn test_unlisted_indian_share_prefers_nse_bhavcopy() {
+        let nse = Some(serde_json::json!({ "preferred_provider": "NSE_BHAVCOPY" }));
+        let infer = |symbol, isin, mic, mode| {
+            AssetService::inferred_provider_config(
+                mode,
+                Some(&InstrumentType::Equity),
+                symbol,
+                isin,
+                mic,
+            )
+        };
+        assert_eq!(
+            infer(Some("HDFC"), Some("INE001A01036"), None, QuoteMode::Market),
+            nse
+        );
+        assert_eq!(
+            infer(Some("ine043d01016"), None, None, QuoteMode::Market),
+            nse
+        );
+        // Listed shares rank NSE first without a choice; manual assets keep none.
+        assert!(infer(
+            Some("HDFCBANK"),
+            Some("INE040A01034"),
+            Some("XNSE"),
+            QuoteMode::Market
+        )
+        .is_none());
+        assert!(infer(Some("HDFC"), Some("INE001A01036"), None, QuoteMode::Manual).is_none());
     }
 
     #[test]

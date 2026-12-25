@@ -1,0 +1,1007 @@
+//! NSE bhavcopy provider: end-of-day prices of Indian shares and ETFs from the
+//! National Stock Exchange's daily files. No API key or sign-in required.
+//!
+//! - NSE publishes one file per trading day (the "bhavcopy") with the open,
+//!   high, low, close and volume of every security traded that day, delisted
+//!   ones included for the days they traded. From 8 July 2024 the file is in
+//!   the UDiFF layout; earlier days use the older `cm…bhav.csv` layout, which
+//!   has an ISIN column from about 2011.
+//! - Prices are as traded, not adjusted for splits or bonuses. The portfolio
+//!   engine tells adjusted from unadjusted history around recorded splits, and
+//!   bonuses are recorded as buys at price 0, which needs unadjusted prices.
+//! - A security is found by ISIN, so a renamed symbol keeps its history, and by
+//!   NSE symbol for days without an ISIN column. A split can give a share a new
+//!   ISIN with the same issuer code; the symbol bridges those days.
+//! - Day files are kept on disk (see [`default_cache_dir`]), so every asset and
+//!   every later sync reads a day from NSE once. A day without a file (holiday)
+//!   is remembered once it is a week old; today's file appears in the evening.
+//! - When NSE has no row for the security in a range it has files for, or
+//!   can't be reached, the registry falls back to the next provider (Yahoo).
+
+use std::collections::{HashMap, VecDeque};
+use std::io::{Cursor, Read};
+use std::path::{Path, PathBuf};
+use std::str::FromStr;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use async_trait::async_trait;
+use chrono::{DateTime, Datelike, Days, FixedOffset, NaiveDate, NaiveTime, TimeZone, Utc, Weekday};
+use log::{debug, warn};
+use reqwest::{Client, StatusCode};
+use rust_decimal::Decimal;
+use tokio::sync::Mutex;
+
+use crate::errors::MarketDataError;
+use crate::models::{Coverage, InstrumentKind, ProviderInstrument, Quote, QuoteContext};
+use crate::provider::{MarketDataProvider, ProviderCapabilities, RateLimit};
+
+pub const PROVIDER_ID: &str = "NSE_BHAVCOPY";
+const CURRENCY: &str = "INR";
+const ARCHIVE_HOST: &str = "https://nsearchives.nseindia.com";
+/// NSE's archives turn away clients that don't look like a browser.
+const USER_AGENT: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36";
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+/// Pause between downloads, to stay a polite client of NSE's archives.
+const DOWNLOAD_GAP: Duration = Duration::from_millis(250);
+/// Attempts per file before a network failure is reported.
+const DOWNLOAD_ATTEMPTS: u32 = 3;
+/// Parsed day files kept in memory.
+const MEMORY_DAYS: usize = 400;
+/// A missing file this many days old is a holiday, not a late file.
+const SETTLED_AFTER_DAYS: u64 = 7;
+/// How long a missing recent file is believed before NSE is asked again.
+const RECENT_MISSING_TTL: Duration = Duration::from_secs(30 * 60);
+/// Days a latest-quote request looks back for the last trading day.
+const LATEST_LOOKBACK_DAYS: u64 = 10;
+/// Separates the NSE symbol from the ISIN in a resolved instrument symbol.
+pub const SYMBOL_ISIN_SEPARATOR: char = '|';
+
+/// The first day of the UDiFF layout.
+fn udiff_start() -> NaiveDate {
+    NaiveDate::from_ymd_opt(2024, 7, 8).expect("valid date")
+}
+
+/// NSE's equity market opened in November 1994.
+fn first_trading_day() -> NaiveDate {
+    NaiveDate::from_ymd_opt(1994, 11, 3).expect("valid date")
+}
+
+/// Today in India, where NSE dates its files.
+fn india_today() -> NaiveDate {
+    let ist = FixedOffset::east_opt(5 * 3600 + 30 * 60).expect("valid offset");
+    Utc::now().with_timezone(&ist).date_naive()
+}
+
+/// Where day files are cached: `WF_NSE_BHAVCOPY_DIR` if set, else the user's
+/// cache folder (`~/Library/Caches` on macOS, `$XDG_CACHE_HOME` or `~/.cache`
+/// elsewhere, `%LOCALAPPDATA%` on Windows) under `wealthfolio/nse-bhavcopy`.
+/// The research database tool reads and fills the same folder.
+pub fn default_cache_dir() -> Option<PathBuf> {
+    if let Some(dir) = std::env::var_os("WF_NSE_BHAVCOPY_DIR").filter(|d| !d.is_empty()) {
+        return Some(PathBuf::from(dir));
+    }
+    let base = if cfg!(target_os = "windows") {
+        std::env::var_os("LOCALAPPDATA").map(PathBuf::from)
+    } else if cfg!(any(target_os = "macos", target_os = "ios")) {
+        std::env::var_os("HOME").map(|home| PathBuf::from(home).join("Library").join("Caches"))
+    } else {
+        std::env::var_os("XDG_CACHE_HOME")
+            .filter(|d| !d.is_empty())
+            .map(PathBuf::from)
+            .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".cache")))
+    };
+    base.map(|base| base.join("wealthfolio").join("nse-bhavcopy"))
+}
+
+// ---------------------------------------------------------------------------
+// Day files
+// ---------------------------------------------------------------------------
+
+/// One security's prices on a day.
+#[derive(Debug, Clone, PartialEq)]
+struct DayRow {
+    symbol: String,
+    isin: Option<String>,
+    open: Option<Decimal>,
+    high: Option<Decimal>,
+    low: Option<Decimal>,
+    close: Decimal,
+    volume: Option<Decimal>,
+}
+
+/// A day file indexed by ISIN and symbol. A security traded in several series
+/// on a day keeps its row from the series ranked first by [`series_rank`].
+#[derive(Debug, Default)]
+struct DayFile {
+    has_isin: bool,
+    by_isin: HashMap<String, (u8, DayRow)>,
+    by_symbol: HashMap<String, (u8, DayRow)>,
+}
+
+/// Rolling settlement (EQ) first, then trade-for-trade (BE, BZ) and SME (SM,
+/// ST) series; any other series (rights entitlements, bonds) last.
+fn series_rank(series: &str) -> u8 {
+    match series {
+        "EQ" => 0,
+        "BE" => 1,
+        "BZ" => 2,
+        "SM" => 3,
+        "ST" => 4,
+        "BL" | "BT" => 5,
+        _ => 9,
+    }
+}
+
+fn keep_best(map: &mut HashMap<String, (u8, DayRow)>, key: String, rank: u8, row: &DayRow) {
+    match map.get(&key) {
+        Some((existing, _)) if *existing <= rank => {}
+        _ => {
+            map.insert(key, (rank, row.clone()));
+        }
+    }
+}
+
+/// Split a CSV line, honouring double quotes.
+fn split_csv_line(line: &str) -> Vec<String> {
+    let mut fields = Vec::new();
+    let mut field = String::new();
+    let mut quoted = false;
+    let mut chars = line.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '"' if quoted && chars.peek() == Some(&'"') => {
+                field.push('"');
+                chars.next();
+            }
+            '"' => quoted = !quoted,
+            ',' if !quoted => fields.push(std::mem::take(&mut field)),
+            _ => field.push(c),
+        }
+    }
+    fields.push(field);
+    fields
+}
+
+fn parse_decimal(value: &str) -> Option<Decimal> {
+    let value = value.trim();
+    if value.is_empty() || value == "-" {
+        return None;
+    }
+    Decimal::from_str(value).ok()
+}
+
+impl DayFile {
+    /// Parse a day file in either layout, finding columns by their headings.
+    /// `None` when the headings are not a bhavcopy's.
+    fn parse(text: &str) -> Option<Self> {
+        let mut lines = text.lines().filter(|line| !line.trim().is_empty());
+        let header: Vec<String> = split_csv_line(lines.next()?.trim_start_matches('\u{feff}'))
+            .into_iter()
+            .map(|h| h.trim().to_ascii_uppercase())
+            .collect();
+        let find = |names: &[&str]| header.iter().position(|h| names.contains(&h.as_str()));
+
+        let symbol = find(&["SYMBOL", "TCKRSYMB"])?;
+        let close = find(&["CLOSE", "CLSPRIC"])?;
+        let series = find(&["SERIES", "SCTYSRS"]);
+        let isin = find(&["ISIN"]);
+        let open = find(&["OPEN", "OPNPRIC"]);
+        let high = find(&["HIGH", "HGHPRIC"]);
+        let low = find(&["LOW", "LWPRIC"]);
+        let volume = find(&["TOTTRDQTY", "TTLTRADGVOL"]);
+
+        let mut file = DayFile {
+            has_isin: isin.is_some(),
+            ..Default::default()
+        };
+        for line in lines {
+            let fields = split_csv_line(line);
+            let cell = |index: Option<usize>| {
+                index
+                    .and_then(|i| fields.get(i))
+                    .map(|v| v.trim())
+                    .filter(|v| !v.is_empty())
+            };
+            let Some(symbol) = cell(Some(symbol)).map(str::to_ascii_uppercase) else {
+                continue;
+            };
+            let Some(close) = cell(Some(close)).and_then(parse_decimal) else {
+                continue;
+            };
+            if close <= Decimal::ZERO {
+                continue;
+            }
+            let row = DayRow {
+                isin: cell(isin)
+                    .map(str::to_ascii_uppercase)
+                    .filter(|v| v.len() == 12),
+                symbol,
+                open: cell(open).and_then(parse_decimal),
+                high: cell(high).and_then(parse_decimal),
+                low: cell(low).and_then(parse_decimal),
+                close,
+                volume: cell(volume).and_then(parse_decimal),
+            };
+            let rank = series_rank(&cell(series).unwrap_or("EQ").to_ascii_uppercase());
+            if let Some(isin) = &row.isin {
+                keep_best(&mut file.by_isin, isin.clone(), rank, &row);
+            }
+            keep_best(&mut file.by_symbol, row.symbol.clone(), rank, &row);
+        }
+        Some(file)
+    }
+
+    /// Read the CSV inside a downloaded zip.
+    fn from_zip(bytes: &[u8]) -> Option<Self> {
+        let mut archive = zip::ZipArchive::new(Cursor::new(bytes)).ok()?;
+        for i in 0..archive.len() {
+            let mut entry = archive.by_index(i).ok()?;
+            if !entry.name().ok()?.to_ascii_lowercase().ends_with(".csv") {
+                continue;
+            }
+            let mut raw = Vec::new();
+            entry.read_to_end(&mut raw).ok()?;
+            return Self::parse(&String::from_utf8_lossy(&raw));
+        }
+        None
+    }
+
+    /// The security's row: by ISIN where the file has ISINs, else by symbol.
+    /// Where the ISIN is missing, a row under the symbol counts only if its
+    /// ISIN has the same issuer code (a split can renumber the ISIN, and a
+    /// symbol can pass to another company).
+    fn find(&self, security: &Security) -> Option<&DayRow> {
+        if let Some(isin) = security.isin.as_deref() {
+            if self.has_isin {
+                if let Some((_, row)) = self.by_isin.get(isin) {
+                    return Some(row);
+                }
+            }
+        }
+        let symbol = security.symbol.as_deref()?;
+        let (_, row) = self.by_symbol.get(symbol)?;
+        match (security.isin.as_deref(), row.isin.as_deref()) {
+            (Some(wanted), Some(found)) if same_issuer(wanted, found) => Some(row),
+            (Some(_), Some(_)) => None,
+            _ => Some(row),
+        }
+    }
+}
+
+/// Indian ISINs carry the issuer in characters 4 to 7 (`INE` + issuer code).
+fn same_issuer(a: &str, b: &str) -> bool {
+    a.len() >= 7 && b.len() >= 7 && a[..7] == b[..7]
+}
+
+// ---------------------------------------------------------------------------
+// The security asked for
+// ---------------------------------------------------------------------------
+
+/// A security as the resolver passes it: `SYMBOL|ISIN`, either part optional.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Security {
+    symbol: Option<String>,
+    isin: Option<String>,
+}
+
+impl Security {
+    fn parse(value: &str) -> Option<Self> {
+        let (symbol, isin) = match value.split_once(SYMBOL_ISIN_SEPARATOR) {
+            Some((symbol, isin)) => (symbol, isin),
+            None if crate::resolver::looks_like_isin(value.trim()) => ("", value),
+            None => (value, ""),
+        };
+        let clean = |v: &str| Some(v.trim().to_ascii_uppercase()).filter(|v| !v.is_empty());
+        let security = Self {
+            symbol: clean(symbol),
+            isin: clean(isin),
+        };
+        (security.symbol.is_some() || security.isin.is_some()).then_some(security)
+    }
+}
+
+fn security_of(instrument: &ProviderInstrument) -> Result<Security, MarketDataError> {
+    let ProviderInstrument::EquitySymbol { symbol } = instrument else {
+        return Err(MarketDataError::UnsupportedAssetType(format!(
+            "{PROVIDER_ID} prices equities only"
+        )));
+    };
+    Security::parse(symbol).ok_or_else(|| MarketDataError::ResolutionFailed {
+        provider: PROVIDER_ID.to_string(),
+    })
+}
+
+fn quote_of(date: NaiveDate, row: &DayRow) -> Quote {
+    Quote {
+        timestamp: Utc.from_utc_datetime(&date.and_time(NaiveTime::MIN)),
+        open: row.open,
+        high: row.high,
+        low: row.low,
+        close: row.close,
+        volume: row.volume,
+        currency: CURRENCY.to_string(),
+        source: PROVIDER_ID.to_string(),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Fetching and caching day files
+// ---------------------------------------------------------------------------
+
+const MONTHS: [&str; 12] = [
+    "JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC",
+];
+
+fn udiff_url(date: NaiveDate) -> String {
+    format!(
+        "{ARCHIVE_HOST}/content/cm/BhavCopy_NSE_CM_0_0_0_{}_F_0000.csv.zip",
+        date.format("%Y%m%d")
+    )
+}
+
+fn legacy_url(date: NaiveDate) -> String {
+    let month = MONTHS[date.month0() as usize];
+    format!(
+        "{ARCHIVE_HOST}/content/historical/EQUITIES/{year}/{month}/cm{day:02}{month}{year}bhav.csv.zip",
+        year = date.year(),
+        day = date.day(),
+    )
+}
+
+/// The URLs to try for a day, its own layout first.
+fn day_urls(date: NaiveDate) -> [String; 2] {
+    if date >= udiff_start() {
+        [udiff_url(date), legacy_url(date)]
+    } else {
+        [legacy_url(date), udiff_url(date)]
+    }
+}
+
+fn is_weekend(date: NaiveDate) -> bool {
+    matches!(date.weekday(), Weekday::Sat | Weekday::Sun)
+}
+
+/// Weekdays from `first` to `last`, latest first.
+fn weekdays_desc(first: NaiveDate, last: NaiveDate) -> impl Iterator<Item = NaiveDate> {
+    let mut day = Some(last);
+    std::iter::from_fn(move || loop {
+        let current = day?;
+        if current < first {
+            return None;
+        }
+        day = current.checked_sub_days(Days::new(1));
+        if !is_weekend(current) {
+            return Some(current);
+        }
+    })
+}
+
+/// Cached file names: `<root>/<year>/<yyyymmdd>.zip`, and `.none` for a day
+/// NSE has no file for.
+fn cache_paths(root: &Path, date: NaiveDate) -> (PathBuf, PathBuf) {
+    let dir = root.join(date.format("%Y").to_string());
+    let stem = date.format("%Y%m%d").to_string();
+    (
+        dir.join(format!("{stem}.zip")),
+        dir.join(format!("{stem}.none")),
+    )
+}
+
+fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let tmp = path.with_extension(format!("tmp{}", std::process::id()));
+    std::fs::write(&tmp, bytes)?;
+    std::fs::rename(&tmp, path)
+}
+
+enum Download {
+    File(Vec<u8>),
+    Missing,
+}
+
+/// Day files in memory, oldest use evicted first.
+#[derive(Default)]
+struct MemoryCache {
+    days: HashMap<NaiveDate, Option<Arc<DayFile>>>,
+    order: VecDeque<NaiveDate>,
+    recent_missing: HashMap<NaiveDate, Instant>,
+}
+
+impl MemoryCache {
+    fn get(&self, date: NaiveDate) -> Option<Option<Arc<DayFile>>> {
+        if let Some(day) = self.days.get(&date) {
+            return Some(day.clone());
+        }
+        self.recent_missing
+            .get(&date)
+            .filter(|at| at.elapsed() < RECENT_MISSING_TTL)
+            .map(|_| None)
+    }
+
+    fn put(&mut self, date: NaiveDate, day: Option<Arc<DayFile>>) {
+        if self.days.insert(date, day).is_none() {
+            self.order.push_back(date);
+        }
+        while self.order.len() > MEMORY_DAYS {
+            if let Some(old) = self.order.pop_front() {
+                self.days.remove(&old);
+            }
+        }
+    }
+}
+
+pub struct NseBhavcopyProvider {
+    client: Client,
+    cache_dir: Option<PathBuf>,
+    memory: std::sync::Mutex<MemoryCache>,
+    /// Serialises downloads and spaces them by [`DOWNLOAD_GAP`].
+    last_download: Mutex<Option<Instant>>,
+    #[cfg(test)]
+    host: String,
+}
+
+impl Default for NseBhavcopyProvider {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl NseBhavcopyProvider {
+    pub fn new() -> Self {
+        Self::with_cache_dir(default_cache_dir())
+    }
+
+    pub fn with_cache_dir(cache_dir: Option<PathBuf>) -> Self {
+        let client = wealthfolio_http::client_builder()
+            .timeout(REQUEST_TIMEOUT)
+            .user_agent(USER_AGENT)
+            .build()
+            .unwrap_or_else(|_| wealthfolio_http::client());
+        Self {
+            client,
+            cache_dir,
+            memory: std::sync::Mutex::new(MemoryCache::default()),
+            last_download: Mutex::new(None),
+            #[cfg(test)]
+            host: ARCHIVE_HOST.to_string(),
+        }
+    }
+
+    fn url(&self, url: String) -> String {
+        #[cfg(test)]
+        {
+            url.replacen(ARCHIVE_HOST, &self.host, 1)
+        }
+        #[cfg(not(test))]
+        {
+            url
+        }
+    }
+
+    fn memory(&self) -> std::sync::MutexGuard<'_, MemoryCache> {
+        self.memory.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// A day's file from memory, disk or NSE; `None` for a day without one.
+    async fn day(&self, date: NaiveDate) -> Result<Option<Arc<DayFile>>, MarketDataError> {
+        if is_weekend(date) || date > india_today() || date < first_trading_day() {
+            return Ok(None);
+        }
+        if let Some(day) = self.memory().get(date) {
+            return Ok(day);
+        }
+        if let Some(day) = self.day_from_disk(date) {
+            self.memory().put(date, day.clone());
+            return Ok(day);
+        }
+
+        // One download at a time; another task may have fetched it meanwhile.
+        let mut last = self.last_download.lock().await;
+        if let Some(day) = self.memory().get(date) {
+            return Ok(day);
+        }
+        if let Some(wait) = last.and_then(|at| DOWNLOAD_GAP.checked_sub(at.elapsed())) {
+            tokio::time::sleep(wait).await;
+        }
+        let result = self.download(date).await;
+        *last = Some(Instant::now());
+        drop(last);
+
+        let settled = india_today()
+            .checked_sub_days(Days::new(SETTLED_AFTER_DAYS))
+            .is_some_and(|cutoff| date <= cutoff);
+        match result? {
+            Download::File(bytes) => {
+                let Some(file) = DayFile::from_zip(&bytes) else {
+                    return Err(MarketDataError::ProviderError {
+                        provider: PROVIDER_ID.to_string(),
+                        message: format!("unreadable bhavcopy for {date}"),
+                    });
+                };
+                if let Some(root) = &self.cache_dir {
+                    let (zip_path, _) = cache_paths(root, date);
+                    if let Err(e) = write_atomic(&zip_path, &bytes) {
+                        debug!("Could not cache NSE bhavcopy {}: {}", zip_path.display(), e);
+                    }
+                }
+                let file = Some(Arc::new(file));
+                self.memory().put(date, file.clone());
+                Ok(file)
+            }
+            Download::Missing if settled => {
+                if let Some(root) = &self.cache_dir {
+                    let (_, none_path) = cache_paths(root, date);
+                    let _ = write_atomic(&none_path, b"");
+                }
+                self.memory().put(date, None);
+                Ok(None)
+            }
+            Download::Missing => {
+                self.memory().recent_missing.insert(date, Instant::now());
+                Ok(None)
+            }
+        }
+    }
+
+    fn day_from_disk(&self, date: NaiveDate) -> Option<Option<Arc<DayFile>>> {
+        let root = self.cache_dir.as_ref()?;
+        let (zip_path, none_path) = cache_paths(root, date);
+        if let Ok(bytes) = std::fs::read(&zip_path) {
+            match DayFile::from_zip(&bytes) {
+                Some(file) => return Some(Some(Arc::new(file))),
+                None => {
+                    warn!(
+                        "Discarding unreadable cached bhavcopy {}",
+                        zip_path.display()
+                    );
+                    let _ = std::fs::remove_file(&zip_path);
+                }
+            }
+        }
+        none_path.exists().then_some(None)
+    }
+
+    /// Download a day's zip, trying both layouts' URLs. Missing when NSE has
+    /// neither (a holiday, or a file not yet published).
+    async fn download(&self, date: NaiveDate) -> Result<Download, MarketDataError> {
+        for url in day_urls(date) {
+            let url = self.url(url);
+            let mut attempt = 0;
+            loop {
+                attempt += 1;
+                match self.get(&url).await {
+                    Ok(Some(bytes)) => return Ok(Download::File(bytes)),
+                    Ok(None) => break,
+                    Err(e) if attempt < DOWNLOAD_ATTEMPTS => {
+                        debug!("NSE bhavcopy {url} attempt {attempt} failed: {e}");
+                        tokio::time::sleep(Duration::from_secs(u64::from(attempt))).await;
+                    }
+                    Err(e) => return Err(e),
+                }
+            }
+        }
+        Ok(Download::Missing)
+    }
+
+    /// `Ok(None)` for a file NSE doesn't have.
+    async fn get(&self, url: &str) -> Result<Option<Vec<u8>>, MarketDataError> {
+        let response = self
+            .client
+            .get(url)
+            .header("Accept", "*/*")
+            .header("Referer", "https://www.nseindia.com/")
+            .send()
+            .await
+            .map_err(|e| {
+                if e.is_timeout() {
+                    MarketDataError::Timeout {
+                        provider: PROVIDER_ID.to_string(),
+                    }
+                } else {
+                    MarketDataError::ProviderError {
+                        provider: PROVIDER_ID.to_string(),
+                        message: e.to_string(),
+                    }
+                }
+            })?;
+        match response.status() {
+            StatusCode::OK => {
+                let bytes = response
+                    .bytes()
+                    .await
+                    .map_err(|e| MarketDataError::ProviderError {
+                        provider: PROVIDER_ID.to_string(),
+                        message: e.to_string(),
+                    })?;
+                // A missing file is sometimes served as an HTML page.
+                if bytes.starts_with(b"PK") {
+                    Ok(Some(bytes.to_vec()))
+                } else {
+                    Ok(None)
+                }
+            }
+            StatusCode::NOT_FOUND => Ok(None),
+            StatusCode::TOO_MANY_REQUESTS => Err(MarketDataError::RateLimited {
+                provider: PROVIDER_ID.to_string(),
+            }),
+            status => Err(MarketDataError::ProviderError {
+                provider: PROVIDER_ID.to_string(),
+                message: format!("HTTP {status} for {url}"),
+            }),
+        }
+    }
+
+    /// Quotes for the security between two days, earliest first. Empty when
+    /// NSE has no files for the range yet (holidays, today before the file is
+    /// out); `NoDataForRange` when it has files but none lists the security,
+    /// so another provider can try.
+    async fn quotes(
+        &self,
+        security: &Security,
+        first: NaiveDate,
+        last: NaiveDate,
+    ) -> Result<Vec<Quote>, MarketDataError> {
+        let mut security = security.clone();
+        let mut quotes = Vec::new();
+        let mut files = 0usize;
+        // Latest first, so a security known by ISIN learns its symbol from
+        // recent files before reaching older files without ISINs.
+        for date in weekdays_desc(first.max(first_trading_day()), last) {
+            let Some(file) = self.day(date).await? else {
+                continue;
+            };
+            files += 1;
+            if let Some(row) = file.find(&security) {
+                if security.symbol.is_none() {
+                    security.symbol = Some(row.symbol.clone());
+                }
+                quotes.push(quote_of(date, row));
+            }
+        }
+        if quotes.is_empty() && files > 0 {
+            return Err(MarketDataError::NoDataForRange);
+        }
+        quotes.reverse();
+        Ok(quotes)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// MarketDataProvider impl
+// ---------------------------------------------------------------------------
+
+#[async_trait]
+impl MarketDataProvider for NseBhavcopyProvider {
+    fn id(&self) -> &'static str {
+        PROVIDER_ID
+    }
+
+    /// Ahead of Yahoo for the Indian shares it covers.
+    fn priority(&self) -> u8 {
+        0
+    }
+
+    fn capabilities(&self) -> ProviderCapabilities {
+        ProviderCapabilities {
+            instrument_kinds: &[InstrumentKind::Equity],
+            // NSE listings, BSE listings with an ISIN (most trade on both),
+            // and delisted shares with no exchange; the resolver decides.
+            coverage: Coverage {
+                equity_mic_allow: Some(&["XNSE", "XBOM"]),
+                equity_mic_deny: None,
+                allow_unknown_mic: true,
+                metal_quote_ccy_allow: None,
+            },
+            supports_latest: true,
+            supports_historical: true,
+            supports_search: false,
+            supports_profile: false,
+            supports_dividends: false,
+        }
+    }
+
+    fn rate_limit(&self) -> RateLimit {
+        // Requests to NSE are spaced inside the provider; this limits how many
+        // assets wait on it at once.
+        RateLimit {
+            requests_per_minute: 600,
+            max_concurrency: 2,
+            min_delay: Duration::from_millis(0),
+        }
+    }
+
+    async fn get_latest_quote(
+        &self,
+        _context: &QuoteContext,
+        instrument: ProviderInstrument,
+    ) -> Result<Quote, MarketDataError> {
+        let security = security_of(&instrument)?;
+        let last = india_today();
+        let first = last
+            .checked_sub_days(Days::new(LATEST_LOOKBACK_DAYS))
+            .unwrap_or(last);
+        let mut files = 0usize;
+        for date in weekdays_desc(first, last) {
+            let Some(file) = self.day(date).await? else {
+                continue;
+            };
+            files += 1;
+            if let Some(row) = file.find(&security) {
+                return Ok(quote_of(date, row));
+            }
+            // The security isn't in the last few files: delisted or not NSE's.
+            if files >= 3 {
+                break;
+            }
+        }
+        Err(MarketDataError::NoDataForRange)
+    }
+
+    async fn get_historical_quotes(
+        &self,
+        _context: &QuoteContext,
+        instrument: ProviderInstrument,
+        start: DateTime<Utc>,
+        end: DateTime<Utc>,
+    ) -> Result<Vec<Quote>, MarketDataError> {
+        let security = security_of(&instrument)?;
+        let (first, last) = (start.date_naive(), end.date_naive().min(india_today()));
+        if first > last {
+            return Ok(Vec::new());
+        }
+        self.quotes(&security, first, last).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rust_decimal_macros::dec;
+    use std::io::Write;
+
+    fn date(value: &str) -> NaiveDate {
+        NaiveDate::parse_from_str(value, "%Y-%m-%d").expect("valid test date")
+    }
+
+    /// Rows in the pre-July-2024 layout, with its trailing comma.
+    const LEGACY: &str = "SYMBOL,SERIES,OPEN,HIGH,LOW,CLOSE,LAST,PREVCLOSE,TOTTRDQTY,TOTTRDVAL,TIMESTAMP,TOTALTRADES,ISIN,\n\
+RELIANCE,EQ,2510,2540.5,2500.05,2531.6,2532,2508.1,6143275,15540000000,13-JUL-2023,180123,INE002A01018,\n\
+HDFC,EQ,2800,2810,2765,2771.2,2770,2790.15,5000000,13900000000,13-JUL-2023,150000,INE001A01036,\n\
+HDFC,BL,2780,2780,2780,2780,2780,2790.15,1000,2780000,13-JUL-2023,1,INE001A01036,\n\
+SGBAUG28,GB,5900,5900,5900,5900,5900,5890,10,59000,13-JUL-2023,2,IN0020200153,\n";
+
+    /// Rows in the UDiFF layout; the instrument name holds a quoted comma.
+    const UDIFF: &str = "TradDt,BizDt,Sgmt,Src,FinInstrmTp,FinInstrmId,ISIN,TckrSymb,SctySrs,XpryDt,FininstrmActlXpryDt,StrkPric,OptnTp,FinInstrmNm,OpnPric,HghPric,LwPric,ClsPric,LastPric,PrvsClsgPric,UndrlygPric,SttlmPric,OpnIntrst,ChngInOpnIntrst,TtlTradgVol,TtlTrfVal,TtlNbOfTxsExctd,SsnId,NewBrdLotQty,Rmks,Rsvd1,Rsvd2,Rsvd3,Rsvd4\n\
+2024-07-08,2024-07-08,CM,NSE,STK,2885,INE002A01018,RELIANCE,EQ,,,,,\"RELIANCE INDUSTRIES, LTD\",3200,3215.5,3180,3195.4,3196,3190.2,,3195.4,,,4321000,13800000000,150000,F1,1,,,,,\n\
+2024-07-08,2024-07-08,CM,NSE,STK,1333,INE040A01034,HDFCBANK,EQ,,,,,HDFC BANK LTD,1620,1630,1611,1625.15,1625,1618,,1625.15,,,9000000,14600000000,200000,F1,1,,,,,\n";
+
+    /// A file from before NSE added ISINs.
+    const NO_ISIN: &str =
+        "SYMBOL,SERIES,OPEN,HIGH,LOW,CLOSE,LAST,PREVCLOSE,TOTTRDQTY,TOTTRDVAL,TIMESTAMP\n\
+RELIANCE,EQ,1000,1010,990,1005,1004,998,100000,100500000,04-JAN-2010\n";
+
+    fn zip_of(name: &str, csv: &str) -> Vec<u8> {
+        let mut buffer = Cursor::new(Vec::new());
+        {
+            let mut writer = zip::ZipWriter::new(&mut buffer);
+            writer
+                .start_file(name, zip::write::SimpleFileOptions::default())
+                .unwrap();
+            writer.write_all(csv.as_bytes()).unwrap();
+            writer.finish().unwrap();
+        }
+        buffer.into_inner()
+    }
+
+    fn security(symbol: Option<&str>, isin: Option<&str>) -> Security {
+        Security {
+            symbol: symbol.map(str::to_string),
+            isin: isin.map(str::to_string),
+        }
+    }
+
+    #[test]
+    fn parses_the_legacy_layout_and_prefers_the_eq_series() {
+        let file = DayFile::parse(LEGACY).unwrap();
+        assert!(file.has_isin);
+        let row = file.find(&security(None, Some("INE001A01036"))).unwrap();
+        assert_eq!(row.close, dec!(2771.2));
+        assert_eq!(row.symbol, "HDFC");
+        assert_eq!(row.volume, Some(dec!(5000000)));
+        let reliance = file.find(&security(Some("RELIANCE"), None)).unwrap();
+        assert_eq!(reliance.open, Some(dec!(2510)));
+        assert_eq!(reliance.high, Some(dec!(2540.5)));
+        assert_eq!(reliance.low, Some(dec!(2500.05)));
+    }
+
+    #[test]
+    fn parses_the_udiff_layout_with_quoted_names() {
+        let file = DayFile::parse(UDIFF).unwrap();
+        let row = file
+            .find(&security(Some("RELIANCE"), Some("INE002A01018")))
+            .unwrap();
+        assert_eq!(row.close, dec!(3195.4));
+        assert_eq!(row.open, Some(dec!(3200)));
+        assert_eq!(row.volume, Some(dec!(4321000)));
+    }
+
+    #[test]
+    fn isin_wins_over_a_reused_symbol_and_issuer_bridges_a_renumbered_isin() {
+        let file = DayFile::parse(LEGACY).unwrap();
+        // Same issuer (INE002A), new serial after a split: the symbol bridges.
+        assert!(file
+            .find(&security(Some("RELIANCE"), Some("INE002A01026")))
+            .is_some());
+        // The symbol now belongs to another issuer: no match.
+        assert!(file
+            .find(&security(Some("HDFC"), Some("INE999Z01011")))
+            .is_none());
+        // Delisted share known only by ISIN.
+        assert!(file.find(&security(None, Some("INE043D01016"))).is_none());
+    }
+
+    #[test]
+    fn files_without_isins_match_by_symbol() {
+        let file = DayFile::parse(NO_ISIN).unwrap();
+        assert!(!file.has_isin);
+        let row = file
+            .find(&security(Some("RELIANCE"), Some("INE002A01018")))
+            .unwrap();
+        assert_eq!(row.close, dec!(1005));
+        assert!(file.find(&security(None, Some("INE002A01018"))).is_none());
+    }
+
+    #[test]
+    fn rejects_files_that_are_not_bhavcopies() {
+        assert!(DayFile::parse("<html><body>Not found</body></html>").is_none());
+        assert!(DayFile::from_zip(b"not a zip").is_none());
+        let zipped = zip_of("cm13JUL2023bhav.csv", LEGACY);
+        assert!(DayFile::from_zip(&zipped).is_some());
+    }
+
+    #[test]
+    fn security_parses_symbol_and_isin() {
+        assert_eq!(
+            Security::parse("reliance|ine002a01018"),
+            Some(security(Some("RELIANCE"), Some("INE002A01018")))
+        );
+        assert_eq!(
+            Security::parse("|INE001A01036"),
+            Some(security(None, Some("INE001A01036")))
+        );
+        assert_eq!(
+            Security::parse("INE001A01036"),
+            Some(security(None, Some("INE001A01036")))
+        );
+        assert_eq!(Security::parse("TCS"), Some(security(Some("TCS"), None)));
+        assert_eq!(Security::parse(" | "), None);
+    }
+
+    #[test]
+    fn urls_follow_each_layout() {
+        assert_eq!(
+            day_urls(date("2023-07-13"))[0],
+            "https://nsearchives.nseindia.com/content/historical/EQUITIES/2023/JUL/cm13JUL2023bhav.csv.zip"
+        );
+        assert_eq!(
+            day_urls(date("2024-07-08"))[0],
+            "https://nsearchives.nseindia.com/content/cm/BhavCopy_NSE_CM_0_0_0_20240708_F_0000.csv.zip"
+        );
+        assert_eq!(
+            day_urls(date("2024-07-05"))[0],
+            "https://nsearchives.nseindia.com/content/historical/EQUITIES/2024/JUL/cm05JUL2024bhav.csv.zip"
+        );
+    }
+
+    #[test]
+    fn weekdays_skip_weekends_latest_first() {
+        let days: Vec<_> = weekdays_desc(date("2026-12-18"), date("2026-12-22")).collect();
+        assert_eq!(
+            days,
+            vec![date("2026-12-22"), date("2026-12-21"), date("2026-12-18")]
+        );
+    }
+
+    fn provider_with_cache(dir: &Path) -> NseBhavcopyProvider {
+        let mut provider = NseBhavcopyProvider::with_cache_dir(Some(dir.to_path_buf()));
+        // Any request reaching the network fails fast.
+        provider.host = "http://127.0.0.1:9".to_string();
+        provider
+    }
+
+    fn cache_day(dir: &Path, day: &str, csv: Option<&str>) {
+        let (zip_path, none_path) = cache_paths(dir, date(day));
+        match csv {
+            Some(csv) => write_atomic(&zip_path, &zip_of("day.csv", csv)).unwrap(),
+            None => write_atomic(&none_path, b"").unwrap(),
+        }
+    }
+
+    #[tokio::test]
+    async fn history_reads_cached_days_and_learns_the_symbol_from_isin_files() {
+        let dir = tempfile::tempdir().unwrap();
+        // The Monday's file has no ISINs (as before 2011); Thursday's does;
+        // the other days are holidays.
+        cache_day(dir.path(), "2023-07-10", Some(NO_ISIN));
+        cache_day(dir.path(), "2023-07-11", None);
+        cache_day(dir.path(), "2023-07-12", None);
+        cache_day(dir.path(), "2023-07-13", Some(LEGACY));
+        cache_day(dir.path(), "2023-07-14", None);
+        let provider = provider_with_cache(dir.path());
+        let security = security(None, Some("INE002A01018"));
+
+        // On its own, a file with no ISINs can't place a share known by ISIN.
+        let old = provider
+            .quotes(&security, date("2023-07-10"), date("2023-07-10"))
+            .await;
+        assert!(matches!(old, Err(MarketDataError::NoDataForRange)));
+
+        // Read latest first, Thursday's file teaches it the symbol RELIANCE,
+        // which places it on Monday; holidays and the weekend are skipped.
+        let quotes = provider
+            .quotes(&security, date("2023-07-10"), date("2023-07-16"))
+            .await
+            .unwrap();
+        assert_eq!(quotes.len(), 2);
+        assert_eq!(quotes[0].timestamp.date_naive(), date("2023-07-10"));
+        assert_eq!(quotes[0].close, dec!(1005));
+        assert_eq!(quotes[1].timestamp.date_naive(), date("2023-07-13"));
+        assert_eq!(quotes[1].close, dec!(2531.6));
+        assert_eq!(quotes[1].open, Some(dec!(2510)));
+        assert_eq!(quotes[1].source, PROVIDER_ID);
+        assert_eq!(quotes[1].currency, "INR");
+    }
+
+    #[tokio::test]
+    async fn a_share_missing_from_available_files_falls_through() {
+        let dir = tempfile::tempdir().unwrap();
+        cache_day(dir.path(), "2023-07-13", Some(LEGACY));
+        let provider = provider_with_cache(dir.path());
+        let result = provider
+            .quotes(
+                &security(Some("NOSUCH"), None),
+                date("2023-07-13"),
+                date("2023-07-13"),
+            )
+            .await;
+        assert!(matches!(result, Err(MarketDataError::NoDataForRange)));
+        assert_eq!(
+            MarketDataError::NoDataForRange.retry_class(),
+            crate::errors::RetryClass::NextProvider
+        );
+    }
+
+    #[tokio::test]
+    async fn a_range_of_holidays_is_empty_not_an_error() {
+        let dir = tempfile::tempdir().unwrap();
+        cache_day(dir.path(), "2023-07-14", None);
+        let provider = provider_with_cache(dir.path());
+        let quotes = provider
+            .quotes(
+                &security(Some("RELIANCE"), None),
+                date("2023-07-14"),
+                date("2023-07-16"),
+            )
+            .await
+            .unwrap();
+        assert!(quotes.is_empty());
+    }
+
+    #[tokio::test]
+    async fn an_unreachable_archive_is_an_error_another_provider_can_cover() {
+        let dir = tempfile::tempdir().unwrap();
+        let provider = provider_with_cache(dir.path());
+        let result = provider
+            .quotes(
+                &security(Some("RELIANCE"), None),
+                date("2023-07-13"),
+                date("2023-07-13"),
+            )
+            .await;
+        let error = result.unwrap_err();
+        assert_ne!(error.retry_class(), crate::errors::RetryClass::Never);
+    }
+}
