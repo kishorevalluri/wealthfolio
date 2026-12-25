@@ -1157,6 +1157,7 @@
       "fundingCounts": "To add: deposits {{deposits}}, withdrawals {{withdrawals}}.",
       "saveStatement": "Save the statement for the Health checks",
       "statementSaved": "Statement saved. The Health page now compares your accounts with it.",
+      "statementNotSaved": "Nothing to save: no account in this import matches the statement's accounts, or its date couldn't be read.",
       "fundingDepositComment": "Added by import: money in for this day's purchases",
       "fundingWithdrawalComment": "Added by import: money out from this day's sales",
       "fundingFailed": "The added money in and out could not be imported: {{reason}}. Turn off \"Add the money in and out for these trades\" to import the trades alone.",

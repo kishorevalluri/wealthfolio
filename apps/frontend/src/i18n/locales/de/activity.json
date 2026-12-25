@@ -1157,6 +1157,7 @@
       "fundingCounts": "Hinzuzufügen: Einzahlungen {{deposits}}, Auszahlungen {{withdrawals}}.",
       "saveStatement": "Auszug für die Health-Prüfungen speichern",
       "statementSaved": "Auszug gespeichert. Die Health-Seite vergleicht Ihre Konten jetzt damit.",
+      "statementNotSaved": "Nichts zu speichern: Kein Konto in diesem Import passt zu den Konten des Auszugs, oder sein Datum war nicht lesbar.",
       "fundingDepositComment": "Vom Import hinzugefügt: Einzahlung für die Käufe dieses Tages",
       "fundingWithdrawalComment": "Vom Import hinzugefügt: Auszahlung der Verkaufserlöse dieses Tages",
       "fundingFailed": "Die hinzugefügten Ein- und Auszahlungen konnten nicht importiert werden: {{reason}}. Schalten Sie „Ein- und Auszahlungen für diese Trades hinzufügen“ aus, um nur die Trades zu importieren.",

@@ -1144,6 +1144,7 @@
       "fundingCounts": "追加：入金 {{deposits}}件、出金 {{withdrawals}}件",
       "saveStatement": "ヘルスチェック用に明細書を保存",
       "statementSaved": "明細書を保存しました。ヘルスページで口座と照合されます。",
+      "statementNotSaved": "保存するものがありません。このインポートの口座が明細書の口座と一致しないか、日付を読み取れませんでした。",
       "fundingDepositComment": "インポートで追加：この日の購入資金の入金",
       "fundingWithdrawalComment": "インポートで追加：この日の売却代金の出金",
       "fundingFailed": "追加した入出金を取り込めませんでした: {{reason}}。取引だけを取り込むには「これらの取引の入金と出金を追加」をオフにしてください。",

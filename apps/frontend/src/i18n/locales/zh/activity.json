@@ -1144,6 +1144,7 @@
       "fundingCounts": "将添加：存入 {{deposits}} 笔，取出 {{withdrawals}} 笔",
       "saveStatement": "保存对账单以供健康检查",
       "statementSaved": "对账单已保存。健康页面现在会将您的账户与其对比。",
+      "statementNotSaved": "没有可保存的内容：此次导入中没有账户与对账单的账户匹配，或无法读取其日期。",
       "fundingDepositComment": "导入时添加：当天买入所需资金存入",
       "fundingWithdrawalComment": "导入时添加：当天卖出所得资金取出",
       "fundingFailed": "无法导入添加的资金转入和转出：{{reason}}。关闭“为这些交易添加资金转入和转出”即可只导入交易。",

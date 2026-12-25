@@ -1190,6 +1190,7 @@
       "fundingCounts": "À ajouter : dépôts {{deposits}}, retraits {{withdrawals}}.",
       "saveStatement": "Enregistrer le relevé pour les contrôles de santé",
       "statementSaved": "Relevé enregistré. La page Santé compare désormais vos comptes avec lui.",
+      "statementNotSaved": "Rien à enregistrer : aucun compte de cette importation ne correspond aux comptes du relevé, ou sa date est illisible.",
       "fundingDepositComment": "Ajouté par l'importation : argent versé pour les achats de ce jour",
       "fundingWithdrawalComment": "Ajouté par l'importation : argent retiré des ventes de ce jour",
       "fundingFailed": "Les entrées et sorties d’argent ajoutées n’ont pas pu être importées : {{reason}}. Désactivez « Ajouter l'argent entré et sorti pour ces opérations » pour importer seulement les opérations.",

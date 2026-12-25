@@ -1190,6 +1190,7 @@
       "fundingCounts": "Se añadirán: depósitos {{deposits}}, retiros {{withdrawals}}.",
       "saveStatement": "Guardar el extracto para las comprobaciones de Salud",
       "statementSaved": "Extracto guardado. La página de Salud ya compara tus cuentas con él.",
+      "statementNotSaved": "Nada que guardar: ninguna cuenta de esta importación coincide con las del extracto, o no se pudo leer su fecha.",
       "fundingDepositComment": "Añadido por la importación: dinero para las compras de este día",
       "fundingWithdrawalComment": "Añadido por la importación: dinero de las ventas de este día",
       "fundingFailed": "No se pudieron importar los ingresos y retiros añadidos: {{reason}}. Desactive «Añadir el dinero que entra y sale con estas operaciones» para importar solo las operaciones.",
