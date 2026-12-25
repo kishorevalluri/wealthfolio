@@ -10409,6 +10409,175 @@ pub(crate) mod tests {
         assert_eq!(input.provider_symbol.as_deref(), Some("XAU-1KG"));
     }
 
+    fn indian_candidate(key: &str, symbol: &str, isin: Option<&str>) -> ImportAssetCandidate {
+        ImportAssetCandidate {
+            key: key.to_string(),
+            account_id: "acc-in".to_string(),
+            symbol: symbol.to_string(),
+            currency: Some("INR".to_string()),
+            instrument_type: None,
+            quote_ccy: None,
+            quote_mode: None,
+            exchange_mic: None,
+            isin: isin.map(str::to_string),
+            provider_id: None,
+            provider_symbol: None,
+        }
+    }
+
+    fn indian_activity_service(asset_service: Arc<MockAssetService>) -> ActivityService {
+        let account_service = Arc::new(MockAccountService::new());
+        account_service.add_account(create_test_account("acc-in", "INR"));
+        account_service.add_account(create_test_account("acc-us", "USD"));
+        ActivityService::new(
+            Arc::new(MockActivityRepository::new()),
+            account_service,
+            asset_service,
+            Arc::new(MockFxService::new()),
+            Arc::new(MockQuoteService),
+        )
+    }
+
+    #[tokio::test]
+    async fn test_preview_import_assets_keeps_a_merged_indian_share_as_manual() {
+        let asset_service = Arc::new(MockAssetService::new());
+        let activity_service = indian_activity_service(asset_service.clone());
+
+        let preview = activity_service
+            .preview_import_assets(vec![
+                // HDFC Ltd, merged into HDFC Bank; an older note names it by ISIN.
+                indian_candidate("hdfc", "INE001A01036", Some("INE001A01036")),
+                // An Indian share the provider can't resolve but that is not in
+                // the merger list: a provider outage looks the same, so it asks.
+                indian_candidate("other", "OLDCO", Some("INE009A01021")),
+            ])
+            .await
+            .expect("preview should succeed");
+
+        let hdfc = &preview[0];
+        assert_eq!(hdfc.status, ImportAssetPreviewStatus::AutoResolvedNewAsset);
+        assert_eq!(hdfc.resolution_source, "delisted_manual");
+        let draft = hdfc.draft.as_ref().unwrap();
+        assert_eq!(draft.instrument_symbol.as_deref(), Some("HDFC"));
+        assert_eq!(
+            draft.name.as_deref(),
+            Some("Housing Development Finance Corporation Ltd")
+        );
+        assert_eq!(draft.quote_mode, QuoteMode::Manual);
+        assert_eq!(draft.quote_ccy, "INR");
+        assert_eq!(draft.instrument_type, Some(InstrumentType::Equity));
+        assert_eq!(draft.instrument_exchange_mic, None);
+        assert_eq!(
+            draft.metadata.as_ref().unwrap()["identifiers"]["isin"],
+            "INE001A01036"
+        );
+        let warning = &hdfc.warnings.as_ref().unwrap()["symbol"][0];
+        assert!(warning.contains("HDFC Bank Ltd"), "{warning}");
+        assert!(warning.contains("13 Jul 2023"), "{warning}");
+
+        assert_eq!(preview[1].status, ImportAssetPreviewStatus::NeedsFixing);
+    }
+
+    #[tokio::test]
+    async fn test_preview_import_assets_matches_merger_symbols_only_for_indian_shares() {
+        let asset_service = Arc::new(MockAssetService::new());
+        let activity_service = indian_activity_service(asset_service.clone());
+        let mut us = indian_candidate("us-idfc", "IDFC", None);
+        us.account_id = "acc-us".to_string();
+        us.currency = Some("USD".to_string());
+        let mut us_lti = indian_candidate("us-lti", "LTI", None);
+        us_lti.account_id = "acc-us".to_string();
+        us_lti.currency = Some("USD".to_string());
+        let preview = activity_service
+            .preview_import_assets(vec![indian_candidate("in-idfc", "IDFC", None), us, us_lti])
+            .await
+            .expect("preview should succeed");
+        assert_eq!(preview[0].resolution_source, "delisted_manual");
+        assert_ne!(preview[1].resolution_source, "delisted_manual");
+        let batches = asset_service
+            .resolve_import_asset_input_batches
+            .lock()
+            .unwrap();
+        // "LTI" in a dollar account is looked up as LTI, not renamed.
+        assert_eq!(batches[0][2].source_symbol, "LTI");
+    }
+
+    #[tokio::test]
+    async fn test_preview_import_assets_reuses_the_manual_asset_of_a_merged_share() {
+        let asset_service = Arc::new(MockAssetService::new());
+        asset_service.add_asset(create_test_asset_with_instrument_and_isin(
+            "hdfc-manual",
+            "HDFC",
+            None,
+            Some(InstrumentType::Equity),
+            "INR",
+            "INE001A01036",
+        ));
+        let activity_service = indian_activity_service(asset_service);
+        let preview = activity_service
+            .preview_import_assets(vec![indian_candidate("hdfc", "HDFC", Some("INE001A01036"))])
+            .await
+            .expect("preview should succeed");
+        assert_eq!(preview[0].status, ImportAssetPreviewStatus::ExistingAsset);
+        assert_eq!(preview[0].asset_id.as_deref(), Some("hdfc-manual"));
+    }
+
+    #[tokio::test]
+    async fn test_preview_import_assets_looks_up_a_renamed_share_by_its_new_symbol() {
+        let asset_service = Arc::new(MockAssetService::new());
+        let activity_service = indian_activity_service(asset_service.clone());
+        activity_service
+            .preview_import_assets(vec![indian_candidate(
+                "cadila",
+                "CADILAHC",
+                Some("INE010B01027"),
+            )])
+            .await
+            .expect("preview should succeed");
+        let batches = asset_service
+            .resolve_import_asset_input_batches
+            .lock()
+            .unwrap();
+        assert_eq!(batches[0][0].source_symbol, "ZYDUSLIFE");
+        assert_eq!(batches[0][0].exchange_mic.as_deref(), Some("XNSE"));
+    }
+
+    #[tokio::test]
+    async fn test_preview_import_assets_keeps_using_an_existing_asset_under_the_old_symbol() {
+        let asset_service = Arc::new(MockAssetService::new());
+        asset_service.add_asset(create_test_asset_with_instrument(
+            "cadila",
+            "CADILAHC",
+            Some("XNSE"),
+            Some(InstrumentType::Equity),
+            "INR",
+        ));
+        let activity_service = indian_activity_service(asset_service.clone());
+        let preview = activity_service
+            .preview_import_assets(vec![indian_candidate("cadila", "CADILAHC", None)])
+            .await
+            .expect("preview should succeed");
+        let batches = asset_service
+            .resolve_import_asset_input_batches
+            .lock()
+            .unwrap();
+        assert_eq!(batches[0][0].source_symbol, "CADILAHC");
+        assert_eq!(preview[0].asset_id.as_deref(), Some("cadila"));
+    }
+
+    #[tokio::test]
+    async fn test_preview_import_assets_trusts_the_rows_own_currency_over_a_rupee_account() {
+        let asset_service = Arc::new(MockAssetService::new());
+        let activity_service = indian_activity_service(asset_service.clone());
+        let mut usd_row = indian_candidate("usd-row", "IDFC", None);
+        usd_row.currency = Some("USD".to_string());
+        let preview = activity_service
+            .preview_import_assets(vec![usd_row])
+            .await
+            .expect("preview should succeed");
+        assert_ne!(preview[0].resolution_source, "delisted_manual");
+    }
+
     #[tokio::test]
     async fn test_check_import_uses_mic_currency_as_quote_ccy_fallback() {
         let account_service = Arc::new(MockAccountService::new());

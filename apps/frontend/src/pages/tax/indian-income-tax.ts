@@ -88,6 +88,39 @@ const SECTIONS_2025: Record<string, string> = {
   "87A": "156",
 };
 
+/**
+ * Sections the capital gains workings cite. The 2025 Act renumbers them at
+ * section level; where a 1961 sub-section has no published one-to-one
+ * clause, the new section is given with the old reference beside it.
+ */
+const WORKINGS_SECTIONS_2025: Record<string, string> = {
+  "2(42A)": "2(101)",
+  "45": "67",
+  "45(2A)": "67",
+  "48": "72",
+  "49(2)": "73",
+  "50AA": "76",
+  "55(2)(ac)": "90",
+  "111A": "196",
+  "112": "197",
+  "112A": "198",
+  "70": "108",
+  "74": "111",
+  "87A": "156",
+};
+
+/**
+ * "Sec 112A" before FY 2026-27, "Sec 198 (was 112A)" from it, so a reader
+ * can match either Act. For the capital gains workings.
+ */
+export function sectionRef(section: string, fyStartYear: number): string {
+  const renumbered = WORKINGS_SECTIONS_2025[section];
+  if (renumbered && fyStartYear >= INCOME_TAX_ACT_2025_FIRST_YEAR) {
+    return `Sec ${renumbered} (was ${section})`;
+  }
+  return `Sec ${section}`;
+}
+
 /** A 1961 Act section number as it reads in `fyStartYear`. */
 export function sectionNumber(section: string, fyStartYear: number): string {
   const renumbered = SECTIONS_2025[section];

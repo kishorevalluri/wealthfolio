@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { ActivityType } from "@/lib/constants";
 import type { CorporateActionProposal } from "@/lib/types";
-import { financialYearOf, proposalToActivity } from "./corporate-actions-dialog";
+import {
+  financialYearOf,
+  proposalToActivities,
+  proposalToActivity,
+} from "./corporate-actions-dialog";
 
 const base: CorporateActionProposal = {
   kind: "BONUS",
@@ -66,5 +70,55 @@ describe("NSE corporate action proposals as activities", () => {
 
   it("adds nothing for an action that needs review", () => {
     expect(proposalToActivity({ ...base, kind: "REVIEW", bonusQuantity: null })).toBeNull();
+  });
+});
+
+describe("merger proposals as activities", () => {
+  const merger: CorporateActionProposal = {
+    ...base,
+    kind: "MERGER",
+    assetId: "hdfc",
+    symbol: "HDFC",
+    subject: "Merged into HDFC Bank Ltd: 42 for every 25 shares",
+    exDate: "2023-07-13",
+    recordDate: "2023-07-13",
+    activityDate: "2023-07-13",
+    heldQuantity: "15",
+    bonusQuantity: null,
+    toSymbol: "HDFCBANK",
+    toName: "HDFC Bank Ltd",
+    toQuantity: "25",
+    cashFraction: "0.2",
+  };
+
+  it("adds a conversion out of the old share and into the new one", () => {
+    const rows = proposalToActivities(merger);
+    expect(rows).toHaveLength(2);
+    const [out, into] = rows;
+    expect(out).toMatchObject({
+      activityType: ActivityType.ADJUSTMENT,
+      subtype: "CONVERSION_OUT",
+      quantity: "15",
+      asset: { id: "hdfc" },
+      activityDate: "2023-07-13",
+    });
+    expect(into).toMatchObject({
+      activityType: ActivityType.ADJUSTMENT,
+      subtype: "CONVERSION_IN",
+      quantity: "25",
+      asset: { symbol: "HDFCBANK", exchangeMic: "XNSE", quoteCcy: "INR", instrumentType: "EQUITY" },
+    });
+    expect(out.sourceGroupId).toBeTruthy();
+    expect(out.sourceGroupId).toBe(into.sourceGroupId);
+    expect(out.comment).toContain("0.2 share");
+  });
+
+  it("uses the existing asset of the new company", () => {
+    const [, into] = proposalToActivities({ ...merger, toAssetId: "bank" });
+    expect(into.asset).toEqual({ id: "bank" });
+  });
+
+  it("still adds nothing for a review proposal", () => {
+    expect(proposalToActivities({ ...base, kind: "REVIEW" })).toEqual([]);
   });
 });

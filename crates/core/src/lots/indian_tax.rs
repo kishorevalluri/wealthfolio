@@ -277,8 +277,22 @@ pub fn determine_holding_period_category(
         return HoldingPeriodCategory::ShortTerm;
     }
 
+    let months = long_term_after_months(disposal_date, classification);
+    if held_more_than(acquisition_date, disposal_date, months) {
+        HoldingPeriodCategory::LongTerm
+    } else {
+        HoldingPeriodCategory::ShortTerm
+    }
+}
+
+/// Months a lot must be held for *more than* to be long-term (Section
+/// 2(42A)), on a sale date. Section 50AA sales are short-term whatever this says.
+pub fn long_term_after_months(
+    disposal_date: NaiveDate,
+    classification: IndianAssetTaxClassification,
+) -> u32 {
     let post_budget = disposal_date >= budget_2024_date();
-    let months = match classification {
+    match classification {
         IndianAssetTaxClassification::EquityListed | IndianAssetTaxClassification::EquityMf => 12,
         IndianAssetTaxClassification::ReitInvIt => {
             if post_budget {
@@ -305,12 +319,6 @@ pub fn determine_holding_period_category(
                 36
             }
         }
-    };
-
-    if held_more_than(acquisition_date, disposal_date, months) {
-        HoldingPeriodCategory::LongTerm
-    } else {
-        HoldingPeriodCategory::ShortTerm
     }
 }
 
@@ -337,6 +345,56 @@ pub fn determine_tax_section(
         (false, HoldingPeriodCategory::ShortTerm) => IndianTaxSection::SlabStcg,
         (false, HoldingPeriodCategory::LongTerm) => IndianTaxSection::Sec112,
     }
+}
+
+/// Which rule set the cost used for a lot's gain, so the tax page can explain it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum IndianCostRule {
+    /// What was paid, including the buy's brokerage (not its STT).
+    #[default]
+    Actual,
+    /// Bought on or before 31 Jan 2018 and the 31 Jan 2018 value raised the
+    /// cost (Section 55(2)(ac)).
+    Grandfathered,
+    /// Bought on or before 31 Jan 2018, but what was paid was higher than the
+    /// 31 Jan 2018 value (capped at the sale value), so it stays.
+    GrandfatheringActualHigher,
+    /// Bought on or before 31 Jan 2018, but no 31 Jan 2018 value is known.
+    GrandfatheringNoValue,
+    /// Cost raised by the Cost Inflation Index (Section 112 before 23 Jul 2024).
+    Indexed,
+    /// Section 112 proviso: 10% on the gain without indexation was lower.
+    NoIndexationTenPercent,
+    /// A buyback from 1 Oct 2024 to 31 Mar 2026: the payment is a dividend, so
+    /// the sale value is nil and the cost is a capital loss.
+    BuybackDeemedDividend,
+}
+
+/// The steps behind one row's gain, for explaining it in plain words.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct IndianGainWorkings {
+    /// The SELL activity: one sale can use several lots.
+    pub sale_activity_id: String,
+    pub account_id: String,
+    /// How lots were picked: FIFO, or FIFO with same-day buys first.
+    pub cost_basis_method: String,
+    /// The lot is long-term when held for more than this many months.
+    pub long_term_after_months: u32,
+    pub cost_rule: IndianCostRule,
+    /// STT on the sale (share of this lot): in the sale value, not deductible.
+    pub sale_stt: Decimal,
+    /// STT on the purchase (share of this lot): left out of the cost.
+    pub purchase_stt: Decimal,
+    /// Cost Inflation Index of the purchase and sale years, when indexed.
+    pub cii_purchase: Option<Decimal>,
+    pub cii_sale: Option<Decimal>,
+    /// Name of the asset whose 31 Jan 2018 value was used, when a merger
+    /// carried the lot in from another asset (its id when it has no name).
+    pub fmv_source_asset_name: Option<String>,
+    /// That asset's id: its 31 Jan 2018 value is set on its page.
+    pub fmv_source_asset_id: Option<String>,
 }
 
 /// Individual lot disposal tax calculation result
@@ -370,6 +428,42 @@ pub struct IndianCapitalGainCalculation {
     pub cost_per_unit: Decimal,
     pub fmv_per_unit_2018: Option<Decimal>,
     pub transfer_expenses: Decimal,
+    /// How the row was worked out, for the tax page's explanation.
+    #[serde(default)]
+    pub workings: IndianGainWorkings,
+}
+
+/// One line of the year's walk from gains to tax: every gain taxed the same
+/// way (one section at one rate), and what each set-off step took from it.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IndianTaxWalkRow {
+    pub section: Option<IndianTaxSection>,
+    pub long_term: bool,
+    /// Special rate, or 0 for slab rate.
+    pub rate: Decimal,
+    /// The rate in force before 23 Jul 2024 (or, for Section 112, 20% with indexation).
+    pub before_budget_2024: bool,
+    /// Sum of the gains of this type
+    pub gains: Decimal,
+    /// Sum of the losses of this type (a positive amount), netted first
+    pub losses: Decimal,
+    /// Loss left after netting, passed on to other types (Section 70)
+    pub loss_passed_on: Decimal,
+    /// This year's short-term losses of other types set off here (Section 70)
+    pub st_loss_set_off: Decimal,
+    /// This year's long-term losses of other types set off here (Section 70)
+    pub lt_loss_set_off: Decimal,
+    /// Earlier years' short-term losses set off here (Section 74)
+    pub bf_st_loss_set_off: Decimal,
+    /// Earlier years' long-term losses set off here (Section 74)
+    pub bf_lt_loss_set_off: Decimal,
+    /// Section 112A yearly exemption used here
+    pub exemption: Decimal,
+    /// What is left to tax
+    pub taxable: Decimal,
+    /// Tax at the special rate, before cess (0 for slab rate)
+    pub tax: Decimal,
 }
 
 /// Gains taxed at one special rate, after loss set-off and the Section 112A
@@ -511,6 +605,10 @@ pub struct IndianTaxYearSummary {
     /// Special-rate gains by section and rate, after set-off and exemption.
     /// Only rates with a positive amount are listed.
     pub special_rate_gains: Vec<IndianSpecialRateGain>,
+    /// The year's walk from gains to tax, one row per section and rate, in
+    /// the order the set-off works through them
+    #[serde(default)]
+    pub tax_walk: Vec<IndianTaxWalkRow>,
     /// Things the person should check before filing
     pub warnings: Vec<String>,
     /// ClearTax workbooks the year needs (5,000 rows per sheet per file)
@@ -567,8 +665,14 @@ fn bucket_for(section: IndianTaxSection, disposal_date: NaiveDate) -> Option<Buc
     }
 }
 
-/// Uses `loss` against the positive buckets in `order`, returning what is left.
-fn absorb(loss: Decimal, order: &[Bucket], nets: &mut HashMap<Bucket, Decimal>) -> Decimal {
+/// Uses `loss` against the positive buckets in `order`, returning what is
+/// left and adding what each bucket took to `taken`.
+fn absorb(
+    loss: Decimal,
+    order: &[Bucket],
+    nets: &mut HashMap<Bucket, Decimal>,
+    taken: &mut HashMap<Bucket, Decimal>,
+) -> Decimal {
     let mut left = loss;
     for bucket in order {
         if left <= Decimal::ZERO {
@@ -579,9 +683,25 @@ fn absorb(loss: Decimal, order: &[Bucket], nets: &mut HashMap<Bucket, Decimal>) 
             let used = left.min(*gain);
             *gain -= used;
             left -= used;
+            *taken.entry(*bucket).or_insert(Decimal::ZERO) += used;
         }
     }
     left
+}
+
+/// Section, rate, term and pre-budget flag of a bucket, for the walk.
+fn bucket_facts(bucket: Bucket) -> (Option<IndianTaxSection>, Decimal, bool, bool) {
+    use IndianTaxSection::*;
+    match bucket {
+        Bucket::Stcg111aPre => (Some(Sec111a), Decimal::new(15, 2), false, true),
+        Bucket::Stcg111aPost => (Some(Sec111a), Decimal::new(20, 2), false, false),
+        Bucket::StcgSlab => (None, Decimal::ZERO, false, false),
+        Bucket::Ltcg112aPre => (Some(Sec112a), Decimal::new(10, 2), true, true),
+        Bucket::Ltcg112aPost => (Some(Sec112a), Decimal::new(125, 3), true, false),
+        Bucket::Ltcg112Pre => (Some(Sec112), Decimal::new(20, 2), true, true),
+        Bucket::Ltcg112PreProviso => (Some(Sec112), Decimal::new(10, 2), true, true),
+        Bucket::Ltcg112Post => (Some(Sec112), Decimal::new(125, 3), true, false),
+    }
 }
 
 fn parse_date(value: &str) -> Option<NaiveDate> {
@@ -625,6 +745,8 @@ pub fn calculate_indian_capital_gains(
         ..Default::default()
     };
     let mut nets: HashMap<Bucket, Decimal> = HashMap::new();
+    let mut bucket_gains: HashMap<Bucket, Decimal> = HashMap::new();
+    let mut bucket_losses: HashMap<Bucket, Decimal> = HashMap::new();
     let mut missing_open_dates = 0usize;
     let mut non_fifo = false;
     let mut missing_fmv: std::collections::BTreeSet<String> = Default::default();
@@ -727,16 +849,28 @@ pub fn calculate_indian_capital_gains(
             );
         }
 
+        let mut cost_rule = IndianCostRule::Actual;
         let deemed_cost = if tax_section == IndianTaxSection::Sec112a {
-            calculate_grandfathered_cost_basis(
+            let deemed = calculate_grandfathered_cost_basis(
                 acq_date,
                 cost_basis,
                 fmv_per_unit_2018.map(|fmv| fmv * qty),
                 proceeds,
-            )
+            );
+            if acq_date <= grandfathering_cutoff() {
+                cost_rule = if fmv_per_unit_2018.is_none() {
+                    IndianCostRule::GrandfatheringNoValue
+                } else if deemed > cost_basis {
+                    IndianCostRule::Grandfathered
+                } else {
+                    IndianCostRule::GrandfatheringActualHigher
+                };
+            }
+            deemed
         } else {
             cost_basis
         };
+        let mut cii = (None, None);
         // Section 112 before 23 Jul 2024: 20% on the indexed gain. For a
         // listed security that isn't a unit (here, SGBs), 10% on the gain
         // without indexation applies when lower.
@@ -754,12 +888,21 @@ pub fn calculate_indian_capital_gains(
                     {
                         rate = Some(Decimal::new(10, 2));
                         bucket = Some(Bucket::Ltcg112PreProviso);
+                        cost_rule = IndianCostRule::NoIndexationTenPercent;
                     } else {
                         deemed_cost = indexed;
+                        cost_rule = IndianCostRule::Indexed;
+                        cii = (
+                            cost_inflation_index(financial_year_of(acq_date)),
+                            cost_inflation_index(financial_year_of(disp_date)),
+                        );
                     }
                 }
                 None => unindexed = true,
             }
+        }
+        if deemed_dividend {
+            cost_rule = IndianCostRule::BuybackDeemedDividend;
         }
         let gross_gain = proceeds - deemed_cost - transfer_expenses;
 
@@ -795,6 +938,12 @@ pub fn calculate_indian_capital_gains(
         }
         if let Some(bucket) = bucket {
             *nets.entry(bucket).or_insert(Decimal::ZERO) += gross_gain;
+            let side = if gross_gain >= Decimal::ZERO {
+                &mut bucket_gains
+            } else {
+                &mut bucket_losses
+            };
+            *side.entry(bucket).or_insert(Decimal::ZERO) += gross_gain.abs();
         }
 
         summary.calculations.push(IndianCapitalGainCalculation {
@@ -823,6 +972,29 @@ pub fn calculate_indian_capital_gains(
             cost_per_unit,
             fmv_per_unit_2018,
             transfer_expenses,
+            workings: IndianGainWorkings {
+                sale_activity_id: d.disposal_activity_id.clone(),
+                account_id: d.account_id.clone(),
+                cost_basis_method: d.cost_basis_method.clone(),
+                long_term_after_months: long_term_after_months(disp_date, classification),
+                cost_rule,
+                sale_stt: if deemed_dividend {
+                    Decimal::ZERO
+                } else {
+                    charge.sale_tax
+                },
+                purchase_stt: charge.purchase_tax,
+                cii_purchase: cii.0,
+                cii_sale: cii.1,
+                fmv_source_asset_name: (fmv_asset_id != d.asset_id).then(|| {
+                    asset_info
+                        .get(fmv_asset_id)
+                        .map(|i| i.name.clone())
+                        .filter(|n| !n.is_empty())
+                        .unwrap_or_else(|| fmv_asset_id.to_string())
+                }),
+                fmv_source_asset_id: (fmv_asset_id != d.asset_id).then(|| fmv_asset_id.to_string()),
+            },
         });
     }
 
@@ -832,8 +1004,10 @@ pub fn calculate_indian_capital_gains(
     // against short-term gains and whatever long-term gain is left.
     let mut stcl = Decimal::ZERO;
     let mut ltcl = Decimal::ZERO;
+    let mut passed_on: HashMap<Bucket, Decimal> = HashMap::new();
     for (bucket, value) in nets.iter_mut() {
         if *value < Decimal::ZERO {
+            passed_on.insert(*bucket, -*value);
             if ST_ORDER.contains(bucket) {
                 stcl += -*value;
             } else {
@@ -842,17 +1016,21 @@ pub fn calculate_indian_capital_gains(
             *value = Decimal::ZERO;
         }
     }
-    let ltcl_left = absorb(ltcl, &LT_ORDER, &mut nets);
-    let stcl_after_st = absorb(stcl, &ST_ORDER, &mut nets);
-    let stcl_left = absorb(stcl_after_st, &LT_ORDER, &mut nets);
+    let mut lt_taken = HashMap::new();
+    let mut st_taken = HashMap::new();
+    let mut bf_lt_taken = HashMap::new();
+    let mut bf_st_taken = HashMap::new();
+    let ltcl_left = absorb(ltcl, &LT_ORDER, &mut nets, &mut lt_taken);
+    let stcl_after_st = absorb(stcl, &ST_ORDER, &mut nets, &mut st_taken);
+    let stcl_left = absorb(stcl_after_st, &LT_ORDER, &mut nets, &mut st_taken);
 
     // ── Section 74: earlier years' losses, after this year's own set-off ──
     // The same rules: long-term loss only against long-term gains.
     let bf_ltcl = brought_forward.ltcl.max(Decimal::ZERO);
     let bf_stcl = brought_forward.stcl.max(Decimal::ZERO);
-    let bf_ltcl_left = absorb(bf_ltcl, &LT_ORDER, &mut nets);
-    let bf_stcl_after_st = absorb(bf_stcl, &ST_ORDER, &mut nets);
-    let bf_stcl_left = absorb(bf_stcl_after_st, &LT_ORDER, &mut nets);
+    let bf_ltcl_left = absorb(bf_ltcl, &LT_ORDER, &mut nets, &mut bf_lt_taken);
+    let bf_stcl_after_st = absorb(bf_stcl, &ST_ORDER, &mut nets, &mut bf_st_taken);
+    let bf_stcl_left = absorb(bf_stcl_after_st, &LT_ORDER, &mut nets, &mut bf_st_taken);
     summary.stcl_brought_forward = bf_stcl;
     summary.ltcl_brought_forward = bf_ltcl;
     summary.stcl_brought_forward_set_off = bf_stcl - bf_stcl_left;
@@ -865,10 +1043,15 @@ pub fn calculate_indian_capital_gains(
     let mut ltcg_112a_pre = get(&nets, Bucket::Ltcg112aPre);
     let exemption_limit = sec_112a_exemption_for_fy(fy_start_year);
     let mut exemption_left = exemption_limit;
-    for pool in [&mut ltcg_112a_post, &mut ltcg_112a_pre] {
+    let mut exemption_by_bucket = HashMap::new();
+    for (bucket, pool) in [
+        (Bucket::Ltcg112aPost, &mut ltcg_112a_post),
+        (Bucket::Ltcg112aPre, &mut ltcg_112a_pre),
+    ] {
         let used = exemption_left.min(*pool);
         *pool -= used;
         exemption_left -= used;
+        exemption_by_bucket.insert(bucket, used);
     }
     summary.sec_112a_exemption_applied = exemption_limit - exemption_left;
     summary.sec_112a_ltcg_taxable = ltcg_112a_post + ltcg_112a_pre;
@@ -916,6 +1099,39 @@ pub fn calculate_indian_capital_gains(
         amount,
     })
     .collect();
+    // ── The walk, short-term first, each in set-off order ──
+    let amount = |m: &HashMap<Bucket, Decimal>, b: Bucket| m.get(&b).copied().unwrap_or_default();
+    for bucket in ST_ORDER.iter().chain(LT_ORDER.iter()).copied() {
+        let gains = amount(&bucket_gains, bucket);
+        let losses = amount(&bucket_losses, bucket);
+        if gains.is_zero() && losses.is_zero() {
+            continue;
+        }
+        let (section, rate, long_term, before_budget_2024) = bucket_facts(bucket);
+        let exemption = amount(&exemption_by_bucket, bucket);
+        let taxable = match bucket {
+            Bucket::Ltcg112aPost => ltcg_112a_post,
+            Bucket::Ltcg112aPre => ltcg_112a_pre,
+            _ => get(&nets, bucket),
+        };
+        summary.tax_walk.push(IndianTaxWalkRow {
+            section,
+            long_term,
+            rate,
+            before_budget_2024,
+            gains,
+            losses,
+            loss_passed_on: amount(&passed_on, bucket),
+            st_loss_set_off: amount(&st_taken, bucket),
+            lt_loss_set_off: amount(&lt_taken, bucket),
+            bf_st_loss_set_off: amount(&bf_st_taken, bucket),
+            bf_lt_loss_set_off: amount(&bf_lt_taken, bucket),
+            exemption,
+            taxable,
+            tax: taxable * rate,
+        });
+    }
+
     let special_tax = summary.estimated_stcg_tax + summary.estimated_ltcg_tax;
     summary.health_education_cess = special_tax * Decimal::new(4, 2);
     summary.estimated_total_tax = special_tax + summary.health_education_cess;
@@ -1309,6 +1525,74 @@ mod tests {
         assert_eq!(row.deemed_cost, dec!(150000));
         assert_eq!(row.gross_gain, dec!(50000));
         assert_eq!(row.tax_section, IndianTaxSection::Sec112a);
+        assert_eq!(row.workings.cost_rule, IndianCostRule::Grandfathered);
+        assert_eq!(row.workings.long_term_after_months, 12);
+        assert_eq!(row.workings.sale_activity_id, "act-0");
+        assert_eq!(row.workings.cost_basis_method, "FIFO");
+    }
+
+    #[test]
+    fn workings_name_the_cost_rule_and_stt() {
+        use IndianAssetTaxClassification::*;
+        let base = |bought, fmv| Sale {
+            asset: "A",
+            class: EquityListed,
+            bought,
+            sold: date(2025, 6, 2),
+            qty: dec!(10),
+            cost: dec!(10000),
+            proceeds: dec!(12000),
+            fmv_per_unit: fmv,
+        };
+        // Paid more than the 31 Jan 2018 value: the price paid stays.
+        let rule = |s: Sale| run(&[s], 2025).calculations[0].workings.cost_rule;
+        assert_eq!(
+            rule(base(date(2017, 3, 1), Some(dec!(800)))),
+            IndianCostRule::GrandfatheringActualHigher
+        );
+        assert_eq!(
+            rule(base(date(2017, 3, 1), None)),
+            IndianCostRule::GrandfatheringNoValue
+        );
+        assert_eq!(
+            rule(base(date(2019, 3, 1), Some(dec!(800)))),
+            IndianCostRule::Actual
+        );
+
+        let charges = HashMap::from([(
+            "disp-0".to_string(),
+            IndianDisposalCharges {
+                sale_fee: dec!(20),
+                sale_tax: dec!(12),
+                purchase_tax: dec!(10),
+                buyback: false,
+            },
+        )]);
+        let w = run_with_charges(&[base(date(2019, 3, 1), None)], &charges, 2025).calculations[0]
+            .workings
+            .clone();
+        assert_eq!(w.sale_stt, dec!(12));
+        assert_eq!(w.purchase_stt, dec!(10));
+
+        // Indexed: the two index values are kept.
+        let debt = run(
+            &[sale(
+                "debt",
+                DebtMf,
+                date(2019, 4, 10),
+                date(2024, 6, 1),
+                dec!(100000),
+                dec!(150000),
+            )],
+            2024,
+        );
+        let w = &debt.calculations[0].workings;
+        assert_eq!(w.cost_rule, IndianCostRule::Indexed);
+        assert_eq!(
+            (w.cii_purchase, w.cii_sale),
+            (Some(dec!(289)), Some(dec!(363)))
+        );
+        assert_eq!(w.long_term_after_months, 36);
     }
 
     #[test]
@@ -1819,6 +2103,72 @@ mod tests {
         assert_eq!(summary.stcl_carried_forward, dec!(50000));
         assert_eq!(summary.estimated_stcg_tax, dec!(0));
         assert_eq!(summary.sec_112a_ltcg_taxable, dec!(0));
+    }
+
+    #[test]
+    fn the_tax_walk_shows_each_set_off_step() {
+        // ST: gain 50k and loss 80k (net loss 30k passed on). LT 112A: gains
+        // 2,00,000 and a 10k loss. Brought forward LTCL 20k.
+        let sales = [
+            sale(
+                "a",
+                EquityListed,
+                date(2025, 5, 1),
+                date(2025, 8, 1),
+                dec!(100000),
+                dec!(150000),
+            ),
+            sale(
+                "b",
+                EquityListed,
+                date(2025, 5, 1),
+                date(2025, 9, 1),
+                dec!(100000),
+                dec!(20000),
+            ),
+            sale(
+                "c",
+                EquityListed,
+                date(2022, 5, 1),
+                date(2025, 8, 1),
+                dec!(100000),
+                dec!(300000),
+            ),
+            sale(
+                "d",
+                EquityListed,
+                date(2022, 5, 1),
+                date(2025, 8, 1),
+                dec!(50000),
+                dec!(40000),
+            ),
+        ];
+        let summary = run_with(
+            &sales,
+            &HashMap::new(),
+            IndianLossesBroughtForward {
+                stcl: dec!(0),
+                ltcl: dec!(20000),
+            },
+            2025,
+        );
+        assert_eq!(summary.tax_walk.len(), 2);
+        let st = &summary.tax_walk[0];
+        assert_eq!(st.section, Some(IndianTaxSection::Sec111a));
+        assert_eq!((st.gains, st.losses), (dec!(50000), dec!(80000)));
+        assert_eq!(st.loss_passed_on, dec!(30000));
+        assert_eq!(st.taxable, dec!(0));
+        let lt = &summary.tax_walk[1];
+        assert_eq!(lt.section, Some(IndianTaxSection::Sec112a));
+        assert!(lt.long_term);
+        assert_eq!((lt.gains, lt.losses), (dec!(200000), dec!(10000)));
+        assert_eq!(lt.st_loss_set_off, dec!(30000));
+        assert_eq!(lt.bf_lt_loss_set_off, dec!(20000));
+        assert_eq!(lt.exemption, dec!(125000));
+        // 2,00,000 − 10,000 − 30,000 − 20,000 − 1,25,000
+        assert_eq!(lt.taxable, dec!(15000));
+        assert_eq!(lt.tax, dec!(1875));
+        assert_eq!(summary.sec_112a_ltcg_taxable, lt.taxable);
     }
 
     #[test]

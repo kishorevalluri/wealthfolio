@@ -218,6 +218,9 @@ function AutoResolvedRow({
     ? getExchangeDisplayName(asset.instrumentExchangeMic)
     : undefined;
   const metaPills = [asset?.instrumentType, asset?.quoteCcy, exchangeDisplay].filter(Boolean);
+  // A delisted Indian share kept as a manual asset: the backend says why.
+  const isDelisted = item.resolutionSource === "delisted_manual";
+  const delistedNote = isDelisted ? item.warnings?.symbol?.[0] : undefined;
 
   return (
     <div
@@ -255,6 +258,15 @@ function AutoResolvedRow({
         />
       ) : (
         <div className="flex min-w-0 flex-wrap items-center gap-1">
+          {isDelisted && (
+            <span
+              className="text-2xs border-warning-subtle-border bg-warning-subtle text-warning-subtle-foreground inline-flex items-center gap-1 rounded border px-1.5 py-0.5 font-semibold tracking-wide uppercase"
+              title={delistedNote}
+            >
+              <Icons.Tag className="h-3 w-3 shrink-0" />
+              {t("activity:import.assets.delisted")}
+            </span>
+          )}
           {item.resolutionSource === "mark_custom" && (
             <span className="text-2xs border-warning-subtle-border bg-warning-subtle text-warning-subtle-foreground inline-flex items-center gap-1 rounded border px-1.5 py-0.5 font-semibold tracking-wide uppercase">
               <Icons.Tag className="h-3 w-3 shrink-0" />
@@ -319,6 +331,7 @@ function AutoResolvedRow({
           <span className="hidden sm:inline">{t("activity:import.assets.skip")}</span>
         </Button>
       </div>
+      {delistedNote && <p className="text-muted-foreground text-2xs col-span-3">{delistedNote}</p>}
     </div>
   );
 }
