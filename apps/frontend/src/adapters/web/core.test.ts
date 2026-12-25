@@ -1,6 +1,7 @@
 import { Buffer } from "node:buffer";
-import { describe, expect, it } from "vitest";
-import { toBase64 } from "./core";
+import { installProfileSession } from "@/features/profiles/session";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { invoke, toBase64 } from "./core";
 
 describe("toBase64", () => {
   it.each([0, 1, 2, 3, 256, 32767, 32768, 32769, 65535, 65536, 65537])(
@@ -25,5 +26,30 @@ describe("toBase64", () => {
     const bytes = Uint8Array.from({ length: 1024 * 1024 + 1 }, (_, index) => index % 256);
 
     expect(toBase64(bytes)).toBe(Buffer.from(bytes).toString("base64"));
+  });
+});
+
+describe("invoke", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("sends the dividends start day with an NSE corporate actions request", async () => {
+    installProfileSession({ profileId: "test", scopeId: "scope-test" });
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      headers: new Headers({ "content-type": "application/json" }),
+      json: () => Promise.resolve({ proposals: [] }),
+      text: () => Promise.resolve('{"proposals":[]}'),
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    await invoke("get_nse_corporate_action_proposals", { dividendsSince: "2025-04-01" });
+
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toContain("/corporate-actions/nse/proposals");
+    expect(init.method).toBe("POST");
+    expect(JSON.parse(init.body as string)).toEqual({ dividendsSince: "2025-04-01" });
   });
 });

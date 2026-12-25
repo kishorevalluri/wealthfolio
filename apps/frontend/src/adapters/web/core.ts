@@ -492,7 +492,9 @@ export const invoke = async <T>(command: string, payload?: Record<string, unknow
 
   switch (command) {
     case "cloud_backup_action":
-    case "cloud_backup_capture": {
+    case "cloud_backup_capture":
+    // Holds `dividendsSince`: without it NSE proposals leave dividends out.
+    case "get_nse_corporate_action_proposals": {
       body = JSON.stringify(payload);
       break;
     }
