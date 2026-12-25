@@ -3598,6 +3598,29 @@ impl ActivityService {
         crate::corporate_actions::merger_for(isin, Some(&candidate.symbol))
     }
 
+    /// A merger from the built-in list for an import row at the review step,
+    /// matched like `known_merger`: by ISIN, or by symbol for an Indian row.
+    fn import_known_merger(
+        activity: &ActivityImport,
+        account_currency: &str,
+    ) -> Option<&'static crate::corporate_actions::KnownMerger> {
+        let isin = activity.isin.as_deref().filter(|i| !i.trim().is_empty());
+        let row_currency = [
+            activity.currency.as_str(),
+            activity.quote_ccy.as_deref().unwrap_or(""),
+        ]
+        .into_iter()
+        .map(str::trim)
+        .find(|c| !c.is_empty());
+        let indian = row_currency
+            .unwrap_or(account_currency)
+            .eq_ignore_ascii_case("INR");
+        if isin.is_none() && !indian {
+            return None;
+        }
+        crate::corporate_actions::merger_for(isin, Some(&activity.symbol))
+    }
+
     /// A share of a company in the built-in merger list, delisted since: a
     /// rupee-quoted equity with no exchange, carrying its ISIN and old name,
     /// priced from NSE's daily files for the days it traded.
@@ -5892,7 +5915,17 @@ impl ActivityService {
             // with no MIC are still matched.
             let is_equity = effective_kind == AssetKind::Investment
                 && effective_instrument_type.as_ref() == Some(&InstrumentType::Equity);
-            if is_equity && resolved_mic.is_none() && !is_manual_quote && existing_id.is_none() {
+            // A share of a company on the built-in merger list is delisted: it
+            // has no exchange, and is priced from NSE's daily files instead.
+            let is_delisted_merger = is_equity
+                && resolved_mic.is_none()
+                && Self::import_known_merger(&activity, &account_currency).is_some();
+            if is_equity
+                && resolved_mic.is_none()
+                && !is_manual_quote
+                && !is_delisted_merger
+                && existing_id.is_none()
+            {
                 activity.is_valid = false;
                 let mut errors = std::collections::HashMap::new();
                 errors.insert(
