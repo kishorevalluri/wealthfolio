@@ -33,9 +33,11 @@ use crate::portfolio::snapshot::{
 };
 use crate::portfolio::valuation::{DailyAccountValuation, ValuationServiceTrait};
 use crate::quotes::QuoteServiceTrait;
+use crate::settings::SettingsServiceTrait;
 use crate::taxonomies::TaxonomyServiceTrait;
 use crate::utils::time_utils::{activity_date_in_tz, parse_user_timezone_or_default, user_today};
 
+use super::checks::own_transfers;
 use super::checks::{
     AccountConfigurationCheck, AssetHoldingInfo, ClassificationCheck, ConsistencyIssueInfo,
     ConsistencyIssueType, DataConsistencyCheck, FxConflictInfo, FxIntegrityCheck, FxPairInfo,
@@ -76,6 +78,9 @@ pub struct HealthService {
     projection_freshness: Option<Arc<dyn ProjectionFreshnessTrait>>,
     /// Net worth, whose stale valuations are reported when wired by the host.
     net_worth: Option<Arc<dyn NetWorthServiceTrait>>,
+    /// Settings, which hold the statement balances behind the possible
+    /// transfer flags, when wired by the host.
+    settings: Option<Arc<dyn SettingsServiceTrait>>,
 }
 
 fn is_price_staleness_candidate(
@@ -101,6 +106,7 @@ impl HealthService {
             transfer_integrity_check: TransferIntegrityCheck::new(),
             projection_freshness: None,
             net_worth: None,
+            settings: None,
         }
     }
 
@@ -116,6 +122,13 @@ impl HealthService {
     /// Reports manually valued assets that Net worth lists as stale.
     pub fn with_net_worth(mut self, net_worth: Arc<dyn NetWorthServiceTrait>) -> Self {
         self.net_worth = Some(net_worth);
+        self
+    }
+
+    /// Compares stored depository statement balances with the app, to flag
+    /// possible transfers between the user's own accounts.
+    pub fn with_settings(mut self, settings: Arc<dyn SettingsServiceTrait>) -> Self {
+        self.settings = Some(settings);
         self
     }
 
@@ -137,6 +150,7 @@ impl HealthService {
             transfer_integrity_check: TransferIntegrityCheck::new(),
             projection_freshness: None,
             net_worth: None,
+            settings: None,
         }
     }
 
@@ -178,6 +192,7 @@ impl HealthService {
             client_timezone,
             invalid_transfer_groups,
             &[],
+            Vec::new(),
         )
         .await
     }
@@ -202,6 +217,7 @@ impl HealthService {
         client_timezone: Option<&str>,
         invalid_transfer_groups: &[InvalidTransferGroupInfo],
         stale_manual_valuations: &[StaleAssetInfo],
+        own_transfer_issues: Vec<HealthIssue>,
     ) -> Result<HealthStatus> {
         let config = self.config.read().await.clone();
         let ctx = HealthContext::new(config, base_currency, total_portfolio_value);
@@ -304,6 +320,7 @@ impl HealthService {
             transfer_issues.len()
         );
         all_issues.extend(transfer_issues);
+        all_issues.extend(own_transfer_issues);
 
         // Filter out dismissed issues (unless data has changed)
         let filtered_issues = self.filter_dismissed_issues(all_issues).await?;
@@ -542,6 +559,7 @@ impl HealthService {
             }
         };
         let projection_freshness = self.projection_freshness.clone();
+        let settings = self.settings.clone();
         let handle = tokio::runtime::Handle::current();
         let gather_history = async move {
             let effective_timezone = timezone.as_deref();
@@ -704,6 +722,7 @@ impl HealthService {
                 &health_activities,
                 effective_timezone,
             ));
+            let mut oversold_engine_issues: Vec<ActivityIssue> = Vec::new();
             if let Some(freshness) = &projection_freshness {
                 match freshness.stale_accounts() {
                     Ok(stale) => consistency_issues.extend(stale.into_iter().map(|stale| {
@@ -736,12 +755,19 @@ impl HealthService {
                     Err(error) => warn!("Failed to check projection freshness: {}", error),
                 }
                 match freshness.activity_issues() {
-                    Ok(issues) => consistency_issues.extend(engine_activity_issues(
-                        issues,
-                        &accounts,
-                        &health_activities,
-                        effective_timezone,
-                    )),
+                    Ok(issues) => {
+                        oversold_engine_issues = issues
+                            .iter()
+                            .filter(|i| i.kind == ActivityIssueKind::Oversold)
+                            .cloned()
+                            .collect();
+                        consistency_issues.extend(engine_activity_issues(
+                            issues,
+                            &accounts,
+                            &health_activities,
+                            effective_timezone,
+                        ))
+                    }
                     Err(error) => {
                         warn!("Failed to read the engine's activity issues: {}", error)
                     }
@@ -768,15 +794,45 @@ impl HealthService {
                 None => Vec::new(),
             };
 
+            let statements = settings
+                .as_ref()
+                .map(|settings| {
+                    own_transfers::parse_statement_balances(
+                        settings
+                            .get_setting_value(own_transfers::STATEMENT_BALANCES_SETTING_KEY)
+                            .unwrap_or_else(|e| {
+                                warn!("Failed to read statement balances: {}", e);
+                                None
+                            })
+                            .as_deref(),
+                    )
+                })
+                .unwrap_or_default();
+            let own_transfer_issues = gather_possible_transfer_issues(
+                &accounts,
+                &health_activities,
+                &oversold_engine_issues,
+                &statements,
+                snapshot_service.as_ref(),
+                asset_service.as_ref(),
+                effective_timezone,
+            );
+
             Ok((
                 consistency_issues,
                 unconfigured_accounts,
                 invalid_transfer_groups,
                 fx_conflicts,
+                own_transfer_issues,
             ))
         };
-        let (consistency_issues, unconfigured_accounts, invalid_transfer_groups, fx_conflicts) =
-            blocking(move || handle.block_on(gather_history)).await?;
+        let (
+            consistency_issues,
+            unconfigured_accounts,
+            invalid_transfer_groups,
+            fx_conflicts,
+            own_transfer_issues,
+        ) = blocking(move || handle.block_on(gather_history)).await?;
 
         // Run checks with gathered data
         self.run_checks_with_stale_valuations(
@@ -795,6 +851,7 @@ impl HealthService {
             client_timezone,
             &invalid_transfer_groups,
             &stale_manual_valuations,
+            own_transfer_issues,
         )
         .await
     }
@@ -827,6 +884,217 @@ impl HealthService {
 
         Ok(filtered)
     }
+}
+
+/// Possible moves between the user's own accounts (transactions-mode,
+/// active, not archived): oversold sales another account could have supplied,
+/// and differences from stored statement balances. Reads fail soft: a flag
+/// that can't be worked out is left out.
+fn gather_possible_transfer_issues(
+    accounts: &[Account],
+    activities: &[Activity],
+    oversold: &[ActivityIssue],
+    statements: &[own_transfers::AccountStatementBalances],
+    snapshot_service: &dyn SnapshotServiceTrait,
+    asset_service: &dyn AssetServiceTrait,
+    timezone: Option<&str>,
+) -> Vec<HealthIssue> {
+    use own_transfers::{HeldPosition, OversoldSale, StatementGap, TransferAccount, TransferAsset};
+
+    let eligible: Vec<&Account> = accounts
+        .iter()
+        .filter(|a| a.is_active && !a.is_archived && a.tracking_mode == TrackingMode::Transactions)
+        .collect();
+    if eligible.len() < 2 && statements.is_empty() {
+        return Vec::new();
+    }
+    let transfer_accounts: Vec<TransferAccount> = eligible
+        .iter()
+        .map(|a| TransferAccount {
+            id: a.id.clone(),
+            name: a.name.clone(),
+        })
+        .collect();
+    let eligible_ids: HashSet<&str> = eligible.iter().map(|a| a.id.as_str()).collect();
+    let account_ids: Vec<String> = eligible.iter().map(|a| a.id.clone()).collect();
+
+    // Positions at the end of a day, read once per day for every account.
+    let mut by_day: HashMap<NaiveDate, HashMap<String, HashMap<String, HeldPosition>>> =
+        HashMap::new();
+    let mut positions_on = |day: NaiveDate| -> HashMap<String, HashMap<String, HeldPosition>> {
+        by_day
+            .entry(day)
+            .or_insert_with(|| {
+                snapshot_service
+                    .get_latest_snapshots_as_of(&account_ids, day)
+                    .unwrap_or_else(|e| {
+                        warn!("Failed to read holdings for possible transfers: {}", e);
+                        HashMap::new()
+                    })
+                    .into_iter()
+                    .map(|(account_id, snapshot)| {
+                        let positions = snapshot
+                            .positions
+                            .iter()
+                            .map(|(asset_id, p)| {
+                                (
+                                    asset_id.clone(),
+                                    HeldPosition {
+                                        quantity: p.quantity,
+                                        average_cost: p.average_cost,
+                                    },
+                                )
+                            })
+                            .collect();
+                        (account_id, positions)
+                    })
+                    .collect()
+            })
+            .clone()
+    };
+
+    let tz = parse_user_timezone_or_default(timezone.unwrap_or_default());
+    let by_id: HashMap<&str, &Activity> = activities.iter().map(|a| (a.id.as_str(), a)).collect();
+    let sales: Vec<OversoldSale> = oversold
+        .iter()
+        .filter_map(|issue| {
+            let activity = by_id.get(issue.activity_id.as_str())?;
+            if !eligible_ids.contains(activity.account_id.as_str()) {
+                return None;
+            }
+            let quantity = activity.quantity?.abs();
+            let held = own_transfers::held_units_from_message(&issue.message);
+            Some(OversoldSale {
+                activity_id: activity.id.clone(),
+                account_id: activity.account_id.clone(),
+                asset_id: activity.asset_id.clone()?,
+                date: activity_date_in_tz(activity.activity_date, tz),
+                shortfall: (quantity - held).max(Decimal::ZERO),
+                quantity,
+            })
+        })
+        .collect();
+
+    let mut held_on = |account: &str, asset: &str, day: NaiveDate| {
+        positions_on(day)
+            .get(account)
+            .and_then(|positions| positions.get(asset))
+            .copied()
+    };
+    let sale_suggestions =
+        own_transfers::suggest_from_oversold_sales(&sales, &transfer_accounts, &mut held_on);
+
+    let assets = asset_service.get_assets().unwrap_or_else(|e| {
+        warn!("Failed to load assets for possible transfers: {}", e);
+        Vec::new()
+    });
+    let isin_of = |asset: &Asset| -> Option<String> {
+        asset
+            .metadata
+            .as_ref()
+            .and_then(|m| m.get("identifiers"))
+            .and_then(|ids| ids.get("isin"))
+            .and_then(|v| v.as_str())
+            .map(|s| s.trim().to_uppercase())
+            .filter(|s| !s.is_empty())
+    };
+    let isin_by_asset: HashMap<&str, String> = assets
+        .iter()
+        .filter_map(|a| isin_of(a).map(|isin| (a.id.as_str(), isin)))
+        .collect();
+    let asset_by_key: HashMap<String, &str> = isin_by_asset
+        .iter()
+        .map(|(id, isin)| (own_transfers::share_key(isin), *id))
+        .collect();
+
+    let mut gaps: Vec<StatementGap> = Vec::new();
+    for statement in statements {
+        if !eligible_ids.contains(statement.account_id.as_str()) {
+            continue;
+        }
+        let positions = positions_on(statement.statement_date)
+            .remove(&statement.account_id)
+            .unwrap_or_default();
+        // Share key -> (asset, units held by the app).
+        let mut held: HashMap<String, (String, Decimal)> = HashMap::new();
+        for (asset_id, position) in &positions {
+            let Some(isin) = isin_by_asset.get(asset_id.as_str()) else {
+                continue;
+            };
+            let entry = held
+                .entry(own_transfers::share_key(isin))
+                .or_insert_with(|| (asset_id.clone(), Decimal::ZERO));
+            entry.1 += position.quantity;
+        }
+        let mut stated: HashMap<String, Decimal> = HashMap::new();
+        for balance in &statement.balances {
+            *stated
+                .entry(own_transfers::share_key(&balance.isin))
+                .or_default() += balance.quantity;
+        }
+        // App holdings the statement doesn't list count as 0 on it, for the
+        // kinds of security it covers (shares, funds): a fund-only statement
+        // says nothing about shares.
+        let kinds: HashSet<String> = statement
+            .balances
+            .iter()
+            .map(|b| b.isin.trim().to_uppercase().chars().take(3).collect())
+            .collect();
+        let mut keys: HashSet<String> = stated.keys().cloned().collect();
+        keys.extend(
+            held.iter()
+                .filter(|(key, (_, qty))| {
+                    !qty.is_zero() && kinds.contains(&key.chars().take(3).collect::<String>())
+                })
+                .map(|(key, _)| key.clone()),
+        );
+        for key in keys {
+            let (asset_id, app_quantity) = match held.get(&key) {
+                Some((asset_id, qty)) => (asset_id.clone(), *qty),
+                None => match asset_by_key.get(&key) {
+                    Some(asset_id) => (asset_id.to_string(), Decimal::ZERO),
+                    // No asset to move: nothing the user could mark.
+                    None => continue,
+                },
+            };
+            gaps.push(StatementGap {
+                account_id: statement.account_id.clone(),
+                asset_id,
+                share_key: key.clone(),
+                statement_date: statement.statement_date,
+                statement_quantity: stated.get(&key).copied().unwrap_or_default(),
+                app_quantity,
+            });
+        }
+    }
+    gaps.sort_by(|a, b| {
+        (a.share_key.as_str(), a.account_id.as_str())
+            .cmp(&(b.share_key.as_str(), b.account_id.as_str()))
+    });
+    let statement_suggestions =
+        own_transfers::suggest_from_statement_gaps(&gaps, &sale_suggestions);
+
+    let labels: HashMap<String, TransferAsset> = assets
+        .iter()
+        .map(|a| {
+            let label = a
+                .display_code
+                .clone()
+                .or_else(|| a.instrument_symbol.clone())
+                .or_else(|| a.name.clone())
+                .unwrap_or_else(|| a.id.clone());
+            (
+                a.id.clone(),
+                TransferAsset {
+                    id: a.id.clone(),
+                    label,
+                },
+            )
+        })
+        .collect();
+    let mut all = sale_suggestions;
+    all.extend(statement_suggestions);
+    own_transfers::build_possible_transfer_issues(&all, &transfer_accounts, &labels)
 }
 
 /// Net worth's stale valuations as of `today`. Without a Net worth service, or
@@ -3699,6 +3967,7 @@ mod tests {
                 None,
                 &[],
                 stale_valuations,
+                Vec::new(),
             )
             .await
             .unwrap()

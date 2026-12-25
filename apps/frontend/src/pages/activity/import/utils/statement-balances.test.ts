@@ -8,6 +8,7 @@ import {
   statementAccounts,
   statementBalancesFromRows,
   statementHoldingRows,
+  statementsToSave,
 } from "./statement-balances";
 
 function draft(overrides: Partial<DraftActivity>): DraftActivity {
@@ -283,5 +284,46 @@ describe("findBalanceMismatches", () => {
       ],
     });
     expect(result).toEqual([]);
+  });
+});
+
+describe("statementsToSave", () => {
+  const row = (account: string) => ["", "", "", "", "", "", "", account];
+  it("keeps one dated entry per account, quantities as text", () => {
+    const saved = statementsToSave({
+      balances: [
+        {
+          isin: "INE000000AA1",
+          name: "Example A",
+          account: "BO-1",
+          quantity: 29,
+          date: "2026-11-30",
+        },
+        {
+          isin: "INE000000BB2",
+          name: "Example B",
+          account: "BO-1",
+          quantity: 0,
+          date: "2026-11-30",
+        },
+        { isin: "INE000000AA1", name: "Example A", account: "BO-2", quantity: 1.5, date: "" },
+      ],
+      drafts: [
+        { rawRow: row("BO-1"), accountId: "broker-a" },
+        { rawRow: row("BO-2"), accountId: "broker-b" },
+      ],
+      accountColumn: 7,
+      defaultAccountId: "broker-a",
+    });
+    expect(saved).toEqual([
+      {
+        accountId: "broker-a",
+        statementDate: "2026-11-30",
+        balances: [
+          { isin: "INE000000AA1", name: "Example A", quantity: "29" },
+          { isin: "INE000000BB2", name: "Example B", quantity: "0" },
+        ],
+      },
+    ]);
   });
 });

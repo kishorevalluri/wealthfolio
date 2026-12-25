@@ -402,6 +402,7 @@ export {
   getHealthStatus,
   restoreHealthIssue,
   runHealthChecks,
+  saveStatementBalances,
   updateHealthConfig,
 } from "../shared/health";
 

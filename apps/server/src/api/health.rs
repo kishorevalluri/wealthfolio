@@ -15,7 +15,12 @@ use axum::{
 };
 use serde_json::json;
 use wealthfolio_core::{
-    health::{FixAction, HealthConfig, HealthStatus},
+    health::{
+        checks::own_transfers::{
+            save_statement_balances as save_statement_balances_core, AccountStatementBalances,
+        },
+        FixAction, HealthConfig, HealthStatus,
+    },
     quotes::MarketSyncMode,
 };
 
@@ -251,6 +256,23 @@ async fn update_health_config(
     Ok(())
 }
 
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct StatementBalancesRequest {
+    statements: Vec<AccountStatementBalances>,
+}
+
+/// Store a depository statement's closing balances (from an import), so the
+/// Health Center can compare them with the app.
+async fn save_statement_balances(
+    axum::Extension(state): axum::Extension<Arc<AppState>>,
+    Json(body): Json<StatementBalancesRequest>,
+) -> ApiResult<()> {
+    save_statement_balances_core(state.settings_service.as_ref(), body.statements).await?;
+    state.health_service.clear_cache().await;
+    Ok(())
+}
+
 pub fn router<S: Clone + Send + Sync + 'static>() -> Router<S> {
     Router::new()
         .route("/health/status", get(get_health_status))
@@ -259,6 +281,7 @@ pub fn router<S: Clone + Send + Sync + 'static>() -> Router<S> {
         .route("/health/restore", post(restore_health_issue))
         .route("/health/dismissed", get(get_dismissed_health_issues))
         .route("/health/fix", post(execute_health_fix))
+        .route("/health/statement-balances", post(save_statement_balances))
         .route(
             "/health/config",
             get(get_health_config).put(update_health_config),

@@ -756,6 +756,7 @@ pub fn run() {
             commands::health::restore_health_issue,
             commands::health::get_dismissed_health_issues,
             commands::health::execute_health_fix,
+            commands::health::save_statement_balances,
             commands::health::get_health_config,
             commands::health::update_health_config,
             // Allocation target commands

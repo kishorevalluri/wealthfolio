@@ -8,6 +8,9 @@ use crate::events::{
 };
 use log::{debug, error, info, warn};
 use tauri::AppHandle;
+use wealthfolio_core::health::checks::own_transfers::{
+    save_statement_balances as save_statement_balances_core, AccountStatementBalances,
+};
 use wealthfolio_core::health::{FixAction, HealthConfig, HealthServiceTrait, HealthStatus};
 use wealthfolio_core::quotes::{MarketSyncMode, SyncMode};
 
@@ -87,6 +90,22 @@ pub async fn dismiss_health_issue(
         .dismiss_issue(&issue_id, &data_hash)
         .await
         .map_err(|e| e.to_string())
+}
+
+/// Store a depository statement's closing balances (from an import), so the
+/// Health Center can compare them with the app.
+#[tauri::command]
+pub async fn save_statement_balances(
+    statements: Vec<AccountStatementBalances>,
+    state: ProfileAccess,
+) -> Result<(), String> {
+    let context = state.context()?;
+    let settings_service = context.settings_service();
+    save_statement_balances_core(settings_service.as_ref(), statements)
+        .await
+        .map_err(|e| e.to_string())?;
+    context.health_service().clear_cache().await;
+    Ok(())
 }
 
 /// Restore a dismissed health issue.

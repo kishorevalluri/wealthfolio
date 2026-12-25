@@ -275,6 +275,7 @@ export const COMMANDS: CommandMap = {
   restore_health_issue: { method: "POST", path: "/health/restore" },
   get_dismissed_health_issues: { method: "GET", path: "/health/dismissed" },
   execute_health_fix: { method: "POST", path: "/health/fix" },
+  save_statement_balances: { method: "POST", path: "/health/statement-balances" },
   get_health_config: { method: "GET", path: "/health/config" },
   update_health_config: { method: "PUT", path: "/health/config" },
   // Addons
@@ -1654,6 +1655,9 @@ export const invoke = async <T>(command: string, payload?: Record<string, unknow
       body = JSON.stringify({ issueId });
       break;
     }
+    case "save_statement_balances":
+      body = JSON.stringify(payload);
+      break;
     case "execute_health_fix": {
       const { action } = payload as { action: Record<string, unknown> };
       body = JSON.stringify(action);

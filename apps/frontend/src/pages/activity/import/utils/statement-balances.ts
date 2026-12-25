@@ -5,6 +5,7 @@
 
 import { shareKey } from "./share-key";
 import type { DraftActivity } from "../context/import-context";
+import type { AccountStatementBalances } from "@/lib/types";
 
 /** Label the CDSL parser gives its holdings rows. */
 export const HOLDING_BALANCE_LABEL = "HOLDING BALANCE";
@@ -172,6 +173,27 @@ export function balancesByAccount({
   return groups;
 }
 
+/**
+ * The statement's balances to keep after the import, one entry per account
+ * (grouped as {@link balancesByAccount} groups them), so the Health Center can
+ * keep comparing them with the account. Balances without a readable date are
+ * left out.
+ */
+export function statementsToSave(args: {
+  balances: StatementBalance[];
+  drafts: Pick<DraftActivity, "rawRow" | "accountId">[];
+  accountColumn: number;
+  defaultAccountId: string;
+}): AccountStatementBalances[] {
+  return [...balancesByAccount(args).entries()]
+    .map(([accountId, list]) => ({
+      accountId,
+      statementDate: list[0]?.date ?? "",
+      balances: list.map((b) => ({ isin: b.isin, name: b.name, quantity: String(b.quantity) })),
+    }))
+    .filter((s) => /^\d{4}-\d{2}-\d{2}$/.test(s.statementDate) && s.balances.length > 0);
+}
+
 function willImport(draft: DraftActivity): boolean {
   if (draft.status === "duplicate") return !!draft.forceImport;
   return draft.status === "valid" || draft.status === "warning";
@@ -225,10 +247,7 @@ export function findBalanceMismatches({
   const stated = new Map<string, StatementBalance>();
   for (const b of balances) {
     const seen = stated.get(shareOf(b.isin));
-    stated.set(
-      shareOf(b.isin),
-      seen ? { ...b, quantity: seen.quantity + b.quantity } : { ...b },
-    );
+    stated.set(shareOf(b.isin), seen ? { ...b, quantity: seen.quantity + b.quantity } : { ...b });
   }
 
   return [...stated.values()]
