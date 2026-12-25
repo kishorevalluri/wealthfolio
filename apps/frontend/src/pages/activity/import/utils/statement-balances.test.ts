@@ -146,6 +146,23 @@ describe("balancesByAccount", () => {
     ]);
   });
 
+  it("counts a joint folio section with no rows this month in the fund account", () => {
+    const groups = balancesByAccount({
+      balances: [
+        b("MF FOLIOS", "INF000000CC1", 10),
+        b("MF FOLIOS (JOINT: SAMPLE HOLDER)", "INF000000CC1", 7.25),
+        b("MF FOLIOS (JOINT: SAMPLE HOLDER)", "INF000000DD3", 3),
+      ],
+      drafts: [{ rawRow: row("MF FOLIOS"), accountId: "mf" }],
+      accountColumn: 7,
+      defaultAccountId: "zerodha",
+    });
+    expect(groups.get("mf")?.map((x) => [x.isin, x.quantity])).toEqual([
+      ["INF000000CC1", 17.25],
+      ["INF000000DD3", 3],
+    ]);
+  });
+
   it("checks everything against the selected account without an account column", () => {
     const groups = balancesByAccount({
       balances: [balances[0]],

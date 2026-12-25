@@ -87,6 +87,13 @@ export function parseStatementDate(text: string): string {
   return `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
 }
 
+/** Statement account of fund-house folios (not demat); joint ones add the holder. */
+export const MF_FOLIOS_ACCOUNT = "MF FOLIOS";
+
+function isMfFolioKey(key: string): boolean {
+  return key === MF_FOLIOS_ACCOUNT || key.startsWith(`${MF_FOLIOS_ACCOUNT} (`);
+}
+
 /** Column of the statement account (BO ID) in the parser's rows. */
 const ACCOUNT_COLUMN = 7;
 
@@ -149,11 +156,23 @@ export function balancesByAccount({
       counts.set(key, byAccount);
     }
   }
-  const accountFor = (key: string): string | undefined => {
-    if (accountColumn < 0) return defaultAccountId || undefined;
+  const mostRowsGoTo = (key: string): string | undefined => {
     const byAccount = counts.get(key);
     if (!byAccount) return undefined;
     return [...byAccount.entries()].sort((a, b) => b[1] - a[1])[0]?.[0];
+  };
+  // Folios held with the fund houses, one key per investor section (sole,
+  // joint). A section with no rows this month is still held in the same
+  // fund account as the others: leaving it out would make the account look
+  // bigger than the statement for every fund held in both sections.
+  const mfAccount = [...counts.keys()]
+    .filter(isMfFolioKey)
+    .sort()
+    .map(mostRowsGoTo)
+    .find((id) => id !== undefined);
+  const accountFor = (key: string): string | undefined => {
+    if (accountColumn < 0) return defaultAccountId || undefined;
+    return mostRowsGoTo(key) ?? (isMfFolioKey(key) ? mfAccount : undefined);
   };
 
   const groups = new Map<string, StatementBalance[]>();
