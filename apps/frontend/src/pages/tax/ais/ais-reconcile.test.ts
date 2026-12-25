@@ -194,6 +194,67 @@ describe("AIS reconciliation", () => {
     expect(result.scrips[0].rows[0].ais?.duplicated).toBe(true);
   });
 
+  it("matches a fund redeemed lot by lot when AIS rounds each lot's units", () => {
+    const lot = (quantity: string, acquisitionDate: string) =>
+      calc({
+        assetId: "QAFUND",
+        assetName: "Sample Flexi Cap Fund - Direct Growth",
+        isin: "INF000Q01AB3",
+        disposalDate: "2025-08-11",
+        acquisitionDate,
+        quantity,
+        proceeds: String(Number(quantity) * 61.37),
+        salePricePerUnit: "61.37",
+      });
+    const entry = (quantity: number) => ({
+      code: "SFT-018",
+      date: "2025-08-11",
+      name: "SAMPLE FLEXI CAP FUND DIRECT GROWTH",
+      isin: "INF000Q01AB3",
+      quantity,
+      consideration: Number((quantity * 61.37).toFixed(2)),
+    });
+    const result = reconcileAis(
+      {
+        dividends: [],
+        skipped: 0,
+        // App units 12.347 + 20.114 + 7.093 = 39.554; AIS 12.35 + 20.11 + 7.09 = 39.55.
+        sales: [entry(12.35), entry(20.11), entry(7.09)],
+      },
+      summary({
+        calculations: [
+          lot("12.347", "2021-03-02"),
+          lot("20.114", "2021-04-05"),
+          lot("7.093", "2021-05-03"),
+        ],
+      }),
+    );
+    expect(result.scrips[0].status).toBe("match");
+    expect(result.scrips[0].rows[0].hints.join(" ")).not.toMatch(/Quantities differ/);
+  });
+
+  it("still flags a share sale that is a whole unit off", () => {
+    const result = reconcileAis(
+      {
+        dividends: [],
+        skipped: 0,
+        sales: [
+          {
+            code: "SFT-018",
+            date: "2025-07-15",
+            name: "INFOSYS LTD",
+            isin: "INE009A01021",
+            quantity: 11,
+            consideration: 15000,
+          },
+        ],
+      },
+      summary({ calculations: [calc({})] }),
+    );
+    expect(result.scrips[0].status).toBe("different");
+    expect(result.scrips[0].rows[0].hints.join(" ")).toMatch(/AIS 11, app 10\./);
+  });
+
   it("shows sales only one side has", () => {
     const result = reconcileAis(
       {
