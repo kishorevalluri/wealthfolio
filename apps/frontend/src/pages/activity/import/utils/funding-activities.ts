@@ -26,26 +26,41 @@ function toNumber(value: ActivityImport["amount"]): number {
   return Number.isFinite(parsed) ? parsed : 0;
 }
 
+/** Half a paisa or cent: totals this close to a trade's value match it. */
+const HALF_MINOR_UNIT = 0.005;
+
 /**
- * Signed cash effect of a BUY or SELL: the amount when the row has one (the
- * final cash figure, as the portfolio engine reads it), otherwise quantity ×
- * price with charges added to a purchase or taken off a sale. `null` for any
- * other row or a trade without a usable figure.
+ * Signed cash effect of a BUY or SELL, worked out the way the import stores
+ * it. A row's amount is the cash that moved, except that an amount equal to
+ * quantity × price is a pre-charges value: charges are added to a purchase and
+ * taken off a sale. A row without an amount is worked out from quantity ×
+ * price and its charges. `null` for any other row or a trade without figures.
  */
 export function tradeCashEffect(activity: ActivityImport): number | null {
   const type = activity.activityType;
   if (type !== ActivityType.BUY && type !== ActivityType.SELL) return null;
 
   const amount = Math.abs(toNumber(activity.amount));
-  let cash = amount;
-  if (cash === 0) {
-    const gross = Math.abs(
-      toNumber(activity.quantity) * toNumber(activity.unitPrice),
-    );
+  const gross = Math.abs(
+    toNumber(activity.quantity) * toNumber(activity.unitPrice),
+  );
+  const charges =
+    Math.abs(toNumber(activity.fee)) + Math.abs(toNumber(activity.tax));
+  const withCharges =
+    type === ActivityType.BUY ? gross + charges : gross - charges;
+
+  let cash: number;
+  if (amount === 0) {
     if (gross === 0) return null;
-    const charges =
-      Math.abs(toNumber(activity.fee)) + Math.abs(toNumber(activity.tax));
-    cash = type === ActivityType.BUY ? gross + charges : gross - charges;
+    cash = withCharges;
+  } else if (
+    charges > 0 &&
+    gross > 0 &&
+    Math.abs(amount - gross) <= HALF_MINOR_UNIT
+  ) {
+    cash = withCharges;
+  } else {
+    cash = amount;
   }
   return type === ActivityType.BUY ? -cash : cash;
 }

@@ -37,6 +37,25 @@ describe("tradeCashEffect", () => {
     ).toBe(1500.5);
   });
 
+  it("treats an amount equal to quantity x price as the value before charges", () => {
+    expect(
+      tradeCashEffect(
+        row({ amount: 500, quantity: 10, unitPrice: 50, fee: 0.25 }),
+      ),
+    ).toBe(-500.25);
+    expect(
+      tradeCashEffect(
+        row({
+          activityType: ActivityType.SELL,
+          amount: 500,
+          quantity: 10,
+          unitPrice: 50,
+          fee: 2,
+        }),
+      ),
+    ).toBe(498);
+  });
+
   it("adds charges to a purchase and takes them off a sale when there is no amount", () => {
     expect(
       tradeCashEffect(row({ quantity: 10, unitPrice: 50, fee: 2, tax: 1 })),
