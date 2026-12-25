@@ -8,12 +8,7 @@ import {
 import { AccountScopeSelector } from "@/components/account-filter-selector";
 import { useAccountScopeStore } from "@/lib/account-scope-store";
 import { QueryKeys } from "@/lib/query-keys";
-import type {
-  IndianAssetTaxClassification,
-  IndianCapitalGainCalculation,
-  IndianTaxSection,
-  IndianTaxYearSummary,
-} from "@/lib/types";
+import type { IndianCapitalGainCalculation, IndianTaxYearSummary } from "@/lib/types";
 import { Badge } from "@wealthfolio/ui/components/ui/badge";
 import { Button } from "@wealthfolio/ui/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@wealthfolio/ui/components/ui/card";
@@ -33,14 +28,6 @@ import {
   SelectValue,
 } from "@wealthfolio/ui/components/ui/select";
 import { Skeleton } from "@wealthfolio/ui/components/ui/skeleton";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@wealthfolio/ui/components/ui/table";
 import { toast } from "@wealthfolio/ui/components/ui/use-toast";
 import {
   AmountDisplay,
@@ -59,6 +46,7 @@ import type { Account } from "@/lib/types";
 import { AisReconciliationCard } from "./components/ais-reconciliation-card";
 import { DualRegimeOptimizer } from "./components/dual-regime-optimizer";
 import { HarvestCard } from "./components/harvest-card";
+import { SalesWorkingsTable } from "./components/sales-workings-table";
 import { parseSpecialRateGains, sectionNumber } from "./indian-income-tax";
 
 // ── Financial Year Selector ────────────────────────────────────────────────────
@@ -95,50 +83,6 @@ export function needsFmv2018(calc: IndianCapitalGainCalculation): boolean {
     calc.acquisitionDate.slice(0, 10) < "2018-02-01" &&
     (calc.fmvPerUnit2018 == null || calc.fmvPerUnit2018 === "")
   );
-}
-
-// ── Classification label ───────────────────────────────────────────────────────
-
-function classificationLabel(c: IndianAssetTaxClassification): string {
-  switch (c) {
-    case "equity_listed":
-      return "Listed Equity";
-    case "equity_mf":
-      return "Equity MF";
-    case "reit_invit":
-      return "REIT / InvIT";
-    case "debt_mf":
-      return "Debt MF";
-    case "non_equity_etf":
-      return "Gold / Intl ETF";
-    case "non_equity_fund":
-      return "Gold / Intl FoF";
-    case "unlisted_debenture_post_2024":
-      return "Unlisted Deb (post-2024)";
-    case "gold_sgb":
-      return "Gold / SGB";
-    case "other_capital_asset":
-    default:
-      return "Other";
-  }
-}
-
-function taxSectionLabel(s: IndianTaxSection, fyStartYear: number): string {
-  switch (s) {
-    case "sec111a":
-      return sectionNumber("111A", fyStartYear);
-    case "sec112a":
-      return sectionNumber("112A", fyStartYear);
-    case "sec112":
-      return sectionNumber("112", fyStartYear);
-    case "sec50aa":
-      return "50AA";
-    case "sec10_38":
-      return "10(38)";
-    case "slab_stcg":
-    default:
-      return "Slab";
-  }
 }
 
 // ── Summary Metric Card ───────────────────────────────────────────────────────
@@ -485,129 +429,6 @@ function FillFmvButton() {
       {mutation.isPending && <Icons.Loader className="me-2 h-3.5 w-3.5 animate-spin" />}
       Fill missing 31 Jan 2018 values from price history
     </Button>
-  );
-}
-
-// ── Disposal Table ─────────────────────────────────────────────────────────────
-
-function DisposalTable({
-  calculations,
-  fyStartYear,
-}: {
-  calculations: IndianCapitalGainCalculation[];
-  fyStartYear: number;
-}) {
-  if (calculations.length === 0) return null;
-
-  return (
-    <Card>
-      <CardHeader>
-        <CardTitle className="text-sm font-medium">
-          Sales in this year ({calculations.length} {calculations.length === 1 ? "lot" : "lots"})
-        </CardTitle>
-        <p className="text-muted-foreground text-xs">
-          Each sale is matched to the oldest purchase first (FIFO), so one sale can show as several
-          lots. Open an asset to set its tax type or its 31 Jan 2018 price.
-        </p>
-      </CardHeader>
-      <CardContent className="p-0">
-        <div className="overflow-x-auto">
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Asset</TableHead>
-                <TableHead>Tax type</TableHead>
-                <TableHead>Bought</TableHead>
-                <TableHead>Sold</TableHead>
-                <TableHead>Term · Section</TableHead>
-                <TableHead className="text-end">Cost</TableHead>
-                <TableHead className="text-end">Sale value</TableHead>
-                <TableHead className="text-end">Gain</TableHead>
-                <TableHead className="text-end">Taxable gain</TableHead>
-                <TableHead className="text-end">Rate</TableHead>
-                <TableHead className="text-end">Est. tax</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {calculations.map((calc) => {
-                const grossGain = parseFloat(calc.grossGain) || 0;
-                const taxableGain = parseFloat(calc.taxableGain) || 0;
-                const estTax = parseFloat(calc.estimatedTax) || 0;
-                const rate = parseFloat(calc.applicableTaxRate) || 0;
-                const isLoss = grossGain < 0;
-
-                return (
-                  <TableRow key={`${calc.disposalId}-${calc.lotId}`}>
-                    <TableCell className="text-xs">
-                      <div className="flex flex-col items-start">
-                        <Link
-                          to={`/holdings/${encodeURIComponent(calc.assetId)}`}
-                          className="font-medium hover:underline"
-                        >
-                          {calc.assetName || calc.assetSymbol || calc.assetId}
-                        </Link>
-                        {(calc.assetSymbol || calc.isin) && (
-                          <span className="text-muted-foreground text-2xs">
-                            {[calc.assetSymbol, calc.isin].filter(Boolean).join(" • ")}
-                          </span>
-                        )}
-                        {needsFmv2018(calc) && (
-                          <Badge variant="destructive" className="text-2xs mt-1">
-                            No 31 Jan 2018 price
-                          </Badge>
-                        )}
-                      </div>
-                    </TableCell>
-                    <TableCell>
-                      <Badge variant="outline" className="text-xs">
-                        {classificationLabel(calc.classification)}
-                      </Badge>
-                    </TableCell>
-                    <TableCell className="text-xs">{calc.acquisitionDate.slice(0, 10)}</TableCell>
-                    <TableCell className="text-xs">{calc.disposalDate.slice(0, 10)}</TableCell>
-                    <TableCell>
-                      <Badge
-                        variant={calc.holdingPeriod === "long_term" ? "secondary" : "outline"}
-                        className="text-xs"
-                      >
-                        {calc.holdingPeriod === "long_term" ? "LT" : "ST"} ·{" "}
-                        {taxSectionLabel(calc.taxSection, fyStartYear)}
-                      </Badge>
-                    </TableCell>
-                    <TableCell className="text-end text-xs">
-                      <AmountDisplay
-                        value={parseFloat(calc.deemedCost) || 0}
-                        currency="INR"
-                        isHidden={false}
-                      />
-                    </TableCell>
-                    <TableCell className="text-end text-xs">
-                      <AmountDisplay
-                        value={parseFloat(calc.proceeds) || 0}
-                        currency="INR"
-                        isHidden={false}
-                      />
-                    </TableCell>
-                    <TableCell
-                      className={`text-end text-xs font-medium ${isLoss ? "text-loss" : "text-gain"}`}
-                    >
-                      <AmountDisplay value={grossGain} currency="INR" isHidden={false} />
-                    </TableCell>
-                    <TableCell className="text-end text-xs">
-                      <AmountDisplay value={taxableGain} currency="INR" isHidden={false} />
-                    </TableCell>
-                    <TableCell className="text-end text-xs">{(rate * 100).toFixed(1)}%</TableCell>
-                    <TableCell className="text-end text-xs">
-                      <AmountDisplay value={estTax} currency="INR" isHidden={false} />
-                    </TableCell>
-                  </TableRow>
-                );
-              })}
-            </TableBody>
-          </Table>
-        </div>
-      </CardContent>
-    </Card>
   );
 }
 
@@ -1045,7 +866,12 @@ export default function TaxPage() {
       />
 
       {/* Disposal-level table */}
-      <DisposalTable calculations={summary.calculations} fyStartYear={summary.fyStartYear} />
+      <SalesWorkingsTable
+        calculations={summary.calculations}
+        speculativeTrades={summary.speculativeTrades}
+        fyStartYear={summary.fyStartYear}
+        needsFmv2018={needsFmv2018}
+      />
 
       <p className="text-muted-foreground text-xs">
         * Estimates apply loss set-off (Section {sectionNumber("70", summary.fyStartYear)}) and the
