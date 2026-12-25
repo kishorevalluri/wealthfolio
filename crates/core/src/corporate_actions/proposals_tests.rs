@@ -762,3 +762,44 @@ fn a_bonus_of_another_security_leaves_the_shares_alone() {
         }
     );
 }
+
+#[test]
+fn a_bonus_and_split_on_one_ex_date_apply_split_first_bonus_next_day() {
+    let accounts = vec![account("z")];
+    let assets = vec![asset("two", "TWOX")];
+    let activities = vec![act("z", "two", "BUY", "2024-02-19", "11", "6200")];
+    let actions = HashMap::from([(
+        "TWOX".to_string(),
+        vec![
+            action("TWOX", "Bonus 4:1", "2025-04-09"),
+            action(
+                "TWOX",
+                "Face Value Split (Sub-Division) - From Rs 2/- Per Share To Re 1/- Per Share",
+                "2025-04-09",
+            ),
+        ],
+    )]);
+    let (proposals, _) = propose_corporate_actions(
+        &accounts,
+        &assets,
+        &activities,
+        &actions,
+        d("2026-11-23"),
+        None,
+    );
+    assert_eq!(proposals.len(), 2, "{proposals:#?}");
+    let split = proposals
+        .iter()
+        .find(|p| p.kind == ProposalKind::Split)
+        .unwrap();
+    let bonus = proposals
+        .iter()
+        .find(|p| p.kind == ProposalKind::Bonus)
+        .unwrap();
+    assert_eq!(split.held_quantity, dec!(11));
+    assert_eq!(split.activity_date, d("2025-04-09"));
+    // 11 shares split to 22, then 4 for 1: 88 more, 110 in all.
+    assert_eq!(bonus.held_quantity, dec!(22));
+    assert_eq!(bonus.bonus_quantity, Some(dec!(88)));
+    assert_eq!(bonus.activity_date, d("2025-04-10"));
+}

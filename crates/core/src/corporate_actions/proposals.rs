@@ -515,7 +515,11 @@ pub fn propose_corporate_actions(
                 .iter()
                 .filter(|a| a.ex_date <= today && announced_for(asset, a))
                 .collect();
-            announced.sort_by_key(|a| a.ex_date);
+            // On a shared ex-date the split goes first (see below).
+            announced.sort_by_key(|a| {
+                let split_first = !matches!(parse_subject(&a.subject), ActionKind::Split { .. });
+                (a.ex_date, split_first)
+            });
             let mut pending: Vec<(NaiveDate, PendingChange)> = Vec::new();
             for action in announced {
                 let kind = parse_subject(&action.subject);
@@ -527,7 +531,25 @@ pub fn propose_corporate_actions(
                 {
                     continue;
                 }
-                let held = held_before_with(list, &pending, action.ex_date);
+                let mut held = held_before_with(list, &pending, action.ex_date);
+                // A bonus and a split with the same ex-date: the bonus is
+                // worked out on the split shares and dated the day after, so
+                // the two apply in that order (bonus shares are allotted
+                // after the record date anyway).
+                let same_day_split = pending
+                    .iter()
+                    .filter(|(d, _)| *d == action.ex_date)
+                    .filter_map(|(_, change)| match change {
+                        PendingChange::Split(ratio) => Some(*ratio),
+                        PendingChange::Bonus(_) => None,
+                    })
+                    .reduce(|a, b| a * b);
+                let after_split = matches!(kind, ActionKind::Bonus { .. })
+                    .then_some(same_day_split)
+                    .flatten();
+                if let Some(ratio) = after_split {
+                    held *= ratio;
+                }
                 if held <= Decimal::ZERO {
                     continue;
                 }
@@ -575,7 +597,15 @@ pub fn propose_corporate_actions(
                     subject: action.subject.clone(),
                     ex_date: action.ex_date,
                     record_date: action.record_date,
-                    activity_date: action.record_date.unwrap_or(action.ex_date),
+                    activity_date: if after_split.is_some() {
+                        action
+                            .record_date
+                            .unwrap_or(action.ex_date)
+                            .max(action.ex_date)
+                            + Duration::days(1)
+                    } else {
+                        action.record_date.unwrap_or(action.ex_date)
+                    },
                     held_quantity: held.normalize(),
                     bonus_quantity,
                     split_ratio,
