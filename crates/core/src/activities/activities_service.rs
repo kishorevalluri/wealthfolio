@@ -3371,14 +3371,14 @@ impl ActivityService {
                 row.activity_type.as_str(),
                 ACTIVITY_TYPE_BUY | ACTIVITY_TYPE_SELL
             );
-            let priceless = row.unit_price.is_none_or(|p| p.is_zero());
+            let unit_price = row.unit_price.filter(|p| !p.is_zero());
             let Some(quantity) = row.quantity.map(|q| q.abs()).filter(|q| !q.is_zero()) else {
                 continue;
             };
             let Some(asset_id) = asset_id.filter(|id| !id.trim().is_empty()) else {
                 continue;
             };
-            if !is_trade || !priceless {
+            if !is_trade {
                 continue;
             }
             let Some(date) = Self::parse_import_date_for_idempotency(&row.date) else {
@@ -3397,6 +3397,36 @@ impl ActivityService {
                 stored_by_account.insert(account_id.clone(), stored);
             }
             let stored = &stored_by_account[&account_id];
+
+            // A priced row (a fund purchase in a depository statement) is the
+            // same trade as one already imported from another statement when
+            // its day, units, price and amount match: the descriptions differ,
+            // so the exact duplicate check misses it.
+            if let Some(price) = unit_price {
+                let same = stored.iter().enumerate().find(|(index, trade)| {
+                    trade.asset_id.as_deref() == Some(asset_id)
+                        && trade.effective_type() == row.activity_type
+                        && trade.activity_date.date_naive() == date
+                        && trade.quantity.map(|q| q.abs()) == Some(quantity)
+                        && trade
+                            .unit_price
+                            .is_some_and(|p| (p - price).abs() <= price.abs() * Decimal::new(1, 4))
+                        && matches!(
+                            (trade.amount, row.amount),
+                            (Some(a), Some(b)) if (a.abs() - b.abs()).abs() <= Decimal::new(1, 2)
+                        )
+                        && !used.contains(&(account_id.clone(), *index))
+                });
+                if let Some((index, trade)) = same {
+                    used.insert((account_id.clone(), index));
+                    let message = format!(
+                        "Already imported from another statement: the same units on {}",
+                        date.format("%Y-%m-%d")
+                    );
+                    matches.insert(position, (trade.id.clone(), message));
+                }
+                continue;
+            }
 
             // Priced trades of this asset and type, by trade date.
             let mut by_date: BTreeMap<NaiveDate, Vec<(usize, &Activity)>> = BTreeMap::new();

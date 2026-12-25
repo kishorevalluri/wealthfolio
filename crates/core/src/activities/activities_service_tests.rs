@@ -20271,6 +20271,50 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
+    async fn a_fund_purchase_from_another_statement_is_a_duplicate() {
+        let (service, repository, _) = qa_import_service("INR", vec![ems_asset()]);
+        let purchase = |price: Decimal, comment: &str| {
+            let mut row = broker_trade("BUY", "2026-03-04", dec!(41.273));
+            row.unit_price = Some(price);
+            row.amount = Some((dec!(41.273) * price).round_dp(2));
+            row.comment = Some(comment.to_string());
+            row
+        };
+        service
+            .import_activities(vec![purchase(dec!(121.1437), "SIP Purchase Instalment 7")])
+            .await
+            .unwrap();
+
+        // The same purchase from a depository statement, worded differently,
+        // and one at another price (a second purchase that day).
+        let checked = service
+            .check_activities_import(vec![
+                purchase(dec!(121.1437), "Systematic Investment (1/1)"),
+                purchase(dec!(119.8811), "Systematic Investment (1/1)"),
+            ])
+            .await
+            .unwrap();
+        assert!(checked[0].duplicate_of_id.is_some());
+        assert_eq!(
+            checked[0].warnings.as_ref().unwrap()["_duplicate"],
+            vec![
+                "Already imported from another statement: the same units on 2026-03-04".to_string()
+            ]
+        );
+        assert!(checked[1].duplicate_of_id.is_none());
+
+        let result = service
+            .import_activities(vec![purchase(
+                dec!(121.1437),
+                "Systematic Investment (1/1)",
+            )])
+            .await
+            .unwrap();
+        assert_eq!(result.summary.duplicates, 1);
+        assert_eq!(repository.get_activities().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
     async fn imported_rows_store_their_isin_on_the_asset() {
         let account_service = Arc::new(MockAccountService::new());
         let asset_service = Arc::new(MockAssetService::new());
