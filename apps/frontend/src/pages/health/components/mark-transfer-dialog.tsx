@@ -46,14 +46,22 @@ export interface TransferFormValues {
   date: string;
 }
 
-/** What is wrong with the form, or null when it can be saved. */
-export function transferFormError(values: TransferFormValues): string | null {
+/**
+ * What is wrong with the form, or null when it can be saved. For a sale flag
+ * the move must come before the sale, or the sale still finds nothing.
+ */
+export function transferFormError(
+  values: TransferFormValues,
+  saleDate?: string | null,
+): string | null {
   if (!values.fromAccountId) return "Choose the account the shares left.";
   if (!values.toAccountId) return "Choose the account the shares arrived in.";
   if (values.fromAccountId === values.toAccountId) return "Choose two different accounts.";
   const quantity = Number(values.quantity);
   if (!Number.isFinite(quantity) || quantity <= 0) return "Enter how many shares moved.";
   if (!/^\d{4}-\d{2}-\d{2}$/.test(values.date)) return "Enter the date of the move.";
+  if (saleDate && values.date >= saleDate)
+    return `The move must be before the sale on ${saleDate}.`;
   return null;
 }
 
@@ -77,6 +85,12 @@ export function transferActivities(
     unitPrice: payload.unitCost ?? "0",
     sourceGroupId,
     comment: "Moved between my accounts (off-market transfer)",
+    // Marks the pair as an internal transfer, so editing or deleting one leg
+    // on the Activities page changes both and the lots stay carried.
+    metadata: {
+      flow: { is_external: false },
+      transfer: { source: "wealthfolio", kind: "internal_securities" },
+    },
   };
   return [
     {
@@ -128,7 +142,7 @@ export function MarkTransferDialog({
     });
   }
 
-  const error = transferFormError(values);
+  const error = transferFormError(values, payload?.kind === "sale" ? payload.saleDate : null);
   const set = (patch: Partial<TransferFormValues>) => setValues((v) => ({ ...v, ...patch }));
 
   const save = () => {
@@ -215,6 +229,12 @@ export function MarkTransferDialog({
             <p className="text-muted-foreground text-xs">
               The date is set to the day before the sale. If you know the real date of the move,
               enter it; it must be before the sale.
+            </p>
+          )}
+          {payload?.kind === "statement" && values.date > payload.date && (
+            <p className="text-warning text-xs">
+              This date is after the statement date ({payload.date}), so the statement will still
+              not match.
             </p>
           )}
           {error && <p className="text-destructive text-xs">{error}</p>}

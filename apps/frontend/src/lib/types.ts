@@ -2380,6 +2380,8 @@ export interface MarkOwnTransferPayload {
   /** YYYY-MM-DD */
   date: string;
   activityId: string | null;
+  /** YYYY-MM-DD of the sale that raised a sale flag. */
+  saleDate: string | null;
   unitCost: string | null;
 }
 

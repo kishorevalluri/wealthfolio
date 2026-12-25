@@ -32,6 +32,12 @@ describe("mark as transfer", () => {
       sourceGroupId: "group-1",
       unitPrice: "250.5",
     });
+    for (const row of rows) {
+      expect(row.metadata).toEqual({
+        flow: { is_external: false },
+        transfer: { source: "wealthfolio", kind: "internal_securities" },
+      });
+    }
   });
 
   it("needs two different accounts, a quantity and a date", () => {
@@ -40,5 +46,11 @@ describe("mark as transfer", () => {
     expect(transferFormError({ ...values, toAccountId: "broker-a" })).not.toBeNull();
     expect(transferFormError({ ...values, quantity: "0" })).not.toBeNull();
     expect(transferFormError({ ...values, date: "" })).not.toBeNull();
+  });
+
+  it("puts a sale flag's move before the sale", () => {
+    expect(transferFormError(values, "2025-03-12")).toBeNull();
+    expect(transferFormError({ ...values, date: "2025-03-12" }, "2025-03-12")).not.toBeNull();
+    expect(transferFormError({ ...values, date: "2025-04-01" }, "2025-03-12")).not.toBeNull();
   });
 });

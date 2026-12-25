@@ -899,7 +899,9 @@ fn gather_possible_transfer_issues(
     asset_service: &dyn AssetServiceTrait,
     timezone: Option<&str>,
 ) -> Vec<HealthIssue> {
-    use own_transfers::{HeldPosition, OversoldSale, StatementGap, TransferAccount, TransferAsset};
+    use own_transfers::{
+        ExplainedMove, HeldPosition, OversoldSale, StatementGap, TransferAccount, TransferAsset,
+    };
 
     let eligible: Vec<&Account> = accounts
         .iter()
@@ -1002,9 +1004,29 @@ fn gather_possible_transfer_issues(
         .iter()
         .filter_map(|a| isin_of(a).map(|isin| (a.id.as_str(), isin)))
         .collect();
-    let asset_by_key: HashMap<String, &str> = isin_by_asset
+    // One asset per share key, picked the same way every run (smallest id),
+    // so a flag's id, and with it a dismissal, stays put.
+    let mut asset_by_key: HashMap<String, &str> = HashMap::new();
+    for (id, isin) in &isin_by_asset {
+        asset_by_key
+            .entry(own_transfers::share_key(isin))
+            .and_modify(|current| {
+                if *id < *current {
+                    *current = id;
+                }
+            })
+            .or_insert(id);
+    }
+    let explained: Vec<ExplainedMove> = sale_suggestions
         .iter()
-        .map(|(id, isin)| (own_transfers::share_key(isin), *id))
+        .filter_map(|s| {
+            Some(ExplainedMove {
+                account_id: s.from_account_id.clone()?,
+                share_key: own_transfers::share_key(isin_by_asset.get(s.asset_id.as_str())?),
+                quantity: s.quantity,
+                date: s.date,
+            })
+        })
         .collect();
 
     let mut gaps: Vec<StatementGap> = Vec::new();
@@ -1017,7 +1039,11 @@ fn gather_possible_transfer_issues(
             .unwrap_or_default();
         // Share key -> (asset, units held by the app).
         let mut held: HashMap<String, (String, Decimal)> = HashMap::new();
-        for (asset_id, position) in &positions {
+        // In asset id order, so the asset named for a share key is the same
+        // every run.
+        let mut ordered: Vec<(&String, &HeldPosition)> = positions.iter().collect();
+        ordered.sort_by(|a, b| a.0.cmp(b.0));
+        for (asset_id, position) in ordered {
             let Some(isin) = isin_by_asset.get(asset_id.as_str()) else {
                 continue;
             };
@@ -1071,8 +1097,7 @@ fn gather_possible_transfer_issues(
         (a.share_key.as_str(), a.account_id.as_str())
             .cmp(&(b.share_key.as_str(), b.account_id.as_str()))
     });
-    let statement_suggestions =
-        own_transfers::suggest_from_statement_gaps(&gaps, &sale_suggestions);
+    let statement_suggestions = own_transfers::suggest_from_statement_gaps(&gaps, &explained);
 
     let labels: HashMap<String, TransferAsset> = assets
         .iter()

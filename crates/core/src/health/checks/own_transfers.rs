@@ -285,14 +285,25 @@ pub fn suggest_from_oversold_sales(
     suggestions
 }
 
+/// Shares a sale flag already proposes moving out of an account, by share
+/// key, so the statement check does not offer them again.
+#[derive(Debug, Clone)]
+pub struct ExplainedMove {
+    pub account_id: String,
+    pub share_key: String,
+    pub quantity: Decimal,
+    pub date: NaiveDate,
+}
+
 /// Proposes moves from statement differences on one statement date: an
 /// account holding more than its statement says paired with one holding
 /// fewer gives a move between them; what is left of either is flagged with
-/// the other side open. A surplus an oversold sale already explains (the
-/// same share moving out of the same account) is not flagged again.
+/// the other side open. The part of a surplus that a sale flag already
+/// explains (the same share moving out of the same account by the statement
+/// date) is taken off first, so the same shares are never offered twice.
 pub fn suggest_from_statement_gaps(
     gaps: &[StatementGap],
-    sale_suggestions: &[PossibleTransfer],
+    explained: &[ExplainedMove],
 ) -> Vec<PossibleTransfer> {
     let mut groups: BTreeMap<(String, NaiveDate), Vec<&StatementGap>> = BTreeMap::new();
     for gap in gaps {
@@ -309,7 +320,17 @@ pub fn suggest_from_statement_gaps(
         let mut surpluses: Vec<(&StatementGap, Decimal)> = group
             .iter()
             .filter(|g| g.surplus() > Decimal::ZERO)
-            .map(|g| (*g, g.surplus()))
+            .map(|g| {
+                let already: Decimal = explained
+                    .iter()
+                    .filter(|e| {
+                        e.account_id == g.account_id && e.share_key == g.share_key && e.date <= date
+                    })
+                    .map(|e| e.quantity)
+                    .sum();
+                (*g, (g.surplus() - already).max(Decimal::ZERO))
+            })
+            .filter(|(_, left)| *left > tolerance())
             .collect();
         let mut deficits: Vec<(&StatementGap, Decimal)> = group
             .iter()
@@ -355,18 +376,9 @@ pub fn suggest_from_statement_gaps(
         }
 
         for (gap, left) in surpluses {
-            if left <= tolerance() {
-                continue;
+            if left > tolerance() {
+                suggestions.push(one_sided(gap, left, date, true));
             }
-            let explained = sale_suggestions.iter().any(|s| {
-                s.from_account_id.as_deref() == Some(gap.account_id.as_str())
-                    && s.asset_id == gap.asset_id
-                    && s.date <= date
-            });
-            if explained {
-                continue;
-            }
-            suggestions.push(one_sided(gap, left, date, true));
         }
         for (gap, left) in deficits {
             if left > tolerance() {
@@ -480,6 +492,7 @@ pub fn build_possible_transfer_issues(
                 "quantity": quantity,
                 "date": date,
                 "activityId": s.activity_id,
+                "saleDate": s.sale_date.map(|d| d.format("%Y-%m-%d").to_string()),
                 "unitCost": s.unit_cost.map(|c| c.round_dp(4).normalize().to_string()),
             });
 
@@ -709,25 +722,46 @@ mod tests {
         assert_eq!(found[1].app_quantity, Some(dec!(29)));
     }
 
+    fn explained(account: &str, quantity: Decimal) -> ExplainedMove {
+        ExplainedMove {
+            account_id: account.to_string(),
+            share_key: "INE000A01".to_string(),
+            quantity,
+            date: day(2025, 3, 11),
+        }
+    }
+
     #[test]
     fn a_surplus_an_oversold_sale_explains_is_not_flagged_twice() {
         let gaps = vec![gap("broker-a", dec!(0), dec!(15))];
-        let sale_flag = PossibleTransfer {
-            kind: PossibleTransferKind::Sale,
-            from_account_id: Some("broker-a".to_string()),
-            to_account_id: Some("broker-b".to_string()),
-            asset_id: "SHARE-X".to_string(),
-            quantity: dec!(15),
-            date: day(2025, 3, 11),
-            activity_id: Some("sell-1".to_string()),
-            sale_date: Some(day(2025, 3, 12)),
-            held_quantity: Some(Decimal::ZERO),
-            statement_account_id: None,
-            statement_quantity: None,
-            app_quantity: None,
-            unit_cost: None,
-        };
-        assert!(suggest_from_statement_gaps(&gaps, &[sale_flag]).is_empty());
+        assert!(suggest_from_statement_gaps(&gaps, &[explained("broker-a", dec!(15))]).is_empty());
+    }
+
+    #[test]
+    fn an_explained_surplus_is_not_paired_with_another_deficit() {
+        // A sale flag already moves A's 15 to B; C's statement shows 15 more
+        // than the app. A's 15 must not be offered to C as well.
+        let gaps = vec![
+            gap("broker-a", dec!(0), dec!(15)),
+            gap("broker-c", dec!(15), dec!(0)),
+        ];
+        let found = suggest_from_statement_gaps(&gaps, &[explained("broker-a", dec!(15))]);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].from_account_id, None);
+        assert_eq!(found[0].to_account_id.as_deref(), Some("broker-c"));
+    }
+
+    #[test]
+    fn only_the_explained_part_of_a_surplus_is_taken_off() {
+        let gaps = vec![
+            gap("broker-a", dec!(0), dec!(20)),
+            gap("broker-c", dec!(5), dec!(0)),
+        ];
+        let found = suggest_from_statement_gaps(&gaps, &[explained("broker-a", dec!(15))]);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].from_account_id.as_deref(), Some("broker-a"));
+        assert_eq!(found[0].to_account_id.as_deref(), Some("broker-c"));
+        assert_eq!(found[0].quantity, dec!(5));
     }
 
     #[test]
@@ -799,6 +833,7 @@ mod tests {
         assert_eq!(action.payload["toAccountId"], "broker-b");
         assert_eq!(action.payload["quantity"], "15");
         assert_eq!(action.payload["date"], "2025-03-11");
+        assert_eq!(action.payload["saleDate"], "2025-03-12");
         // Same sale, same id across runs.
         let again = build_possible_transfer_issues(&found, &accounts(), &assets);
         assert_eq!(again[0].id, issue.id);
