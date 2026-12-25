@@ -190,6 +190,206 @@ fn shown_text(encoding: &lopdf::Encoding, operands: &[lopdf::Object], out: &mut 
     }
 }
 
+/// Glyph widths of a font, in thousandths of the font size, so the reader can
+/// tell where a piece of text ends.
+struct FontWidths {
+    /// Type0 fonts show two-byte codes.
+    two_byte: bool,
+    first_char: u32,
+    widths: Vec<f64>,
+    cid_widths: std::collections::HashMap<u32, f64>,
+    default_width: f64,
+}
+
+impl FontWidths {
+    fn of(doc: &Document, font: &lopdf::Dictionary) -> Option<FontWidths> {
+        let number = |o: &lopdf::Object| match doc.dereference(o).map(|(_, o)| o) {
+            Ok(lopdf::Object::Integer(i)) => Some(*i as f64),
+            Ok(lopdf::Object::Real(r)) => Some(f64::from(*r)),
+            _ => None,
+        };
+        let array = |d: &lopdf::Dictionary, key: &[u8]| -> Option<Vec<lopdf::Object>> {
+            let o = d.get(key).ok()?;
+            doc.dereference(o).ok()?.1.as_array().ok().cloned()
+        };
+        let is_type0 =
+            font.get(b"Subtype").and_then(|o| o.as_name()).ok() == Some(b"Type0".as_slice());
+        if is_type0 {
+            let descendant = array(font, b"DescendantFonts")?
+                .first()
+                .and_then(|o| doc.dereference(o).ok())
+                .and_then(|(_, o)| o.as_dict().ok().cloned())?;
+            let default_width = descendant
+                .get(b"DW")
+                .ok()
+                .and_then(number)
+                .unwrap_or(1000.0);
+            let mut cid_widths = std::collections::HashMap::new();
+            let w = array(&descendant, b"W").unwrap_or_default();
+            let mut i = 0;
+            while i < w.len() {
+                let Some(first) = number(&w[i]) else { break };
+                let first = first as u32;
+                match w.get(i + 1).map(|o| doc.dereference(o).map(|(_, o)| o)) {
+                    Some(Ok(lopdf::Object::Array(list))) => {
+                        for (k, width) in list.iter().enumerate() {
+                            if let Some(width) = number(width) {
+                                cid_widths.insert(first + k as u32, width);
+                            }
+                        }
+                        i += 2;
+                    }
+                    Some(Ok(_)) => {
+                        let (Some(last), Some(width)) =
+                            (w.get(i + 1).and_then(number), w.get(i + 2).and_then(number))
+                        else {
+                            break;
+                        };
+                        for cid in first..=(last as u32).min(first + 0xFFFF) {
+                            cid_widths.insert(cid, width);
+                        }
+                        i += 3;
+                    }
+                    _ => break,
+                }
+            }
+            return Some(FontWidths {
+                two_byte: true,
+                first_char: 0,
+                widths: Vec::new(),
+                cid_widths,
+                default_width,
+            });
+        }
+        // Simple fonts: without /Widths (the standard 14) the ends stay unknown.
+        let widths: Vec<f64> = array(font, b"Widths")?
+            .iter()
+            .map(|o| number(o).unwrap_or(0.0))
+            .collect();
+        let first_char = font.get(b"FirstChar").ok().and_then(number).unwrap_or(0.0) as u32;
+        let default_width = font
+            .get(b"FontDescriptor")
+            .ok()
+            .and_then(|o| doc.dereference(o).ok())
+            .and_then(|(_, o)| o.as_dict().ok())
+            .and_then(|d| d.get(b"MissingWidth").ok())
+            .and_then(number)
+            .unwrap_or(0.0);
+        Some(FontWidths {
+            two_byte: false,
+            first_char,
+            widths,
+            cid_widths: std::collections::HashMap::new(),
+            default_width,
+        })
+    }
+
+    fn width(&self, code: u32) -> f64 {
+        if self.two_byte {
+            return self
+                .cid_widths
+                .get(&code)
+                .copied()
+                .unwrap_or(self.default_width);
+        }
+        code.checked_sub(self.first_char)
+            .and_then(|i| self.widths.get(i as usize))
+            .copied()
+            .unwrap_or(self.default_width)
+    }
+}
+
+/// Text state that decides how far shown text moves along its line.
+struct TextSpacing {
+    size: f64,
+    char_spacing: f64,
+    word_spacing: f64,
+    scale: f64,
+}
+
+/// How far `operands` (a Tj string or TJ array) move the text position, in
+/// text space units.
+fn shown_advance(widths: &FontWidths, spacing: &TextSpacing, operands: &[lopdf::Object]) -> f64 {
+    let mut advance = 0.0;
+    for operand in operands {
+        match operand {
+            lopdf::Object::String(bytes, _) => {
+                let codes: Vec<u32> = if widths.two_byte {
+                    bytes
+                        .chunks(2)
+                        .map(|c| (u32::from(c[0]) << 8) | u32::from(*c.get(1).unwrap_or(&0)))
+                        .collect()
+                } else {
+                    bytes.iter().map(|&b| u32::from(b)).collect()
+                };
+                for code in codes {
+                    let word = if !widths.two_byte && code == 32 {
+                        spacing.word_spacing
+                    } else {
+                        0.0
+                    };
+                    advance +=
+                        (widths.width(code) / 1000.0 * spacing.size + spacing.char_spacing + word)
+                            * spacing.scale;
+                }
+            }
+            lopdf::Object::Array(items) => advance += shown_advance(widths, spacing, items),
+            lopdf::Object::Integer(i) => {
+                advance -= *i as f64 / 1000.0 * spacing.size * spacing.scale
+            }
+            lopdf::Object::Real(r) => {
+                advance -= f64::from(*r) / 1000.0 * spacing.size * spacing.scale
+            }
+            _ => {}
+        }
+    }
+    advance
+}
+
+/// One piece of text where the page draws it.
+struct Piece {
+    y: f64,
+    x: f64,
+    /// Where the text ends, when the font's widths are known.
+    end: Option<f64>,
+    /// The font's height on the page.
+    height: f64,
+    text: String,
+}
+
+/// Join a line's pieces, left to right. Statements re-saved by macOS Preview
+/// (and some generators) draw a word in several pieces ("INF" "209" "K"...),
+/// so pieces that touch are joined as they are; a space goes only where the
+/// page leaves a gap, or where the text itself has one.
+fn join_line(mut cells: Vec<Piece>) -> String {
+    cells.sort_by(|a, b| a.x.total_cmp(&b.x));
+    let mut line = String::new();
+    let mut previous: Option<(Option<f64>, f64, bool)> = None;
+    for cell in cells {
+        let text = cell.text.trim();
+        if text.is_empty() {
+            continue;
+        }
+        if let Some((end, height, ended_with_space)) = previous {
+            let touching = end.is_some_and(|end| {
+                let gap = cell.x - end;
+                gap <= 0.2 * height.max(cell.height) && gap >= -0.5 * height.max(cell.height)
+            });
+            let spaced = ended_with_space || cell.text.starts_with(char::is_whitespace);
+            if !touching || spaced {
+                line.push(' ');
+            }
+        }
+        line.push_str(text);
+        previous = Some((
+            cell.end,
+            cell.height,
+            cell.text.ends_with(char::is_whitespace),
+        ));
+    }
+    line
+}
+
 /// Text of each page in reading order: every piece of text where the page
 /// draws it, grouped into lines from the top of the page down and left to
 /// right within a line. Some statements (KFintech's CAS) draw a page's
@@ -198,25 +398,31 @@ fn shown_text(encoding: &lopdf::Encoding, operands: &[lopdf::Object], out: &mut 
 fn extract_positioned_text(doc: &Document) -> String {
     let mut out = String::new();
     for &page_id in doc.get_pages().values() {
-        let encodings: std::collections::BTreeMap<Vec<u8>, lopdf::Encoding> = doc
-            .get_page_fonts(page_id)
-            .map(|fonts| {
-                fonts
-                    .into_iter()
-                    .filter_map(|(name, font)| font.get_font_encoding(doc).ok().map(|e| (name, e)))
-                    .collect()
-            })
-            .unwrap_or_default();
+        let fonts = doc.get_page_fonts(page_id).unwrap_or_default();
+        let encodings: std::collections::BTreeMap<Vec<u8>, lopdf::Encoding> = fonts
+            .iter()
+            .filter_map(|(name, font)| font.get_font_encoding(doc).ok().map(|e| (name.clone(), e)))
+            .collect();
+        let font_widths: std::collections::BTreeMap<Vec<u8>, FontWidths> = fonts
+            .iter()
+            .filter_map(|(name, font)| FontWidths::of(doc, font).map(|w| (name.clone(), w)))
+            .collect();
         let Ok(content) = lopdf::content::Content::decode(&doc.get_page_content(page_id)) else {
             continue;
         };
-        let mut pieces: Vec<(f64, f64, String)> = Vec::new();
+        let mut pieces: Vec<Piece> = Vec::new();
         let mut ctm = IDENTITY;
         let mut stack: Vec<Matrix> = Vec::new();
         let mut tm = IDENTITY;
         let mut tlm = IDENTITY;
         let mut leading = 0.0;
         let mut font: Option<Vec<u8>> = None;
+        let mut spacing = TextSpacing {
+            size: 1.0,
+            char_spacing: 0.0,
+            word_spacing: 0.0,
+            scale: 1.0,
+        };
         for op in &content.operations {
             let ops = &op.operands;
             match op.operator.as_str() {
@@ -265,48 +471,69 @@ fn extract_positioned_text(doc: &Document) -> String {
                     font = ops
                         .first()
                         .and_then(|o| o.as_name().ok())
-                        .map(<[u8]>::to_vec)
+                        .map(<[u8]>::to_vec);
+                    spacing.size = operand_f64(ops, 1);
                 }
+                "Tc" => spacing.char_spacing = operand_f64(ops, 0),
+                "Tw" => spacing.word_spacing = operand_f64(ops, 0),
+                "Tz" => spacing.scale = operand_f64(ops, 0) / 100.0,
                 "Tj" | "TJ" | "'" | "\"" => {
                     if op.operator != "Tj" && op.operator != "TJ" {
                         tlm = multiply(&[1.0, 0.0, 0.0, 1.0, 0.0, -leading], &tlm);
                         tm = tlm;
+                    }
+                    if op.operator == "\"" {
+                        spacing.word_spacing = operand_f64(ops, 0);
+                        spacing.char_spacing = operand_f64(ops, 1);
                     }
                     let Some(encoding) = font.as_ref().and_then(|f| encodings.get(f)) else {
                         continue;
                     };
                     let shown = if op.operator == "\"" {
                         ops.get(2).map(std::slice::from_ref).unwrap_or(&[])
+                    } else if op.operator == "'" {
+                        ops.first().map(std::slice::from_ref).unwrap_or(&[])
                     } else {
                         ops.as_slice()
                     };
+                    let advance = font
+                        .as_ref()
+                        .and_then(|f| font_widths.get(f))
+                        .map(|w| shown_advance(w, &spacing, shown));
                     let mut text = String::new();
                     shown_text(encoding, shown, &mut text);
+                    let at = multiply(&tm, &ctm);
+                    if let Some(advance) = advance {
+                        // Later text in the same block starts where this ends.
+                        tm = multiply(&[1.0, 0.0, 0.0, 1.0, advance, 0.0], &tm);
+                    }
                     if text.trim().is_empty() {
                         continue;
                     }
-                    let at = multiply(&tm, &ctm);
-                    pieces.push((at[5], at[4], text));
+                    let end = advance.map(|a| at[4] + a * at[0]);
+                    let height = (spacing.size * at[2].hypot(at[3])).abs();
+                    pieces.push(Piece {
+                        y: at[5],
+                        x: at[4],
+                        end,
+                        height,
+                        text,
+                    });
                 }
                 _ => {}
             }
         }
         // Top of the page first, then left to right.
-        pieces.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.total_cmp(&b.1)));
-        let mut lines: Vec<(f64, Vec<(f64, String)>)> = Vec::new();
-        for (y, x, text) in pieces {
+        pieces.sort_by(|a, b| b.y.total_cmp(&a.y).then(a.x.total_cmp(&b.x)));
+        let mut lines: Vec<(f64, Vec<Piece>)> = Vec::new();
+        for piece in pieces {
             match lines.last_mut() {
-                Some((line_y, cells)) if (*line_y - y).abs() <= 2.5 => cells.push((x, text)),
-                _ => lines.push((y, vec![(x, text)])),
+                Some((line_y, cells)) if (*line_y - piece.y).abs() <= 2.5 => cells.push(piece),
+                _ => lines.push((piece.y, vec![piece])),
             }
         }
-        for (_, mut cells) in lines {
-            cells.sort_by(|a, b| a.0.total_cmp(&b.0));
-            let line: Vec<String> = cells
-                .into_iter()
-                .map(|(_, t)| t.trim().to_string())
-                .collect();
-            out.push_str(&line.join(" "));
+        for (_, cells) in lines {
+            out.push_str(&join_line(cells));
             out.push('\n');
         }
     }
@@ -617,6 +844,19 @@ pub fn parse_pdf(content: &[u8], password: Option<&str>) -> Result<ParsedPdfResu
         }
     };
 
+    // A mutual fund statement read as empty would show an empty import with
+    // no hint of why.
+    if rows.is_empty()
+        && matches!(
+            statement_type,
+            StatementType::CamsCas | StatementType::KfintechCas
+        )
+    {
+        return Err(Error::Validation(ValidationError::InvalidInput(
+            "This looks like a CAMS / KFintech mutual fund statement, but no transactions could be read from it. Download a fresh detailed statement (with transactions) from CAMS or KFintech and import that file as it is.".to_string(),
+        )));
+    }
+
     let recommended_template_id = statement_type.default_template_id().map(|s| s.to_string());
 
     let row_count = rows.len();
@@ -733,5 +973,197 @@ Depository Participant of CDSL.: IN-DP-289-2016";
             StatementType::ContractNote.default_template_id(),
             Some(CONTRACT_NOTE_TEMPLATE_ID)
         );
+    }
+
+    // A made-up CAMS statement drawn the way macOS Preview re-saves one: the
+    // scheme heading in pieces that touch, each its own text block.
+    mod pieces {
+        use super::*;
+        use lopdf::{dictionary, Object, Stream};
+
+        /// Every glyph is 500/1000 wide at size 8: 4 points.
+        const SIZE: f64 = 8.0;
+        const GLYPH: f64 = 4.0;
+
+        fn block(x: f64, y: f64, text: &str) -> String {
+            let escaped = text.replace('(', "\\(").replace(')', "\\)");
+            format!("BT {SIZE} 0 0 {SIZE} {x} {y} Tm /F1 1 Tf ({escaped}) Tj ET\n")
+        }
+
+        /// Draw `parts` one after another on a line, each touching the last.
+        fn touching(x: f64, y: f64, parts: &[&str]) -> String {
+            let mut out = String::new();
+            let mut at = x;
+            for part in parts {
+                out.push_str(&block(at, y, part));
+                at += part.len() as f64 * GLYPH;
+            }
+            out
+        }
+
+        fn document(transactions: bool) -> Document {
+            let mut content = String::new();
+            content.push_str(&block(40.0, 800.0, "Consolidated Account Statement"));
+            content.push_str(&block(40.0, 788.0, "CAMS + KFintech"));
+            content.push_str(&block(40.0, 776.0, "Example Mutual Fund"));
+            content.push_str(&block(
+                40.0,
+                764.0,
+                "Folio No: 1234567 PAN: XXXXX0000X KYC: OK PAN: OK",
+            ));
+            content.push_str(&touching(
+                40.0,
+                752.0,
+                &[
+                    "X01GZ",
+                    "-",
+                    "Example Tax Saver Fund ",
+                    "(",
+                    "Non",
+                    "-",
+                    "Demat",
+                    ") - ",
+                    "ISIN",
+                    ": ",
+                    "INF",
+                    "000",
+                    "X",
+                    "01",
+                    "CC",
+                    "3",
+                    "(",
+                    "Advisor: DIRECT)",
+                ],
+            ));
+            // A real gap between two columns still reads as a space.
+            content.push_str(&block(400.0, 752.0, "Registrar : CAMS"));
+            content.push_str(&block(40.0, 740.0, "Opening Unit Balance: 0.000"));
+            if transactions {
+                content.push_str(&touching(
+                    40.0,
+                    728.0,
+                    &[
+                        "11-Jul-2017",
+                        " Purchase",
+                        " 3,500.00",
+                        " 121.275",
+                        " 28.86",
+                        " 121.275",
+                    ],
+                ));
+            }
+            content.push_str(&block(40.0, 716.0, "Closing Unit Balance: 121.275"));
+
+            let mut doc = Document::with_version("1.4");
+            let pages_id = doc.new_object_id();
+            let font_id = doc.add_object(dictionary! {
+                "Type" => "Font",
+                "Subtype" => "Type1",
+                "BaseFont" => "Helvetica",
+                "Encoding" => "WinAnsiEncoding",
+                "FirstChar" => 32,
+                "LastChar" => 126,
+                "Widths" => (32..=126).map(|_| Object::Integer(500)).collect::<Vec<_>>(),
+            });
+            let content_id = doc.add_object(Stream::new(dictionary! {}, content.into_bytes()));
+            let page_id = doc.add_object(dictionary! {
+                "Type" => "Page",
+                "Parent" => Object::Reference(pages_id),
+                "MediaBox" => vec![0.into(), 0.into(), 595.into(), 842.into()],
+                "Contents" => Object::Reference(content_id),
+                "Resources" => dictionary! {
+                    "Font" => dictionary! { "F1" => Object::Reference(font_id) },
+                },
+            });
+            doc.objects.insert(
+                pages_id,
+                Object::Dictionary(dictionary! {
+                    "Type" => "Pages",
+                    "Kids" => vec![Object::Reference(page_id)],
+                    "Count" => 1,
+                }),
+            );
+            let catalog_id = doc.add_object(dictionary! {
+                "Type" => "Catalog",
+                "Pages" => Object::Reference(pages_id),
+            });
+            doc.trailer.set("Root", Object::Reference(catalog_id));
+            let id = vec![0x42u8; 16];
+            doc.trailer.set(
+                "ID",
+                Object::Array(vec![
+                    Object::String(id.clone(), lopdf::StringFormat::Literal),
+                    Object::String(id, lopdf::StringFormat::Literal),
+                ]),
+            );
+            doc
+        }
+
+        fn bytes(mut doc: Document) -> Vec<u8> {
+            let mut out = Vec::new();
+            doc.save_to(&mut out).unwrap();
+            out
+        }
+
+        #[test]
+        fn joins_pieces_that_touch() {
+            let text = extract_positioned_text(&document(true));
+            assert!(
+                text.contains(
+                    "X01GZ-Example Tax Saver Fund (Non-Demat) - ISIN: INF000X01CC3(Advisor: DIRECT) Registrar : CAMS"
+                ),
+                "{text}"
+            );
+            assert!(
+                text.contains("11-Jul-2017 Purchase 3,500.00 121.275 28.86 121.275"),
+                "{text}"
+            );
+        }
+
+        #[test]
+        fn reads_a_statement_drawn_in_pieces() {
+            let result = parse_pdf(&bytes(document(true)), None).unwrap();
+            assert_eq!(result.statement_type, StatementType::CamsCas);
+            let rows = &result.parsed.rows;
+            assert_eq!(rows.len(), 1);
+            assert_eq!(rows[0][2], "Example Tax Saver Fund");
+            assert_eq!(rows[0][3], "INF000X01CC3");
+        }
+
+        #[test]
+        fn reads_a_password_protected_statement() {
+            let mut doc = document(true);
+            let version = lopdf::EncryptionVersion::V2 {
+                document: &doc,
+                owner_password: "owner",
+                user_password: "secret",
+                key_length: 128,
+                permissions: lopdf::Permissions::PRINTABLE,
+            };
+            let state = lopdf::EncryptionState::try_from(version).unwrap();
+            doc.encrypt(&state).unwrap();
+            let locked = bytes(doc);
+
+            let err = parse_pdf(&locked, None).unwrap_err().to_string();
+            assert!(err.contains("password-protected"), "{err}");
+            let result = parse_pdf(&locked, Some("secret")).unwrap();
+            assert_eq!(result.parsed.rows.len(), 1);
+            assert_eq!(result.parsed.rows[0][3], "INF000X01CC3");
+        }
+
+        #[test]
+        fn says_so_when_no_transactions_are_read() {
+            let err = parse_pdf(&bytes(document(false)), None)
+                .unwrap_err()
+                .to_string();
+            assert!(err.contains("no transactions could be read"), "{err}");
+            // Not mistaken for a password problem by the import page.
+            let lower = err.to_lowercase();
+            assert!(
+                !lower.contains("password")
+                    && !lower.contains("encrypt")
+                    && !lower.contains("decrypt")
+            );
+        }
     }
 }
