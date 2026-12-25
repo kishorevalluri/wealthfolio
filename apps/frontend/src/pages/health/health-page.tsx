@@ -1,4 +1,9 @@
 import {
+  isPossibleOwnTransfer,
+  MARK_OWN_TRANSFER_ACTION,
+  MarkTransferDialog,
+} from "./components/mark-transfer-dialog";
+import {
   useDismissHealthIssue,
   useExecuteHealthFix,
   useHealthStatus,
@@ -112,7 +117,8 @@ function HealthIssueRow({
   const categoryLabel = t(`health:${CATEGORY_LABEL_KEYS[issue.category]}`);
   const hasDiagnosticActions =
     issue.diagnostics?.some((diagnostic) => diagnostic.actions.length > 0) ?? false;
-  const showQuickFix = Boolean(issue.fixAction && !hasDiagnosticActions);
+  const ownTransfer = isPossibleOwnTransfer(issue);
+  const showQuickFix = Boolean(issue.fixAction && !hasDiagnosticActions && !ownTransfer);
 
   return (
     <div
@@ -154,6 +160,33 @@ function HealthIssueRow({
           <TooltipContent side="top">{categoryLabel}</TooltipContent>
         </Tooltip>
 
+        {ownTransfer && (
+          <>
+            <Button
+              size="sm"
+              variant="secondary"
+              className="h-7 px-2.5 text-xs"
+              onClick={(e: React.MouseEvent) => {
+                e.stopPropagation();
+                onFix();
+              }}
+            >
+              Mark as transfer
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              className="h-7 px-2.5 text-xs"
+              onClick={(e: React.MouseEvent) => {
+                e.stopPropagation();
+                onDismiss();
+              }}
+              disabled={isDismissing}
+            >
+              Not a transfer
+            </Button>
+          </>
+        )}
         {showQuickFix && (
           <Button
             size="sm"
@@ -175,20 +208,26 @@ function HealthIssueRow({
             )}
           </Button>
         )}
-        <Button
-          size="icon"
-          variant="ghost"
-          // Shown on touch screens, which can't hover to reveal it.
-          className={cn("text-muted-foreground h-7 w-7", HOVER_SLOT)}
-          onClick={(e: React.MouseEvent) => {
-            e.stopPropagation();
-            onDismiss();
-          }}
-          disabled={isDismissing}
-          aria-label={t("health:detail.dismiss")}
-        >
-          {isDismissing ? <Spinner className="h-3.5 w-3.5" /> : <Icons.X className="h-3.5 w-3.5" />}
-        </Button>
+        {!ownTransfer && (
+          <Button
+            size="icon"
+            variant="ghost"
+            // Shown on touch screens, which can't hover to reveal it.
+            className={cn("text-muted-foreground h-7 w-7", HOVER_SLOT)}
+            onClick={(e: React.MouseEvent) => {
+              e.stopPropagation();
+              onDismiss();
+            }}
+            disabled={isDismissing}
+            aria-label={t("health:detail.dismiss")}
+          >
+            {isDismissing ? (
+              <Spinner className="h-3.5 w-3.5" />
+            ) : (
+              <Icons.X className="h-3.5 w-3.5" />
+            )}
+          </Button>
+        )}
       </div>
     </div>
   );
@@ -277,6 +316,17 @@ export default function HealthPage() {
   const runChecksMutation = useRunHealthChecks();
   const dismissMutation = useDismissHealthIssue();
   const fixMutation = useExecuteHealthFix();
+  // "Mark as transfer" opens a form; nothing runs on the backend.
+  const [markIssue, setMarkIssue] = useState<HealthIssue | null>(null);
+  const runFix = (issue: HealthIssue) => {
+    if (!issue.fixAction) return;
+    if (issue.fixAction.id === MARK_OWN_TRANSFER_ACTION) {
+      setSelectedIssue(null);
+      setMarkIssue(issue);
+      return;
+    }
+    fixMutation.mutate(issue.fixAction);
+  };
 
   const handleRefresh = () => {
     runChecksMutation.mutate();
@@ -390,7 +440,7 @@ export default function HealthPage() {
                           dataHash: issue.dataHash,
                         })
                       }
-                      onFix={() => issue.fixAction && fixMutation.mutate(issue.fixAction)}
+                      onFix={() => runFix(issue)}
                       isDismissing={dismissMutation.isPending}
                       isFixing={fixMutation.isPending}
                     />
@@ -419,13 +469,17 @@ export default function HealthPage() {
           }
         }}
         onFix={() => {
-          if (selectedIssue?.fixAction) {
-            fixMutation.mutate(selectedIssue.fixAction);
-          }
+          if (selectedIssue) runFix(selectedIssue);
         }}
         onRunFixAction={(action) => fixMutation.mutate(action)}
         isDismissing={dismissMutation.isPending}
         isFixing={fixMutation.isPending}
+      />
+      <MarkTransferDialog
+        issue={markIssue}
+        onOpenChange={(open) => {
+          if (!open) setMarkIssue(null);
+        }}
       />
     </Page>
   );

@@ -12,6 +12,7 @@ pub mod account_configuration;
 pub mod classification;
 pub mod data_consistency;
 pub mod fx_integrity;
+pub mod own_transfers;
 pub mod price_staleness;
 pub mod quote_sync;
 pub mod transfer_integrity;

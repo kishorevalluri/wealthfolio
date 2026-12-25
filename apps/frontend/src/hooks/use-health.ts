@@ -69,7 +69,11 @@ export function useDismissHealthIssue() {
   return useMutation({
     mutationFn: ({ issueId, dataHash }: { issueId: string; dataHash: string }) =>
       dismissHealthIssue(issueId, dataHash),
-    onSuccess: () => {
+    onSuccess: (_result, { issueId }) => {
+      // Hide it now: the refreshed status can take several seconds.
+      queryClient.setQueryData<HealthStatus>([QueryKeys.HEALTH_STATUS], (status) =>
+        status ? { ...status, issues: status.issues.filter((i) => i.id !== issueId) } : status,
+      );
       queryClient.invalidateQueries({ queryKey: [QueryKeys.HEALTH_STATUS] });
       toast.success(i18n.t("common:notifications.issue_dismissed"));
     },

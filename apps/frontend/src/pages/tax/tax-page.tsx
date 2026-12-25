@@ -46,8 +46,13 @@ import React, { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useNavigate } from "react-router-dom";
 import { useAccounts } from "@/hooks/use-accounts";
-import { useHealthStatus } from "@/hooks/use-health";
-import type { Account } from "@/lib/types";
+import { useDismissHealthIssue, useHealthStatus } from "@/hooks/use-health";
+import type { Account, HealthIssue } from "@/lib/types";
+import {
+  isPossibleOwnTransfer,
+  MarkTransferDialog,
+  markTransferPayload,
+} from "../health/components/mark-transfer-dialog";
 import { AisReconciliationCard } from "./components/ais-reconciliation-card";
 import { DualRegimeOptimizer } from "./components/dual-regime-optimizer";
 import { HarvestCard } from "./components/harvest-card";
@@ -402,11 +407,18 @@ function NeedsAttentionCard({ summary }: { summary: IndianTaxYearSummary }) {
   const { t } = useTranslation();
   const { data: health } = useHealthStatus();
   // Only problems that can change the figures here: prices, rates and activities.
-  const issues = (health?.issues ?? []).filter(
+  const relevant = (health?.issues ?? []).filter(
     (i) => i.severity !== "INFO" && TAX_HEALTH_CATEGORIES.includes(i.category),
   );
+  // Possible moves between own accounts are listed one by one, to mark here.
+  // A sale flag belongs to the year of its sale; statement flags always show.
+  const transfers = relevant.filter(
+    (i) => isPossibleOwnTransfer(i) && inFinancialYear(i, summary.fyStartYear),
+  );
+  const issues = relevant.filter((i) => !isPossibleOwnTransfer(i));
   const missingFmv = summary.calculations.some(needsFmv2018);
-  if (summary.warnings.length === 0 && issues.length === 0 && !missingFmv) return null;
+  if (summary.warnings.length === 0 && issues.length === 0 && transfers.length === 0 && !missingFmv)
+    return null;
   return (
     <Card className="border-warning-subtle-border bg-warning-subtle">
       <CardHeader className="pb-2">
@@ -432,6 +444,7 @@ function NeedsAttentionCard({ summary }: { summary: IndianTaxYearSummary }) {
             </p>
           </div>
         )}
+        {transfers.length > 0 && <PossibleTransfersList issues={transfers} />}
         {issues.length > 0 && (
           <p className="text-sm">
             {issues.length === 1
@@ -451,6 +464,61 @@ function NeedsAttentionCard({ summary }: { summary: IndianTaxYearSummary }) {
         )}
       </CardContent>
     </Card>
+  );
+}
+
+function inFinancialYear(issue: HealthIssue, fyStartYear: number): boolean {
+  const saleDate = markTransferPayload(issue)?.saleDate;
+  if (!saleDate) return true;
+  return saleDate >= `${fyStartYear}-04-01` && saleDate <= `${fyStartYear + 1}-03-31`;
+}
+
+/**
+ * Shares that may have moved between the user's own demat accounts. Nothing
+ * is recorded until the user marks one as a transfer; "Not a transfer" hides
+ * the flag until its details change.
+ */
+function PossibleTransfersList({ issues }: { issues: HealthIssue[] }) {
+  const { t } = useTranslation();
+  const dismiss = useDismissHealthIssue();
+  const [markIssue, setMarkIssue] = useState<HealthIssue | null>(null);
+  return (
+    <div className="space-y-2" data-testid="possible-transfers">
+      <p className="text-sm font-medium">
+        {issues.length === 1
+          ? "1 possible move between your accounts"
+          : `${issues.length} possible moves between your accounts`}
+      </p>
+      <ul className="space-y-2">
+        {issues.map((issue) => (
+          <li key={issue.id} className="bg-background/60 rounded-md border p-2.5 text-sm">
+            <p className="font-medium">{translateIssueText(t, issue, "title")}</p>
+            <p className="text-muted-foreground mt-0.5 text-xs">
+              {translateIssueText(t, issue, "message")}
+            </p>
+            <div className="mt-2 flex flex-wrap gap-2">
+              <Button size="sm" variant="secondary" onClick={() => setMarkIssue(issue)}>
+                Mark as transfer
+              </Button>
+              <Button
+                size="sm"
+                variant="ghost"
+                disabled={dismiss.isPending}
+                onClick={() => dismiss.mutate({ issueId: issue.id, dataHash: issue.dataHash })}
+              >
+                Not a transfer
+              </Button>
+            </div>
+          </li>
+        ))}
+      </ul>
+      <MarkTransferDialog
+        issue={markIssue}
+        onOpenChange={(open) => {
+          if (!open) setMarkIssue(null);
+        }}
+      />
+    </div>
   );
 }
 

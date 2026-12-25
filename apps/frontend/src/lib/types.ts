@@ -2361,6 +2361,30 @@ export interface FixAction {
   payload: unknown;
 }
 
+/** One account's closing balances on a depository statement (CDSL e-CAS). */
+export interface AccountStatementBalances {
+  accountId: string;
+  /** YYYY-MM-DD */
+  statementDate: string;
+  balances: { isin: string; name: string; quantity: string }[];
+}
+
+/** Payload of the "Mark as transfer" action on a possible own-account move. */
+export interface MarkOwnTransferPayload {
+  kind: "sale" | "statement";
+  fromAccountId: string | null;
+  toAccountId: string | null;
+  assetId: string;
+  assetLabel: string;
+  quantity: string;
+  /** YYYY-MM-DD */
+  date: string;
+  activityId: string | null;
+  /** YYYY-MM-DD of the sale that raised a sale flag. */
+  saleDate: string | null;
+  unitCost: string | null;
+}
+
 /**
  * An item affected by a health issue.
  */

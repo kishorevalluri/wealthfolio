@@ -1,5 +1,5 @@
 // Health Center Commands
-import type { FixAction, HealthConfig, HealthStatus } from "@/lib/types";
+import type { AccountStatementBalances, FixAction, HealthConfig, HealthStatus } from "@/lib/types";
 import { invoke } from "./platform";
 
 /**
@@ -58,4 +58,15 @@ export const getHealthConfig = async (): Promise<HealthConfig> => {
  */
 export const updateHealthConfig = async (config: HealthConfig): Promise<void> => {
   return invoke<void>("update_health_config", { config });
+};
+
+/**
+ * Store a depository statement's closing balances, one entry per account, so
+ * the Health Center can flag differences (such as shares moved between your
+ * own demat accounts). Each account keeps its latest statement.
+ */
+export const saveStatementBalances = async (
+  statements: AccountStatementBalances[],
+): Promise<void> => {
+  return invoke<void>("save_statement_balances", { statements });
 };

@@ -18,8 +18,10 @@ import {
 } from "../context";
 import { useActivityImportMutations } from "../hooks/use-activity-import-mutations";
 import { ImportAlert } from "../components/import-alert";
-import { createAsset, recordGmailImport } from "@/adapters";
-import { draftToActivityImport } from "../utils/draft-utils";
+import { createAsset, logger, recordGmailImport, saveStatementBalances } from "@/adapters";
+import { ImportFormat } from "@/lib/constants";
+import { statementsToSave } from "../utils/statement-balances";
+import { draftToActivityImport, primaryHeader } from "../utils/draft-utils";
 import { buildNewAssetFromDraft } from "../utils/asset-review-utils";
 import { buildFundingActivities, shouldOfferFunding } from "../utils/funding-activities";
 import type { ActivityType } from "@/lib/constants";
@@ -295,6 +297,23 @@ export function ConfirmStep() {
           }
           dispatch(setStep("review"));
           return;
+        }
+      }
+
+      // A depository statement's closing balances: kept so the Health Center
+      // can flag shares that moved between the user's own accounts.
+      if (result.summary.success && state.statementBalances.length > 0) {
+        const accountHeader = primaryHeader(state.mapping?.fieldMappings?.[ImportFormat.ACCOUNT]);
+        const statements = statementsToSave({
+          balances: state.statementBalances,
+          drafts: state.draftActivities,
+          accountColumn: accountHeader ? state.headers.indexOf(accountHeader) : -1,
+          defaultAccountId: state.accountId,
+        });
+        if (statements.length > 0) {
+          saveStatementBalances(statements).catch((error: unknown) =>
+            logger.warn(`Could not keep the statement balances: ${String(error)}`),
+          );
         }
       }
 
