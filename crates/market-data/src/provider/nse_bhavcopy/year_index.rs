@@ -93,6 +93,14 @@ impl YearIndex {
                 let lines = text.entry(isin.clone()).or_default();
                 write_line(lines, &stamp, *rank, row);
             }
+            // A row with a blank ISIN cell (seen on new SME listings) is found
+            // by its symbol in the day file, so it is kept by symbol here too.
+            for (symbol, (rank, row)) in &file.by_symbol {
+                if row.isin.is_none() {
+                    let lines = text.entry(symbol_key(symbol)).or_default();
+                    write_line(lines, &stamp, *rank, row);
+                }
+            }
         }
         index.blocks = text
             .into_iter()
@@ -138,6 +146,11 @@ impl YearIndex {
             .unwrap_or_default()
     }
 
+    /// The rows listed under `symbol` with a blank ISIN, by day.
+    pub fn rows_without_isin(&self, symbol: &str) -> HashMap<NaiveDate, IndexedRow> {
+        self.rows(&symbol_key(symbol))
+    }
+
     /// The rows of the other ISINs of `isin`'s issuer (its first nine
     /// characters: a split renumbers only the rest), by day.
     pub fn issuer_rows(&self, isin: &str) -> Vec<(NaiveDate, IndexedRow)> {
@@ -156,6 +169,12 @@ impl YearIndex {
     pub fn size(&self) -> usize {
         self.blocks.values().map(Vec::len).sum()
     }
+}
+
+/// The key of a symbol's rows without an ISIN. ISINs start with a letter, so
+/// the prefix keeps these apart from every issuer's range.
+fn symbol_key(symbol: &str) -> String {
+    format!("~{symbol}")
 }
 
 fn opt(value: Option<Decimal>) -> String {

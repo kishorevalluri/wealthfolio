@@ -492,7 +492,9 @@ pub struct NseBhavcopyProvider {
     client: Client,
     cache_dir: Option<PathBuf>,
     memory: std::sync::Mutex<MemoryCache>,
-    indexes: std::sync::Mutex<IndexCache>,
+    /// Async-aware: held while a year is built on a blocking thread, so a
+    /// second share syncing at once waits without holding a worker.
+    indexes: Mutex<IndexCache>,
     /// Serialises downloads and spaces them by [`DOWNLOAD_GAP`].
     last_download: Mutex<Option<Instant>>,
     #[cfg(test)]
@@ -520,7 +522,7 @@ impl NseBhavcopyProvider {
             client,
             cache_dir,
             memory: std::sync::Mutex::new(MemoryCache::default()),
-            indexes: std::sync::Mutex::new(IndexCache::default()),
+            indexes: Mutex::new(IndexCache::default()),
             last_download: Mutex::new(None),
             #[cfg(test)]
             host: ARCHIVE_HOST.to_string(),
@@ -544,16 +546,16 @@ impl NseBhavcopyProvider {
 
     /// The index of `year`'s cached files, built (or rebuilt, when files
     /// arrived since) on first use. `None` without a cache folder or files.
-    fn year_index(&self, year: i32) -> Option<Arc<YearIndex>> {
-        let root = self.cache_dir.as_ref()?;
+    async fn year_index(&self, year: i32) -> Option<Arc<YearIndex>> {
+        let root = self.cache_dir.clone()?;
         // Held while building, so two shares syncing at once build it once.
-        let mut cache = self.indexes.lock().unwrap_or_else(|e| e.into_inner());
+        let mut cache = self.indexes.lock().await;
         if cache.last_used.is_some_and(|at| at.elapsed() > INDEX_IDLE) {
             cache.years.clear();
         }
         cache.last_used = Some(Instant::now());
 
-        let (zips, nones) = year_entries(root, year);
+        let (zips, nones) = year_entries(&root, year);
         if zips.is_empty() && nones.is_empty() {
             return None;
         }
@@ -569,10 +571,28 @@ impl NseBhavcopyProvider {
         }
 
         let started = Instant::now();
-        let index = YearIndex::build(&zips, &nones, |date| {
-            let (zip_path, _) = cache_paths(root, date);
-            DayFile::from_zip(&std::fs::read(zip_path).ok()?)
-        });
+        // Reading and parsing a year of files takes seconds: off the async
+        // workers, so the app keeps answering meanwhile.
+        let index = tokio::task::spawn_blocking(move || {
+            YearIndex::build(&zips, &nones, |date| {
+                let (zip_path, _) = cache_paths(&root, date);
+                let bytes = std::fs::read(&zip_path).ok()?;
+                let file = DayFile::from_zip(&bytes);
+                if file.is_none() {
+                    // Left on disk, it would count as a day the index lacks
+                    // and rebuild the year on every sync. The day is
+                    // downloaded again when next needed.
+                    warn!(
+                        "Discarding unreadable cached bhavcopy {}",
+                        zip_path.display()
+                    );
+                    let _ = std::fs::remove_file(&zip_path);
+                }
+                file
+            })
+        })
+        .await
+        .ok()?;
         debug!(
             "Indexed {} NSE bhavcopy files of {year} in {:?} ({} KB)",
             index.files.len(),
@@ -798,10 +818,12 @@ impl NseBhavcopyProvider {
         // Latest first, so a security known by ISIN learns its symbol from
         // recent files before reaching older files without ISINs.
         for date in days_desc(first, last) {
-            let indexed = years
-                .entry(date.year())
-                .or_insert_with(|| self.indexed_year(&security, date.year(), first, last));
-            if let Some(year) = indexed.as_ref().filter(|year| year.index.covers(date)) {
+            if !years.contains_key(&date.year()) {
+                let indexed = self.indexed_year(&security, date.year(), first, last).await;
+                years.insert(date.year(), indexed);
+            }
+            let indexed = years.get(&date.year()).and_then(Option::as_ref);
+            if let Some(year) = indexed.filter(|year| year.index.covers(date)) {
                 if year.index.holidays.contains(&date) {
                     continue;
                 }
@@ -846,7 +868,7 @@ impl NseBhavcopyProvider {
     /// A security's rows from the year's index, when the range spans enough
     /// of the year to be worth one and the security has an ISIN (files are
     /// indexed by ISIN).
-    fn indexed_year(
+    async fn indexed_year(
         &self,
         security: &Security,
         year: i32,
@@ -859,8 +881,13 @@ impl NseBhavcopyProvider {
         if (end - start).num_days() + 1 < INDEX_MIN_DAYS {
             return None;
         }
-        let index = self.year_index(year)?;
+        let index = self.year_index(year).await?;
         let rows = index.rows(isin);
+        let without_isin = security
+            .symbol
+            .as_deref()
+            .map(|symbol| index.rows_without_isin(symbol))
+            .unwrap_or_default();
         let mut issuer: HashMap<NaiveDate, Vec<IndexedRow>> = HashMap::new();
         for (date, row) in index.issuer_rows(isin) {
             issuer.entry(date).or_default().push(row);
@@ -869,6 +896,7 @@ impl NseBhavcopyProvider {
             index,
             rows,
             issuer,
+            without_isin,
         })
     }
 }
@@ -880,6 +908,8 @@ struct IndexedYear {
     /// Rows of the issuer's other ISINs, for days the security's own ISIN
     /// isn't in the file (a split renumbers the ISIN; the symbol bridges).
     issuer: HashMap<NaiveDate, Vec<IndexedRow>>,
+    /// Rows under the security's symbol with a blank ISIN.
+    without_isin: HashMap<NaiveDate, IndexedRow>,
 }
 
 impl IndexedYear {
@@ -891,9 +921,9 @@ impl IndexedYear {
             return Some(&found.row);
         }
         let symbol = security.symbol.as_deref()?;
-        self.issuer
-            .get(&date)?
-            .iter()
+        let same_issuer = self.issuer.get(&date).into_iter().flatten();
+        same_issuer
+            .chain(self.without_isin.get(&date))
             .filter(|found| found.row.symbol == symbol && found.rank <= MAX_EQUITY_RANK)
             .min_by_key(|found| found.rank)
             .map(|found| &found.row)
@@ -1287,6 +1317,42 @@ RELIANCE,EQ,1000,1010,990,1005,1004,998,100000,100500000,04-JAN-2010\n";
                 (date("2023-06-20"), dec!(100))
             ]
         );
+    }
+
+    #[tokio::test]
+    async fn the_index_finds_a_row_with_a_blank_isin_by_its_symbol() {
+        let dir = tempfile::tempdir().unwrap();
+        cache_holidays(dir.path(), "2023-05-01", "2023-07-31");
+        cache_file(dir.path(), "2023-05-02", &one_share("NEWSME", "", "41.5"));
+        cache_file(dir.path(), "2023-07-13", &one_share("NEWSME", "", "47.25"));
+        let provider = provider_with_cache(dir.path());
+
+        let quotes = provider
+            .quotes(
+                &security(Some("NEWSME"), Some("INE000Z01017")),
+                date("2023-05-01"),
+                date("2023-07-31"),
+            )
+            .await
+            .unwrap();
+        let closes: Vec<_> = quotes.iter().map(|q| q.close).collect();
+        assert_eq!(closes, vec![dec!(41.5), dec!(47.25)]);
+    }
+
+    #[tokio::test]
+    async fn an_unreadable_cached_file_is_dropped_once_not_rebuilt_every_sync() {
+        let dir = tempfile::tempdir().unwrap();
+        cache_holidays(dir.path(), "2023-05-01", "2023-07-31");
+        cache_file(dir.path(), "2023-05-02", LEGACY);
+        cache_file(dir.path(), "2023-06-15", LEGACY);
+        let (bad_zip, _) = cache_paths(dir.path(), date("2023-06-15"));
+        write_atomic(&bad_zip, b"not a zip").unwrap();
+        let provider = provider_with_cache(dir.path());
+
+        let first = provider.year_index(2023).await.unwrap();
+        assert!(!bad_zip.exists());
+        let again = provider.year_index(2023).await.unwrap();
+        assert!(Arc::ptr_eq(&first, &again));
     }
 
     #[tokio::test]
