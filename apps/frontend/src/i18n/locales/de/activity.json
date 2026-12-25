@@ -1155,6 +1155,8 @@
       "fundingTitle": "Ein- und Auszahlungen für diese Trades hinzufügen",
       "fundingDescription": "Diese Datei enthält Trades, aber keine Einzahlungen. Das Bargeld des Kontos würde daher unter null fallen, und Kontowert, Nettovermögen und Renditen wären falsch. Hinzugefügt wird eine Einzahlung für die Käufe jedes Tages und eine Auszahlung für die Verkaufserlöse jedes Tages, gekennzeichnet als vom Import hinzugefügt.",
       "fundingCounts": "Hinzuzufügen: Einzahlungen {{deposits}}, Auszahlungen {{withdrawals}}.",
+      "saveStatement": "Auszug für die Health-Prüfungen speichern",
+      "statementSaved": "Auszug gespeichert. Die Health-Seite vergleicht Ihre Konten jetzt damit.",
       "fundingDepositComment": "Vom Import hinzugefügt: Einzahlung für die Käufe dieses Tages",
       "fundingWithdrawalComment": "Vom Import hinzugefügt: Auszahlung der Verkaufserlöse dieses Tages",
       "fundingFailed": "Die hinzugefügten Ein- und Auszahlungen konnten nicht importiert werden: {{reason}}. Schalten Sie „Ein- und Auszahlungen für diese Trades hinzufügen“ aus, um nur die Trades zu importieren.",

@@ -1155,6 +1155,8 @@
       "fundingTitle": "Add the money in and out for these trades",
       "fundingDescription": "This file has trades but no deposits, so the account's cash would go below zero and its value, Net Worth and returns would be wrong. This adds one deposit for each day's purchases and one withdrawal for each day's sale proceeds, marked as added by the import.",
       "fundingCounts": "To add: deposits {{deposits}}, withdrawals {{withdrawals}}.",
+      "saveStatement": "Save the statement for the Health checks",
+      "statementSaved": "Statement saved. The Health page now compares your accounts with it.",
       "fundingDepositComment": "Added by import: money in for this day's purchases",
       "fundingWithdrawalComment": "Added by import: money out from this day's sales",
       "fundingFailed": "The added money in and out could not be imported: {{reason}}. Turn off \"Add the money in and out for these trades\" to import the trades alone.",

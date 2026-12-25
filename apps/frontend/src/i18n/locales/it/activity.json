@@ -1188,6 +1188,8 @@
       "fundingTitle": "Aggiungi il denaro in entrata e in uscita per queste operazioni",
       "fundingDescription": "Questo file contiene operazioni ma nessun deposito, quindi la liquidità del conto scenderebbe sotto zero e il suo valore, il patrimonio netto e i rendimenti sarebbero errati. Viene aggiunto un deposito per gli acquisti di ogni giorno e un prelievo per i ricavi delle vendite di ogni giorno, indicati come aggiunti dall'importazione.",
       "fundingCounts": "Da aggiungere: depositi {{deposits}}, prelievi {{withdrawals}}.",
+      "saveStatement": "Salva l'estratto per i controlli di salute",
+      "statementSaved": "Estratto salvato. La pagina Salute ora confronta i tuoi conti con esso.",
       "fundingDepositComment": "Aggiunto dall'importazione: denaro versato per gli acquisti di questo giorno",
       "fundingWithdrawalComment": "Aggiunto dall'importazione: denaro prelevato dalle vendite di questo giorno",
       "fundingFailed": "Non è stato possibile importare le entrate e uscite aggiunte: {{reason}}. Disattiva «Aggiungi il denaro in entrata e in uscita per queste operazioni» per importare solo le operazioni.",

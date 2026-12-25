@@ -1188,6 +1188,8 @@
       "fundingTitle": "Ajouter l'argent entré et sorti pour ces opérations",
       "fundingDescription": "Ce fichier contient des opérations mais aucun dépôt : les liquidités du compte passeraient sous zéro, et sa valeur, le patrimoine net et les rendements seraient faux. Un dépôt est ajouté pour les achats de chaque jour et un retrait pour le produit des ventes de chaque jour, marqués comme ajoutés par l'importation.",
       "fundingCounts": "À ajouter : dépôts {{deposits}}, retraits {{withdrawals}}.",
+      "saveStatement": "Enregistrer le relevé pour les contrôles de santé",
+      "statementSaved": "Relevé enregistré. La page Santé compare désormais vos comptes avec lui.",
       "fundingDepositComment": "Ajouté par l'importation : argent versé pour les achats de ce jour",
       "fundingWithdrawalComment": "Ajouté par l'importation : argent retiré des ventes de ce jour",
       "fundingFailed": "Les entrées et sorties d’argent ajoutées n’ont pas pu être importées : {{reason}}. Désactivez « Ajouter l'argent entré et sorti pour ces opérations » pour importer seulement les opérations.",

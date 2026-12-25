@@ -1142,6 +1142,8 @@
       "fundingTitle": "为这些交易添加资金转入和转出",
       "fundingDescription": "此文件有交易但没有存入记录，账户现金会低于零，账户价值、净资产和收益都会出错。将为每天的买入添加一笔存入，为每天的卖出所得添加一笔取出，并标记为导入时添加。",
       "fundingCounts": "将添加：存入 {{deposits}} 笔，取出 {{withdrawals}} 笔",
+      "saveStatement": "保存对账单以供健康检查",
+      "statementSaved": "对账单已保存。健康页面现在会将您的账户与其对比。",
       "fundingDepositComment": "导入时添加：当天买入所需资金存入",
       "fundingWithdrawalComment": "导入时添加：当天卖出所得资金取出",
       "fundingFailed": "无法导入添加的资金转入和转出：{{reason}}。关闭“为这些交易添加资金转入和转出”即可只导入交易。",
