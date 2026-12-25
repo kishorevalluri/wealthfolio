@@ -1105,6 +1105,7 @@
       "statusSkipped": "スキップ済み",
       "statusValid": "有効",
       "skipReason": "スキップ済み",
+      "split_already_held": "ポートフォリオではすでに 1 つの銘柄です。分割が記録されていない場合は、「NSE のコーポレートアクション」から追加してください。",
       "willBeImportedTitle_other": "{{all}}件中{{count}}件の取引がインポートされます",
       "activitiesCount_other": "{{count}}件の取引",
       "backend_failed": "サーバー側の検証に失敗しました。インポート前に再検証してください。",

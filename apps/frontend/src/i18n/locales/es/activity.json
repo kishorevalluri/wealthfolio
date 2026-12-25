@@ -1146,6 +1146,7 @@
       "statusSkipped": "Omitidas",
       "statusValid": "Válidas",
       "skipReason": "Omitida",
+      "split_already_held": "Ya es una sola acción en tu cartera. Si falta el split, añádelo con «Eventos corporativos de NSE».",
       "willBeImportedTitle_one": "Se importará {{count}} de {{all}} actividades",
       "willBeImportedTitle_other": "Se importarán {{count}} de {{all}} actividades",
       "willBeImportedTitle_many": "Se importarán {{count}} de {{all}} actividades",
