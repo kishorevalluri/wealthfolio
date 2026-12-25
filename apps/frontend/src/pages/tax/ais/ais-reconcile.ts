@@ -90,8 +90,18 @@ export function sameAmount(a: number, b: number): boolean {
   return Math.abs(a - b) <= Math.max(1, Math.abs(b) * 0.001);
 }
 
-function sameQuantity(a: number | undefined, b: number): boolean {
-  return a === undefined || Math.abs(a - b) < 0.001;
+/**
+ * AIS gives units to 2 decimals on each entry, so a sale spread over several
+ * entries (a fund redeemed lot by lot) can be off by up to half a hundredth
+ * per entry.
+ */
+function sameQuantity(a: number | undefined, b: number, aisEntries = 1): boolean {
+  return a === undefined || Math.abs(a - b) < 0.001 + 0.005 * Math.max(aisEntries, 1);
+}
+
+/** Units for a message: no float noise such as 587.4639999999999. */
+function units(n: number): string {
+  return String(Math.round(n * 10_000) / 10_000);
 }
 
 function daysBetween(a: string, b: string): number {
@@ -338,9 +348,12 @@ function saleHints(row: SaleRow): string[] {
     );
   }
   if (ais && app && row.status === "different") {
-    if (ais.quantity !== undefined && !sameQuantity(ais.quantity, app.quantity)) {
+    if (
+      ais.quantity !== undefined &&
+      !sameQuantity(ais.quantity, app.quantity, ais.entries.length)
+    ) {
       hints.push(
-        `Quantities differ: AIS ${ais.quantity}, app ${app.quantity}. Check for a split, bonus or partial import.`,
+        `Quantities differ: AIS ${units(ais.quantity)}, app ${units(app.quantity)}. Check for a split, bonus or partial import.`,
       );
     } else if (!sameAmount(ais.consideration, app.consideration)) {
       const qty = app.quantity || 1;
@@ -408,7 +421,8 @@ export function reconcileSales(aisSales: AisSale[], app: AppSale[]): ScripTotals
     };
     if (a) {
       row.status =
-        sameQuantity(g.quantity, a.quantity) && sameAmount(g.consideration, a.consideration)
+        sameQuantity(g.quantity, a.quantity, g.entries.length) &&
+        sameAmount(g.consideration, a.consideration)
           ? "match"
           : "different";
     }
@@ -429,7 +443,7 @@ export function reconcileSales(aisSales: AisSale[], app: AppSale[]): ScripTotals
       left.forEach((a, ai) => {
         const gap = daysBetween(a.date, g.date);
         if (gap < -1 || gap > 7) return;
-        const sameQty = sameQuantity(g.quantity, a.quantity);
+        const sameQty = sameQuantity(g.quantity, a.quantity, g.entries.length);
         const sameValue = sameAmount(g.consideration, a.consideration);
         // A different quantity only pairs on the same day: otherwise it is
         // more likely another sale.
