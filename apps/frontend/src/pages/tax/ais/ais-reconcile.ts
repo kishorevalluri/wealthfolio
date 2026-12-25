@@ -96,7 +96,9 @@ export function sameAmount(a: number, b: number): boolean {
  * per entry.
  */
 function sameQuantity(a: number | undefined, b: number, aisEntries = 1): boolean {
-  return a === undefined || Math.abs(a - b) < 0.001 + 0.005 * Math.max(aisEntries, 1);
+  // Capped well below one unit, so a share sale a whole share off still shows.
+  const rounding = Math.min(0.005 * Math.max(aisEntries, 1), 0.25);
+  return a === undefined || Math.abs(a - b) < 0.001 + rounding;
 }
 
 /** Units for a message: no float noise such as 587.4639999999999. */
