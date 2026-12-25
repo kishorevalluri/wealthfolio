@@ -1497,7 +1497,7 @@
     "menu": "Corporate actions from NSE",
     "title": "Corporate actions from NSE",
     "description": "Bonuses, splits and dividends that NSE lists for your shares, checked against your activities. Pick the ones to add.",
-    "loading": "Asking NSE about the shares you hold…",
+    "loading": "Asking NSE about your shares, including ones you sold…",
     "failed_all": "NSE refused the request. It blocks automated requests at times, so try again in a few minutes.",
     "failed_some": "NSE didn't answer for {{symbols}}.",
     "none": "Nothing to add: every bonus and split NSE lists for your shares is already in your activities.",

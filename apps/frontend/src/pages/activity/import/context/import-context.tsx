@@ -22,8 +22,9 @@ import type {
 } from "@/lib/types";
 import {
   applyAssetResolution,
-  buildImportAssetCandidateFromDraft,
+  buildImportAssetCandidates,
 } from "../utils/asset-review-utils";
+import { existingAssetIsins } from "../utils/existing-asset-isins";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Types
@@ -775,10 +776,7 @@ export function ImportProvider({ children, initialAccountId }: ImportProviderPro
     async (drafts: DraftActivity[], options?: { revision?: number }) => {
       const run = ++previewRunRef.current;
       const requestedRevision = options?.revision ?? draftRevisionRef.current;
-      const candidates = drafts
-        .map(buildImportAssetCandidateFromDraft)
-        .filter((c): c is NonNullable<typeof c> => c !== null)
-        .filter((c, i, arr) => arr.findIndex((x) => x.key === c.key) === i);
+      const candidates = buildImportAssetCandidates(drafts, await existingAssetIsins());
 
       if (candidates.length === 0) return;
 

@@ -185,8 +185,9 @@ fn proposes_missing_bonuses_and_splits_for_shares_held_at_the_ex_date() {
     assert_eq!(proposals[1].split_ratio, Some(dec!(5)));
     assert_eq!(proposals[1].held_quantity, dec!(70));
 
-    let symbols = symbols_to_check(&accounts, &assets, &activities, d("2026-11-23"), None);
-    assert_eq!(symbols, vec!["AMC".to_string(), "BLD".to_string()]);
+    let symbols = symbols_to_check(&accounts, &assets, &activities);
+    // OLD was sold: it is still asked about, and nothing is proposed for it.
+    assert_eq!(symbols, ["AMC", "BLD", "OLD"].map(String::from));
 }
 
 #[test]
@@ -398,12 +399,8 @@ fn proposes_dividends_from_a_date_including_shares_sold_since() {
     let since = Some(d("2025-04-01"));
     let today = d("2026-11-23");
     assert_eq!(
-        symbols_to_check(&accounts, &assets, &activities, today, since),
-        vec!["GONE".to_string(), "HDFCAMC".to_string()]
-    );
-    assert_eq!(
-        symbols_to_check(&accounts, &assets, &activities, today, None),
-        vec!["HDFCAMC".to_string()]
+        symbols_to_check(&accounts, &assets, &activities),
+        ["GONE", "HDFCAMC"].map(String::from)
     );
     let (proposals, _) =
         propose_corporate_actions(&accounts, &assets, &activities, &actions, today, since);
@@ -578,4 +575,36 @@ fn under_t_plus_two_a_buy_on_the_ex_date_does_not_count() {
     assert_eq!(proposals[0].held_quantity, dec!(2));
     assert_eq!(proposals[0].to_quantity, Some(dec!(8)));
     assert_eq!(proposals[0].cash_fraction, Some(dec!(0.78)));
+}
+
+#[test]
+fn checks_sold_shares_so_a_missed_bonus_or_split_is_found() {
+    let accounts = vec![account("z")];
+    let mut bse = asset("bse", "PAINT");
+    bse.instrument_exchange_mic = Some("XBOM".into());
+    let mut code = asset("code", "500001");
+    code.instrument_exchange_mic = Some("XBOM".into());
+    let assets = vec![bse, code];
+    // Every share was sold: the sale counts more shares than were bought.
+    let activities = vec![
+        act("z", "bse", "BUY", "2023-01-10", "10", "100"),
+        act("z", "bse", "SELL", "2024-02-01", "12", "120"),
+        act("z", "code", "BUY", "2023-01-10", "10", "100"),
+    ];
+    let symbols = symbols_to_check(&accounts, &assets, &activities);
+    assert_eq!(symbols, vec!["PAINT".to_string()]);
+    let actions = HashMap::from([(
+        "PAINT".to_string(),
+        vec![action("PAINT", "Bonus 1:5", "2023-09-22")],
+    )]);
+    let (proposals, _) = propose_corporate_actions(
+        &accounts,
+        &assets,
+        &activities,
+        &actions,
+        d("2026-11-23"),
+        None,
+    );
+    assert_eq!(proposals.len(), 1, "{proposals:#?}");
+    assert_eq!(proposals[0].bonus_quantity, Some(dec!(2)));
 }

@@ -277,44 +277,42 @@ fn is_recorded(kind: &ActionKind, activities: &[&Activity], ex_date: NaiveDate) 
     })
 }
 
-/// The NSE symbol of an asset, when it is an NSE-listed (or Indian, rupee
-/// quoted) share.
+/// The NSE symbol of an asset, when it is an Indian share: listed on NSE or
+/// BSE (under a ticker, not a BSE scrip code), or rupee quoted with no
+/// exchange.
 pub(crate) fn nse_symbol(asset: &Asset) -> Option<String> {
     let symbol = asset.instrument_symbol.as_deref()?.trim();
     if symbol.is_empty() {
         return None;
     }
     let mic = asset.instrument_exchange_mic.as_deref().unwrap_or("");
+    let bse_ticker =
+        mic.eq_ignore_ascii_case("XBOM") && !symbol.starts_with(|c: char| c.is_ascii_digit());
     let indian = mic.eq_ignore_ascii_case("XNSE")
+        || bse_ticker
         || (mic.is_empty() && asset.quote_ccy.eq_ignore_ascii_case("INR"));
     indian.then(|| {
+        let symbol = symbol.to_ascii_uppercase();
         symbol
             .trim_end_matches(".NS")
             .trim_end_matches(".NSE")
-            .to_ascii_uppercase()
+            .trim_end_matches(".BO")
+            .to_string()
     })
 }
 
-/// The NSE symbols to look up: each share a transactions account holds today
-/// and, when dividends are wanted from `dividends_since`, each share it held
-/// at any time from that day.
+/// The NSE symbols to look up: each share a transactions account has ever
+/// held. A share sold since still needs its earlier bonuses and splits, or
+/// the sale counts more shares than were bought.
 pub fn symbols_to_check(
     accounts: &[Account],
     assets: &[Asset],
     activities: &[Activity],
-    today: NaiveDate,
-    dividends_since: Option<NaiveDate>,
 ) -> Vec<String> {
     let assets_by_id: HashMap<&str, &Asset> = assets.iter().map(|a| (a.id.as_str(), a)).collect();
     let mut symbols: Vec<String> = holdings(accounts, activities)
-        .into_iter()
-        .filter(|(_, list)| {
-            held_before(list, today + Duration::days(1)) > Decimal::ZERO
-                || dividends_since.is_some_and(|since| {
-                    held_before(list, since) > Decimal::ZERO || list.iter().any(|a| day(a) >= since)
-                })
-        })
-        .filter_map(|((_, asset_id), _)| assets_by_id.get(asset_id).copied())
+        .into_keys()
+        .filter_map(|(_, asset_id)| assets_by_id.get(asset_id).copied())
         .filter(|asset| asset.is_equity_like())
         .filter_map(nse_symbol)
         .collect();

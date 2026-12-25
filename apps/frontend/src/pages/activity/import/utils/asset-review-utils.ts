@@ -11,6 +11,7 @@ import type {
 } from "@/lib/types";
 import type { DraftActivity } from "../context";
 import { HoldingsFormat } from "../steps/holdings-mapping-step";
+import { alignIsinSerials } from "./isin-serials";
 
 export function applyAssetResolution(
   drafts: DraftActivity[],
@@ -187,6 +188,22 @@ export function buildImportAssetCandidateFromDraft(
     providerId: draft.providerId,
     providerSymbol: draft.providerSymbol,
   };
+}
+
+/** The assets to look up for the drafts, one per distinct key. */
+export function buildImportAssetCandidates(
+  drafts: DraftActivity[],
+  existingIsins: string[],
+): ImportAssetCandidate[] {
+  const rows = drafts.flatMap((draft) => {
+    const candidate = buildImportAssetCandidateFromDraft(draft);
+    return candidate
+      ? [{ activityType: draft.activityType, subtype: draft.subtype, candidate }]
+      : [];
+  });
+  return alignIsinSerials(rows, existingIsins).filter(
+    (c, i, all) => all.findIndex((x) => x.key === c.key) === i,
+  );
 }
 
 export function buildNewAssetFromSearchResult(

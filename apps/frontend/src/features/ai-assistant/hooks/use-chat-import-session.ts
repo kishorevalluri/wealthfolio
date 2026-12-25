@@ -25,9 +25,10 @@ import type {
 import type { DraftActivity, DraftActivityStatus } from "@/pages/activity/import/context";
 import {
   applyAssetResolution,
-  buildImportAssetCandidateFromDraft,
+  buildImportAssetCandidates,
   buildNewAssetFromDraft,
 } from "@/pages/activity/import/utils/asset-review-utils";
+import { existingAssetIsins } from "@/pages/activity/import/utils/existing-asset-isins";
 import { createDraftActivities, validateDraft } from "@/pages/activity/import/utils/draft-utils";
 import { computeFieldMappings } from "@/pages/activity/import/hooks/use-import-mapping";
 import {
@@ -732,10 +733,7 @@ export function useChatImportSession({
           : [];
         const candidates = hasAccounts
           ? importProfile.assetResolutionEnabled
-            ? drafts
-                .map(buildImportAssetCandidateFromDraft)
-                .filter((c): c is NonNullable<typeof c> => c !== null)
-                .filter((c, i, arr) => arr.findIndex((x) => x.key === c.key) === i)
+            ? buildImportAssetCandidates(drafts, await existingAssetIsins())
             : []
           : [];
 
