@@ -1,5 +1,7 @@
 import { omitLocalDraftErrors } from "../utils/draft-validation-messages";
 import { useMemo, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { QueryKeys } from "@/lib/query-keys";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { motion } from "motion/react";
@@ -235,6 +237,7 @@ function translateSkipReason(t: TFunction, reason: string): string {
 export function ConfirmStep() {
   const { state, dispatch } = useImportContext();
   const { t } = useTranslation();
+  const queryClient = useQueryClient();
   const { settings } = useSettingsContext();
   const [importError, setImportError] = useState<string | null>(null);
   const [isPreparingAssets, setIsPreparingAssets] = useState(false);
@@ -302,20 +305,14 @@ export function ConfirmStep() {
 
       // A depository statement's closing balances: kept so the Health Center
       // can flag shares that moved between the user's own accounts.
-      if (result.summary.success && state.statementBalances.length > 0) {
-        const accountHeader = primaryHeader(state.mapping?.fieldMappings?.[ImportFormat.ACCOUNT]);
-        const statements = statementsToSave({
-          balances: state.statementBalances,
-          drafts: state.draftActivities,
-          accountColumn: accountHeader ? state.headers.indexOf(accountHeader) : -1,
-          defaultAccountId: state.accountId,
-          accountMappings: state.mapping?.accountMappings,
-        });
-        if (statements.length > 0) {
-          saveStatementBalances(statements).catch((error: unknown) =>
+      if (result.summary.success) {
+        saveStatement()
+          .then((saved) => {
+            if (saved) queryClient.invalidateQueries({ queryKey: [QueryKeys.HEALTH_STATUS] });
+          })
+          .catch((error: unknown) =>
             logger.warn(`Could not keep the statement balances: ${String(error)}`),
           );
-        }
       }
 
       // Contract notes from Gmail: the next fetch starts after these.
@@ -417,6 +414,40 @@ export function ConfirmStep() {
 
     for (const key of createdKeys) {
       dispatch({ type: "REMOVE_PENDING_IMPORT_ASSET", payload: key });
+    }
+  };
+
+  // The statement's closing balances, grouped by the account they are checked against.
+  const saveStatement = async (): Promise<boolean> => {
+    if (state.statementBalances.length === 0) return false;
+    const accountHeader = primaryHeader(state.mapping?.fieldMappings?.[ImportFormat.ACCOUNT]);
+    const statements = statementsToSave({
+      balances: state.statementBalances,
+      drafts: state.draftActivities,
+      accountColumn: accountHeader ? state.headers.indexOf(accountHeader) : -1,
+      defaultAccountId: state.accountId,
+      accountMappings: state.mapping?.accountMappings,
+    });
+    if (statements.length === 0) return false;
+    await saveStatementBalances(statements);
+    return true;
+  };
+  // Every row skipped or in error: nothing to import, but the statement is
+  // still worth keeping for the Health checks. (Rows already in the app are
+  // "duplicate" and still go through Import, which saves it.)
+  const [statementSaved, setStatementSaved] = useState<boolean | null>(null);
+  const [savingStatement, setSavingStatement] = useState(false);
+  const handleSaveStatement = async () => {
+    setSavingStatement(true);
+    setImportError(null);
+    try {
+      const saved = await saveStatement();
+      setStatementSaved(saved);
+      if (saved) queryClient.invalidateQueries({ queryKey: [QueryKeys.HEALTH_STATUS] });
+    } catch (error) {
+      setImportError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setSavingStatement(false);
     }
   };
 
@@ -688,6 +719,30 @@ export function ConfirmStep() {
           <Icons.ArrowLeft className="me-2 h-4 w-4 rtl:rotate-180" />
           {t("activity:import.toolbar.back")}
         </Button>
+
+        {summary.toImport === 0 && state.statementBalances.length > 0 && (
+          <div className="flex items-center gap-3">
+            {statementSaved !== null && (
+              <span className="text-muted-foreground text-sm" data-testid="statement-saved">
+                {t(
+                  statementSaved
+                    ? "activity:import.confirm.statementSaved"
+                    : "activity:import.confirm.statementNotSaved",
+                )}
+              </span>
+            )}
+            <Button
+              size="lg"
+              variant="secondary"
+              onClick={() => void handleSaveStatement()}
+              disabled={savingStatement || statementSaved !== null}
+              data-testid="save-statement"
+            >
+              {savingStatement && <Spinner className="me-2 h-4 w-4" />}
+              {t("activity:import.confirm.saveStatement")}
+            </Button>
+          </div>
+        )}
 
         <motion.div whileHover={{ scale: 1.01 }} whileTap={{ scale: 0.99 }}>
           <Button
