@@ -19986,7 +19986,11 @@ pub(crate) mod tests {
         let asset_service = Arc::new(MockAssetService::new());
         let activity_repository = Arc::new(MockActivityRepository::new());
         account_service.add_account(create_test_account("acc-in", "INR"));
-        for (id, symbol) in [("asset-split", "ABCLTD"), ("asset-known", "XYZCO")] {
+        for (id, symbol) in [
+            ("asset-split", "ABCLTD"),
+            ("asset-known", "XYZCO"),
+            ("asset-renumbered", "PQRLTD"),
+        ] {
             asset_service.add_asset(create_test_asset_with_instrument(
                 id,
                 symbol,
@@ -20000,6 +20004,11 @@ pub(crate) mod tests {
             let mut assets = asset_service.assets.lock().unwrap();
             let known = assets.iter_mut().find(|a| a.id == "asset-known").unwrap();
             known.metadata = Some(json!({"identifiers": {"isin": "INE002A01018"}}));
+            let old = assets
+                .iter_mut()
+                .find(|a| a.id == "asset-renumbered")
+                .unwrap();
+            old.metadata = Some(json!({"identifiers": {"isin": "INE000X01014"}}));
         }
         let activity_service = ActivityService::new(
             activity_repository,
@@ -20024,10 +20033,11 @@ pub(crate) mod tests {
                 row("asset-split", "ABCLTD", "2022-01-03", "INE009A01013"),
                 row("asset-known", "XYZCO", "2024-03-01", "INE040A01034"),
                 row("asset-known", "XYZCO", "2024-03-02", "not-an-isin"),
+                row("asset-renumbered", "PQRLTD", "2024-03-01", "INE000X01022"),
             ])
             .await
             .expect("import should succeed");
-        assert_eq!(result.summary.imported, 4);
+        assert_eq!(result.summary.imported, 5);
         let isin_of = |id: &str| {
             asset_service.get_asset_by_id(id).unwrap().metadata.unwrap()["identifiers"]["isin"]
                 .as_str()
@@ -20035,5 +20045,7 @@ pub(crate) mod tests {
         };
         assert_eq!(isin_of("asset-split").as_deref(), Some("INE009A01021"));
         assert_eq!(isin_of("asset-known").as_deref(), Some("INE002A01018"));
+        // The same share under a newer ISIN, after a split: the newer is kept.
+        assert_eq!(isin_of("asset-renumbered").as_deref(), Some("INE000X01022"));
     }
 }

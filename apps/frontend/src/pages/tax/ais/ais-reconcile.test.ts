@@ -148,6 +148,28 @@ describe("AIS reconciliation", () => {
     expect(scrip.rows[0].hints.join(" ")).toMatch(/cost as ₹0/);
   });
 
+  it("matches a share AIS lists under its ISIN from before a split", () => {
+    const result = reconcileAis(
+      {
+        dividends: [],
+        skipped: 0,
+        sales: [
+          {
+            code: "SFT-018",
+            date: "2025-07-15",
+            name: "UNRELATED NAME",
+            isin: "INE009A01013",
+            quantity: 10,
+            consideration: 15000,
+          },
+        ],
+      },
+      summary({ calculations: [calc({ isin: "INE009A01021" })] }),
+    );
+    expect(result.scrips).toHaveLength(1);
+    expect(result.scrips[0].status).toBe("match");
+  });
+
   it("counts a sale two reporters both listed once", () => {
     const sale = {
       code: "SFT-018",

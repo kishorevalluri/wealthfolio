@@ -216,29 +216,37 @@ fn subtype(activity: &Activity) -> &str {
 /// Quantity held at the end of `before` (exclusive) from the activities of
 /// one account and asset, in date order.
 fn held_before(activities: &[&Activity], before: NaiveDate) -> Decimal {
-    let mut held = Decimal::ZERO;
-    for activity in activities.iter().filter(|a| day(a) < before) {
-        let qty = activity.quantity.unwrap_or_default().abs();
-        match effective_activity_type(
-            &activity.activity_type,
-            activity.activity_type_override.as_deref(),
-        ) {
-            ACTIVITY_TYPE_BUY | ACTIVITY_TYPE_TRANSFER_IN => held += qty,
-            ACTIVITY_TYPE_SELL | ACTIVITY_TYPE_TRANSFER_OUT => held -= qty,
-            ACTIVITY_TYPE_ADJUSTMENT => match subtype(activity) {
-                ACTIVITY_SUBTYPE_CONVERSION_IN | ACTIVITY_SUBTYPE_SPIN_OFF_IN => held += qty,
-                ACTIVITY_SUBTYPE_CONVERSION_OUT | ACTIVITY_SUBTYPE_SPIN_OFF_OUT => held -= qty,
-                _ => {}
-            },
-            ACTIVITY_TYPE_SPLIT => {
-                if let Some(ratio) = activity.amount.filter(|r| *r > Decimal::ZERO) {
-                    held *= ratio;
-                }
-            }
+    activities
+        .iter()
+        .filter(|a| day(a) < before)
+        .fold(Decimal::ZERO, |held, activity| {
+            holding_after(held, activity)
+        })
+        .max(Decimal::ZERO)
+}
+
+/// The quantity after one activity.
+fn holding_after(mut held: Decimal, activity: &Activity) -> Decimal {
+    let qty = activity.quantity.unwrap_or_default().abs();
+    match effective_activity_type(
+        &activity.activity_type,
+        activity.activity_type_override.as_deref(),
+    ) {
+        ACTIVITY_TYPE_BUY | ACTIVITY_TYPE_TRANSFER_IN => held += qty,
+        ACTIVITY_TYPE_SELL | ACTIVITY_TYPE_TRANSFER_OUT => held -= qty,
+        ACTIVITY_TYPE_ADJUSTMENT => match subtype(activity) {
+            ACTIVITY_SUBTYPE_CONVERSION_IN | ACTIVITY_SUBTYPE_SPIN_OFF_IN => held += qty,
+            ACTIVITY_SUBTYPE_CONVERSION_OUT | ACTIVITY_SUBTYPE_SPIN_OFF_OUT => held -= qty,
             _ => {}
+        },
+        ACTIVITY_TYPE_SPLIT => {
+            if let Some(ratio) = activity.amount.filter(|r| *r > Decimal::ZERO) {
+                held *= ratio;
+            }
         }
+        _ => {}
     }
-    held.max(Decimal::ZERO)
+    held
 }
 
 fn is_recorded(kind: &ActionKind, activities: &[&Activity], ex_date: NaiveDate) -> bool {
@@ -277,44 +285,99 @@ fn is_recorded(kind: &ActionKind, activities: &[&Activity], ex_date: NaiveDate) 
     })
 }
 
-/// The NSE symbol of an asset, when it is an Indian share: listed on NSE or
-/// BSE (under a ticker, not a BSE scrip code), or rupee quoted with no
-/// exchange.
+/// The NSE symbol of an asset, when it is an NSE-listed (or Indian, rupee
+/// quoted) share.
 pub(crate) fn nse_symbol(asset: &Asset) -> Option<String> {
     let symbol = asset.instrument_symbol.as_deref()?.trim();
     if symbol.is_empty() {
         return None;
     }
     let mic = asset.instrument_exchange_mic.as_deref().unwrap_or("");
-    let bse_ticker =
-        mic.eq_ignore_ascii_case("XBOM") && !symbol.starts_with(|c: char| c.is_ascii_digit());
     let indian = mic.eq_ignore_ascii_case("XNSE")
-        || bse_ticker
         || (mic.is_empty() && asset.quote_ccy.eq_ignore_ascii_case("INR"));
     indian.then(|| {
-        let symbol = symbol.to_ascii_uppercase();
         symbol
             .trim_end_matches(".NS")
             .trim_end_matches(".NSE")
-            .trim_end_matches(".BO")
-            .to_string()
+            .to_ascii_uppercase()
     })
 }
 
-/// The NSE symbols to look up: each share a transactions account has ever
-/// held. A share sold since still needs its earlier bonuses and splits, or
-/// the sale counts more shares than were bought.
+fn is_bse(asset: &Asset) -> bool {
+    asset
+        .instrument_exchange_mic
+        .as_deref()
+        .is_some_and(|mic| mic.eq_ignore_ascii_case("XBOM"))
+}
+
+/// The symbol to ask NSE about. A BSE ticker (not a scrip code) is asked too,
+/// when the asset has an ISIN to tell whether NSE's symbol is the same company.
+fn action_symbol(asset: &Asset) -> Option<String> {
+    if !is_bse(asset) {
+        return nse_symbol(asset);
+    }
+    asset_isin(asset)?;
+    let symbol = asset
+        .instrument_symbol
+        .as_deref()?
+        .trim()
+        .to_ascii_uppercase();
+    let symbol = symbol.trim_end_matches(".BO");
+    let scrip_code = symbol.chars().all(|c| c.is_ascii_digit());
+    (!scrip_code).then(|| symbol.to_string())
+}
+
+/// Whether an announcement is this asset's own. NSE symbols are trusted for
+/// NSE listings; a BSE ticker may be another company's NSE symbol, so its
+/// ISIN must have the same issuer and security type.
+fn announced_for(asset: &Asset, action: &ExchangeAction) -> bool {
+    let issuer = |isin: &str| {
+        isin.trim()
+            .to_ascii_uppercase()
+            .get(..9)
+            .map(str::to_string)
+    };
+    !is_bse(asset)
+        || action
+            .isin
+            .as_deref()
+            .and_then(issuer)
+            .is_some_and(|announced| asset_isin(asset).and_then(issuer) == Some(announced))
+}
+
+/// Whether more shares left a holding than ever came in, which a bonus or
+/// split not yet recorded would explain.
+fn is_short(activities: &[&Activity]) -> bool {
+    let mut held = Decimal::ZERO;
+    activities.iter().any(|activity| {
+        held = holding_after(held, activity);
+        held < Decimal::ZERO
+    })
+}
+
+/// The NSE symbols to look up: each share a transactions account holds today
+/// or has sold more of than it bought, and, when dividends are wanted from
+/// `dividends_since`, each share it held at any time from that day.
 pub fn symbols_to_check(
     accounts: &[Account],
     assets: &[Asset],
     activities: &[Activity],
+    today: NaiveDate,
+    dividends_since: Option<NaiveDate>,
 ) -> Vec<String> {
     let assets_by_id: HashMap<&str, &Asset> = assets.iter().map(|a| (a.id.as_str(), a)).collect();
     let mut symbols: Vec<String> = holdings(accounts, activities)
-        .into_keys()
-        .filter_map(|(_, asset_id)| assets_by_id.get(asset_id).copied())
+        .into_iter()
+        .filter(|(_, list)| {
+            held_before(list, today + Duration::days(1)) > Decimal::ZERO
+                || is_short(list)
+                || dividends_since.is_some_and(|since| {
+                    held_before(list, since) > Decimal::ZERO || list.iter().any(|a| day(a) >= since)
+                })
+        })
+        .filter_map(|((_, asset_id), _)| assets_by_id.get(asset_id).copied())
         .filter(|asset| asset.is_equity_like())
-        .filter_map(nse_symbol)
+        .filter_map(action_symbol)
         .collect();
     symbols.sort();
     symbols.dedup();
@@ -382,13 +445,16 @@ pub fn propose_corporate_actions(
             if !asset.is_equity_like() {
                 continue;
             }
-            let Some(symbol) = nse_symbol(asset) else {
+            let Some(symbol) = action_symbol(asset) else {
                 continue;
             };
             let Some(announced) = actions.get(&symbol) else {
                 continue;
             };
-            for action in announced.iter().filter(|a| a.ex_date <= today) {
+            for action in announced
+                .iter()
+                .filter(|a| a.ex_date <= today && announced_for(asset, a))
+            {
                 let kind = parse_subject(&action.subject);
                 if kind == ActionKind::Ignored {
                     continue;

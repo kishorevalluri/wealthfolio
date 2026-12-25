@@ -28,7 +28,8 @@ use chrono::NaiveDate;
 
 use crate::{accounts::Account, activities::Activity, assets::Asset};
 
-/// Asks NSE for the actions of every share the accounts have held and proposes
+/// Asks NSE for the actions of every share the accounts hold, or sold more of than
+/// they bought, and proposes
 /// the ones still missing. A symbol NSE refuses is listed in
 /// `failed_symbols`; after three refusals in a row with nothing fetched, the
 /// rest are skipped, since NSE is then refusing everything.
@@ -40,7 +41,7 @@ pub async fn nse_corporate_action_proposals(
     today: NaiveDate,
     dividends_since: Option<NaiveDate>,
 ) -> CorporateActionProposals {
-    let symbols = symbols_to_check(accounts, assets, activities);
+    let symbols = symbols_to_check(accounts, assets, activities, today, dividends_since);
     let mut actions: HashMap<String, Vec<ExchangeAction>> = HashMap::new();
     let mut failed = Vec::new();
     let mut fetched = 0usize;

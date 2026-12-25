@@ -194,14 +194,17 @@ export function buildImportAssetCandidateFromDraft(
 export function buildImportAssetCandidates(
   drafts: DraftActivity[],
   existingIsins: string[],
+  { alignIsins = true } = {},
 ): ImportAssetCandidate[] {
   const rows = drafts.flatMap((draft) => {
     const candidate = buildImportAssetCandidateFromDraft(draft);
-    return candidate
-      ? [{ activityType: draft.activityType, subtype: draft.subtype, candidate }]
-      : [];
+    const subtype = draft.status === "skipped" ? undefined : draft.subtype;
+    return candidate ? [{ activityType: draft.activityType, subtype, candidate }] : [];
   });
-  return alignIsinSerials(rows, existingIsins).filter(
+  const candidates = alignIsins
+    ? alignIsinSerials(rows, existingIsins)
+    : rows.map((row) => row.candidate);
+  return candidates.filter(
     (c, i, all) => all.findIndex((x) => x.key === c.key) === i,
   );
 }

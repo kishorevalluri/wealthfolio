@@ -255,7 +255,7 @@ async fn export_cleartax_post(
 /// POST /corporate-actions/nse/proposals
 ///
 /// Asks NSE for the corporate actions of every share the active accounts
-/// have held and returns the bonuses, splits and (from `dividendsSince`)
+/// hold and returns the bonuses, splits and (from `dividendsSince`)
 /// dividends still missing from them.
 #[derive(serde::Deserialize, Default)]
 #[serde(rename_all = "camelCase")]

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { alignIsinSerials } from "./isin-serials";
+import { alignIsinSerials, skipRecordedSplits } from "./isin-serials";
 
 // Made-up issuer INE000X01: a split renumbers only the serial.
 const OLD = "INE000X01012";
@@ -41,5 +41,32 @@ describe("alignIsinSerials", () => {
     const other = "INE000Y01018";
     const result = alignIsinSerials([trade(fund), trade(other)], [NEW]);
     expect(result.map((c) => c.isin)).toEqual([fund, other]);
+  });
+});
+
+describe("skipRecordedSplits", () => {
+  const leg = (
+    subtype: string,
+    isin: string,
+  ): { subtype: string; isin: string; sourceGroupId: string; status?: string; skipReason?: string } => ({
+    subtype,
+    isin,
+    sourceGroupId: "g",
+  });
+  const split = [leg("CONVERSION_OUT", OLD), leg("CONVERSION_IN", NEW)];
+
+  it("skips a split the portfolio already holds under the new ISIN", () => {
+    const result = skipRecordedSplits(split, [NEW], "why");
+    expect(result.map((d) => [d.status, d.skipReason])).toEqual([
+      ["skipped", "why"],
+      ["skipped", "why"],
+    ]);
+  });
+
+  it("keeps a split the portfolio does not have yet", () => {
+    expect(skipRecordedSplits(split, [], "why")).toEqual(split);
+    expect(skipRecordedSplits(split, [OLD], "why")).toEqual(split);
+    // Imported before: each ISIN is its own asset, and duplicates are found later.
+    expect(skipRecordedSplits(split, [OLD, NEW], "why")).toEqual(split);
   });
 });

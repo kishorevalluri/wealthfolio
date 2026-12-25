@@ -29,6 +29,7 @@ import {
   buildNewAssetFromDraft,
 } from "@/pages/activity/import/utils/asset-review-utils";
 import { existingAssetIsins } from "@/pages/activity/import/utils/existing-asset-isins";
+import { skipRecordedSplits } from "@/pages/activity/import/utils/isin-serials";
 import { createDraftActivities, validateDraft } from "@/pages/activity/import/utils/draft-utils";
 import { computeFieldMappings } from "@/pages/activity/import/hooks/use-import-mapping";
 import {
@@ -728,12 +729,15 @@ export function useChatImportSession({
         const hasAccounts = drafts.every(
           (draft) => draft.status === "skipped" || !!draft.accountId,
         );
+        const existingIsins = await existingAssetIsins();
+        if (cancelled) return;
+        const checked = skipRecordedSplits(drafts, existingIsins, "Split already held");
         const activitiesToValidate = hasAccounts
-          ? buildActivitiesToValidate(drafts, parseConfig.defaultCurrency ?? "USD")
+          ? buildActivitiesToValidate(checked, parseConfig.defaultCurrency ?? "USD")
           : [];
         const candidates = hasAccounts
           ? importProfile.assetResolutionEnabled
-            ? buildImportAssetCandidates(drafts, await existingAssetIsins())
+            ? buildImportAssetCandidates(checked, existingIsins)
             : []
           : [];
 
@@ -759,7 +763,7 @@ export function useChatImportSession({
         }
         if (cancelled) return;
 
-        let nextDrafts = drafts;
+        let nextDrafts = checked;
         if (validated.length > 0) {
           nextDrafts = applyBackendValidation(nextDrafts, validated, accountTypeById);
         }

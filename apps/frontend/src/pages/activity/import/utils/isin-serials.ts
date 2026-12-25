@@ -1,4 +1,5 @@
 import type { ImportAssetCandidate } from "@/lib/types";
+import { shareKey } from "./share-key";
 
 interface CandidateRow {
   activityType?: string;
@@ -9,21 +10,10 @@ interface CandidateRow {
 const CONVERSION_SUBTYPE = /^(CONVERSION|SPIN_OFF)_(IN|OUT)$/i;
 
 /**
- * The issuer and security type of an Indian share's ISIN (`INE`, issuer code,
- * `01`). A split or face value change renumbers only what follows.
- */
-function shareKey(isin: string | undefined): string | undefined {
-  const value = isin?.trim().toUpperCase();
-  return value && /^INE[A-Z0-9]{4}01[A-Z0-9]{3}$/.test(value)
-    ? value.slice(0, 9)
-    : undefined;
-}
-
-/**
  * Looks up every ISIN of one Indian share under one ISIN, so trades before and
  * after a split land on one asset: the ISIN already in the portfolio, else the
- * newest in the file. A share with a conversion row is left alone, because a
- * conversion needs two assets.
+ * newest in the file. A share with a conversion row to import is left alone,
+ * because a conversion needs two assets.
  */
 export function alignIsinSerials(
   rows: CandidateRow[],
@@ -63,4 +53,52 @@ export function alignIsinSerials(
       candidate.symbol.trim().toUpperCase() === own ? isin : candidate.symbol;
     return { ...candidate, symbol, isin };
   });
+}
+
+interface ConversionDraft {
+  subtype?: string | null;
+  isin?: string;
+  sourceGroupId?: string;
+  status?: string;
+  skipReason?: string;
+}
+
+/**
+ * Skips both rows of a split's ISIN change when the portfolio already holds the
+ * share as one asset under the new ISIN: its trades from before and after are
+ * on that asset, and the split is recorded there, so converting would count the
+ * shares twice.
+ */
+export function skipRecordedSplits<T extends ConversionDraft>(
+  drafts: T[],
+  existingIsins: string[],
+  reason: string,
+): T[] {
+  const held = new Map<string, Set<string>>();
+  for (const isin of existingIsins) {
+    const key = shareKey(isin);
+    if (key) held.set(key, (held.get(key) ?? new Set()).add(isin.trim().toUpperCase()));
+  }
+  const groupsToSkip = new Set(
+    drafts
+      .filter((d) => d.subtype === "CONVERSION_IN" && d.sourceGroupId)
+      .filter((arriving) => {
+        const key = shareKey(arriving.isin);
+        const assets = key ? held.get(key) : undefined;
+        if (assets?.size !== 1 || !assets.has(arriving.isin!.trim().toUpperCase())) return false;
+        return drafts.some(
+          (leaving) =>
+            leaving.sourceGroupId === arriving.sourceGroupId &&
+            leaving.subtype === "CONVERSION_OUT" &&
+            shareKey(leaving.isin) === key,
+        );
+      })
+      .map((d) => d.sourceGroupId),
+  );
+  if (groupsToSkip.size === 0) return drafts;
+  return drafts.map((d) =>
+    d.sourceGroupId && groupsToSkip.has(d.sourceGroupId)
+      ? { ...d, status: "skipped", skipReason: reason }
+      : d,
+  );
 }

@@ -5,6 +5,7 @@
  * Neither side is taken as right. Each row says what each side has, and a
  * hint says what usually causes that kind of difference.
  */
+import { shareKey } from "@/pages/activity/import/utils/share-key";
 import type { IndianTaxYearSummary } from "@/lib/types";
 import type { AisDividend, AisSale, AisStatement } from "./ais-parser";
 
@@ -277,6 +278,10 @@ function groupAisSales(sales: AisSale[]): AisSaleGroup[] {
   });
 }
 
+function sameShare(a: string | undefined, b: string): boolean {
+  return a === b || (shareKey(a) !== undefined && shareKey(a) === shareKey(b));
+}
+
 /** Which app security an AIS security is: same ISIN, else the closest name. */
 function scripKeyFor(
   ais: { isin?: string; name: string },
@@ -284,11 +289,13 @@ function scripKeyFor(
 ): string | undefined {
   if (ais.isin) {
     for (const [key, s] of app) if (s.isin === ais.isin) return key;
+    // A split renumbers the ISIN: AIS may list the share under the other one.
+    for (const [key, s] of app) if (sameShare(s.isin, ais.isin)) return key;
   }
   let best: string | undefined;
   let bestScore = NAME_THRESHOLD;
   for (const [key, s] of app) {
-    if (ais.isin && s.isin && ais.isin !== s.isin) continue;
+    if (ais.isin && s.isin && !sameShare(ais.isin, s.isin)) continue;
     const score = nameScore(ais.name, s.name);
     if (score >= bestScore) {
       best = key;

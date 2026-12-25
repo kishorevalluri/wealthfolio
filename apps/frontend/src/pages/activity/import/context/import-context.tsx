@@ -25,6 +25,7 @@ import {
   buildImportAssetCandidates,
 } from "../utils/asset-review-utils";
 import { existingAssetIsins } from "../utils/existing-asset-isins";
+import { skipRecordedSplits } from "../utils/isin-serials";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Types
@@ -547,7 +548,10 @@ interface ImportContextValue {
     drafts: DraftActivity[],
     options?: { revision?: number },
   ) => Promise<ValidationResult>;
-  previewAssets: (drafts: DraftActivity[], options?: { revision?: number }) => Promise<void>;
+  previewAssets: (
+    drafts: DraftActivity[],
+    options?: { revision?: number; alignIsins?: boolean },
+  ) => Promise<void>;
 }
 
 const ImportContext = createContext<ImportContextValue | null>(null);
@@ -773,22 +777,32 @@ export function ImportProvider({ children, initialAccountId }: ImportProviderPro
   );
 
   const previewAssets = useCallback(
-    async (drafts: DraftActivity[], options?: { revision?: number }) => {
+    async (drafts: DraftActivity[], options?: { revision?: number; alignIsins?: boolean }) => {
       const run = ++previewRunRef.current;
       const requestedRevision = options?.revision ?? draftRevisionRef.current;
-      const candidates = buildImportAssetCandidates(drafts, await existingAssetIsins());
-
-      if (candidates.length === 0) return;
-
+      // Set before any await, so the assets step shows its spinner at once.
       dispatch({ type: "SET_IS_PREVIEWING_ASSETS", payload: true });
       dispatch({ type: "SET_ASSET_PREVIEW_ERROR", payload: null });
       try {
+        const existingIsins = await existingAssetIsins();
+        if (run !== previewRunRef.current || draftRevisionRef.current > requestedRevision) return;
+        const checked = skipRecordedSplits(
+          drafts,
+          existingIsins,
+          t("activity:import.review.split_already_held"),
+        );
+        const candidates = buildImportAssetCandidates(checked, existingIsins, options);
+        if (candidates.length === 0) {
+          if (checked !== drafts) dispatch({ type: "SET_DRAFT_ACTIVITIES", payload: checked });
+          return;
+        }
+
         const preview = await previewImportAssets({ candidates });
         if (run !== previewRunRef.current || draftRevisionRef.current > requestedRevision) return;
         dispatch({ type: "SET_ASSET_PREVIEW_ITEMS", payload: preview });
         dispatch({ type: "CLEAR_PENDING_IMPORT_ASSETS" });
 
-        let nextDrafts = drafts;
+        let nextDrafts = checked;
         for (const item of preview) {
           if (!item.draft) continue;
           if (item.status === "EXISTING_ASSET") {
