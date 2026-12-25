@@ -110,6 +110,25 @@ fn reads_nse_subjects() {
 }
 
 #[test]
+fn a_bonus_of_another_security_needs_review() {
+    // These add preference shares or debentures, not more equity shares.
+    for subject in [
+        "Scheme Of Arrangement - Bonus Ncrps 3:1",
+        "Bonus Issue Of Non-Convertible Redeemable Preference Shares 2:7",
+        "Bonus Debentures 1:1",
+    ] {
+        assert_eq!(parse_subject(subject), ActionKind::NeedsReview, "{subject}");
+    }
+    assert_eq!(
+        parse_subject("Bonus 3:7"),
+        ActionKind::Bonus {
+            new: dec!(3),
+            held: dec!(7)
+        }
+    );
+}
+
+#[test]
 fn reads_nse_reply_rows() {
     let body = json!([
         {"symbol": "EXAMPLE", "series": "EQ", "faceVal": "10", "subject": "Bonus 1:1",

@@ -84,6 +84,23 @@ pub fn parse_subject(subject: &str) -> ActionKind {
         };
     }
     if lower.contains("bonus") {
+        // A bonus of preference shares or debentures (often under a scheme of
+        // arrangement) adds a different security, not more equity shares.
+        let other_security = [
+            "preference",
+            "ncrps",
+            "ncrp",
+            "crps",
+            "debenture",
+            "ncd",
+            "redeemable",
+            "scheme of arrangement",
+        ]
+        .iter()
+        .any(|w| lower.contains(w));
+        if other_security {
+            return ActionKind::NeedsReview;
+        }
         if let Some(caps) = BONUS.captures(subject) {
             let new = Decimal::from_str(&caps[1]).ok();
             let held = Decimal::from_str(&caps[2]).ok();
