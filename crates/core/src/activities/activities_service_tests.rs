@@ -20270,6 +20270,112 @@ pub(crate) mod tests {
         assert_eq!(result.summary.imported, 1);
     }
 
+    fn fund_asset() -> Asset {
+        let mut asset = create_test_asset_with_instrument(
+            "qa-fund",
+            "INF000Z01ET5",
+            None,
+            Some(InstrumentType::Equity),
+            "INR",
+        );
+        asset.instrument_key = Some("EQUITY:INF000Z01ET5".to_string());
+        asset
+    }
+
+    fn fund_purchase(price: Decimal, comment: &str) -> ActivityImport {
+        let mut row = qa_import_row("qa-acc", "BUY", "INR");
+        row.date = "2026-03-04".to_string();
+        row.symbol = "INF000Z01ET5".to_string();
+        row.isin = Some("INF000Z01ET5".to_string());
+        row.asset_id = Some("qa-fund".to_string());
+        row.quote_ccy = Some("INR".to_string());
+        row.instrument_type = Some("EQUITY".to_string());
+        row.quantity = Some(dec!(41.273));
+        row.unit_price = Some(price);
+        row.amount = Some((dec!(41.273) * price).round_dp(2));
+        row.comment = Some(comment.to_string());
+        row
+    }
+
+    #[tokio::test]
+    async fn a_fund_purchase_from_another_statement_is_a_duplicate() {
+        let (service, repository, _) = qa_import_service("INR", vec![fund_asset()]);
+        let purchase = fund_purchase;
+        service
+            .import_activities(vec![purchase(dec!(121.1437), "SIP Purchase Instalment 7")])
+            .await
+            .unwrap();
+
+        // The same purchase from a depository statement, worded differently,
+        // and one at another price (a second purchase that day).
+        let checked = service
+            .check_activities_import(vec![
+                purchase(dec!(121.1437), "Systematic Investment (1/1)"),
+                purchase(dec!(119.8811), "Systematic Investment (1/1)"),
+            ])
+            .await
+            .unwrap();
+        assert!(checked[0].duplicate_of_id.is_some());
+        assert_eq!(
+            checked[0].warnings.as_ref().unwrap()["_duplicate"],
+            vec![
+                "Already imported from another statement: the same units on 2026-03-04".to_string()
+            ]
+        );
+        assert!(checked[1].duplicate_of_id.is_none());
+
+        let result = service
+            .import_activities(vec![purchase(
+                dec!(121.1437),
+                "Systematic Investment (1/1)",
+            )])
+            .await
+            .unwrap();
+        assert_eq!(result.summary.duplicates, 1);
+        assert_eq!(repository.get_activities().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_stored_purchase_backs_only_one_row_of_an_import() {
+        let (service, _, _) = qa_import_service("INR", vec![fund_asset(), ems_asset()]);
+        let purchase = |comment: &str| fund_purchase(dec!(121.1437), comment);
+        service
+            .import_activities(vec![purchase("SIP Purchase Instalment 7")])
+            .await
+            .unwrap();
+
+        // The same statement again, now also listing a second, equal
+        // purchase that day: the stored one backs its exact twin only.
+        let checked = service
+            .check_activities_import(vec![
+                purchase("SIP Purchase Instalment 7"),
+                purchase("SIP Purchase Instalment 8"),
+            ])
+            .await
+            .unwrap();
+        assert!(checked[0].duplicate_of_id.is_some());
+        assert!(checked[1].duplicate_of_id.is_none());
+
+        // An exchange-listed row at the same day, units and price is a trade
+        // of its own.
+        let listed = |comment: &str| {
+            let mut row = broker_trade("BUY", "2026-03-04", dec!(41.273));
+            row.unit_price = Some(dec!(121.1437));
+            row.amount = Some(dec!(5000.0));
+            row.comment = Some(comment.to_string());
+            row
+        };
+        service
+            .import_activities(vec![listed("Trade 1")])
+            .await
+            .unwrap();
+        let checked = service
+            .check_activities_import(vec![listed("Trade 2")])
+            .await
+            .unwrap();
+        assert!(checked[0].duplicate_of_id.is_none());
+    }
+
     #[tokio::test]
     async fn imported_rows_store_their_isin_on_the_asset() {
         let account_service = Arc::new(MockAccountService::new());
