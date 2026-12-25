@@ -239,10 +239,25 @@ fn should_include_closed_positions(mode: SyncMode, targeted_sync: bool) -> bool 
         )
 }
 
-fn should_skip_for_error_limit(mode: SyncMode, targeted_sync: bool, error_count: i32) -> bool {
+/// How long an asset that hit [`MAX_SYNC_ERRORS`] rests before a broad sync
+/// tries it again, so prices recover by themselves after a provider outage.
+const ERROR_LIMIT_RETRY_AFTER: chrono::Duration = chrono::Duration::hours(24);
+
+/// Whether an asset's consecutive errors keep it out of broad syncs: it has
+/// hit the limit and its last failure is less than a day old.
+fn error_limit_reached(state: &QuoteSyncState, now: DateTime<Utc>) -> bool {
+    state.error_count >= MAX_SYNC_ERRORS && now - state.updated_at < ERROR_LIMIT_RETRY_AFTER
+}
+
+fn should_skip_for_error_limit(
+    mode: SyncMode,
+    targeted_sync: bool,
+    state: &QuoteSyncState,
+    now: DateTime<Utc>,
+) -> bool {
     !targeted_sync
         && !matches!(mode, SyncMode::BackfillHistory { .. })
-        && error_count >= MAX_SYNC_ERRORS
+        && error_limit_reached(state, now)
 }
 
 fn min_optional_date(left: Option<NaiveDate>, right: Option<NaiveDate>) -> Option<NaiveDate> {
@@ -1281,7 +1296,7 @@ where
                 if !syncable_asset_ids.contains(&s.asset_id) {
                     return false;
                 }
-                if s.error_count >= MAX_SYNC_ERRORS {
+                if error_limit_reached(s, Utc::now()) {
                     debug!(
                         "Skipping {} - too many consecutive errors ({})",
                         s.asset_id, s.error_count
@@ -1607,7 +1622,7 @@ where
 
             // Explicit targeted retries bypass the broad-sync error cutoff.
             if let Some(ref s) = state {
-                if should_skip_for_error_limit(mode, targeted_sync, s.error_count) {
+                if should_skip_for_error_limit(mode, targeted_sync, s, Utc::now()) {
                     debug!(
                         "Skipping {} - too many consecutive errors ({})",
                         asset.id, s.error_count
@@ -2289,15 +2304,38 @@ mod tests {
 
     #[test]
     fn test_targeted_sync_bypasses_error_limit() {
+        let now = Utc::now();
+        let mut state = QuoteSyncState::new("A".to_string(), "YAHOO".to_string());
+        state.error_count = MAX_SYNC_ERRORS;
+        state.updated_at = now;
         assert!(!should_skip_for_error_limit(
             SyncMode::Incremental,
             true,
-            MAX_SYNC_ERRORS,
+            &state,
+            now,
         ));
         assert!(should_skip_for_error_limit(
             SyncMode::Incremental,
             false,
-            MAX_SYNC_ERRORS,
+            &state,
+            now,
+        ));
+    }
+
+    #[test]
+    fn test_error_limit_lifts_after_a_day() {
+        let now = Utc::now();
+        let mut state = QuoteSyncState::new("A".to_string(), "NSE_BHAVCOPY".to_string());
+        state.error_count = MAX_SYNC_ERRORS;
+        state.updated_at = now - chrono::Duration::hours(23);
+        assert!(error_limit_reached(&state, now));
+        state.updated_at = now - chrono::Duration::hours(25);
+        assert!(!error_limit_reached(&state, now));
+        assert!(!should_skip_for_error_limit(
+            SyncMode::Incremental,
+            false,
+            &state,
+            now,
         ));
     }
 

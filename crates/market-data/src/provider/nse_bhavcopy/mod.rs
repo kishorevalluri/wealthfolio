@@ -56,6 +56,9 @@ const MEMORY_DAYS: usize = 30;
 /// A missing file this many days old is a holiday, not a late file.
 const SETTLED_AFTER_DAYS: u64 = 7;
 /// How long a missing recent file is believed before NSE is asked again.
+/// Failed downloads of a settled day before it is taken as a day without a
+/// file, so one bad archive date can't stop a share's sync for good.
+const SETTLED_FAILURES_ALLOWED: u32 = 3;
 const RECENT_MISSING_TTL: Duration = Duration::from_secs(30 * 60);
 /// Days a latest-quote request looks back for the last trading day.
 const LATEST_LOOKBACK_DAYS: u64 = 10;
@@ -398,6 +401,11 @@ fn cache_paths(root: &Path, date: NaiveDate) -> (PathBuf, PathBuf) {
     )
 }
 
+/// `<yyyymmdd>.fails`, beside the day's `.none` marker.
+fn failures_path(none_path: &Path) -> PathBuf {
+    none_path.with_extension("fails")
+}
+
 fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
@@ -538,6 +546,20 @@ impl NseBhavcopyProvider {
         let settled = india_today()
             .checked_sub_days(Days::new(SETTLED_AFTER_DAYS))
             .is_some_and(|cutoff| date <= cutoff);
+        let result = match result {
+            Ok(Download::Unusable) => Err(MarketDataError::ProviderError {
+                provider: PROVIDER_ID.to_string(),
+                message: format!("NSE sent a page instead of the bhavcopy for {date}"),
+            }),
+            other => other,
+        };
+        let result = match result {
+            Err(e) if settled && self.note_failure(date) >= SETTLED_FAILURES_ALLOWED => {
+                warn!("NSE bhavcopy for {date} failed {SETTLED_FAILURES_ALLOWED} times ({e}); treating it as a day without a file");
+                Ok(Download::NotFound)
+            }
+            other => other,
+        };
         match result? {
             Download::File(bytes) => {
                 let Some(file) = DayFile::from_zip(&bytes) else {
@@ -560,6 +582,7 @@ impl NseBhavcopyProvider {
                 if let Some(root) = &self.cache_dir {
                     let (_, none_path) = cache_paths(root, date);
                     let _ = write_atomic(&none_path, b"");
+                    let _ = std::fs::remove_file(failures_path(&none_path));
                 }
                 self.memory().put(date, None);
                 Ok(None)
@@ -568,13 +591,27 @@ impl NseBhavcopyProvider {
                 self.memory().recent_missing.insert(date, Instant::now());
                 Ok(None)
             }
-            // A block or maintenance page: the day is fetched again next time,
-            // never taken for a holiday.
-            Download::Unusable => Err(MarketDataError::ProviderError {
-                provider: PROVIDER_ID.to_string(),
-                message: format!("NSE sent a page instead of the bhavcopy for {date}"),
-            }),
+            // Turned into an error above: fetched again next time, never
+            // taken for a holiday until it has failed a few times.
+            // Turned into an error above.
+            Download::Unusable => Ok(None),
         }
+    }
+
+    /// Counts a failed download of `date` on disk and returns the count.
+    fn note_failure(&self, date: NaiveDate) -> u32 {
+        let Some(root) = &self.cache_dir else {
+            return 0;
+        };
+        let (_, none_path) = cache_paths(root, date);
+        let path = failures_path(&none_path);
+        let count = std::fs::read_to_string(&path)
+            .ok()
+            .and_then(|s| s.trim().parse::<u32>().ok())
+            .unwrap_or(0)
+            + 1;
+        let _ = write_atomic(&path, count.to_string().as_bytes());
+        count
     }
 
     fn day_from_disk(&self, date: NaiveDate) -> Option<Option<Arc<DayFile>>> {
@@ -1136,5 +1173,19 @@ RELIANCE,EQ,1000,1010,990,1005,1004,998,100000,100500000,04-JAN-2010\n";
         assert!(!zip_path.exists() && !none_path.exists());
         // Not remembered as missing either: asked again, it is fetched again.
         assert!(provider.memory().get(day).is_none());
+    }
+
+    #[tokio::test]
+    async fn a_settled_day_that_keeps_failing_is_taken_as_missing() {
+        let dir = tempfile::tempdir().unwrap();
+        let provider = provider_with_cache(dir.path());
+        let day = date("2023-07-13");
+        for _ in 1..SETTLED_FAILURES_ALLOWED {
+            assert!(provider.day(day).await.is_err());
+        }
+        assert!(provider.day(day).await.unwrap().is_none());
+        let (_, none_path) = cache_paths(dir.path(), day);
+        assert!(none_path.exists());
+        assert!(!failures_path(&none_path).exists());
     }
 }
