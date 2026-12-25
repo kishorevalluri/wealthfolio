@@ -521,6 +521,9 @@ pub fn propose_corporate_actions(
                 (a.ex_date, split_first)
             });
             let mut pending: Vec<(NaiveDate, PendingChange)> = Vec::new();
+            // Splits already recorded on or after their ex-date: not in the
+            // shares held before it, but a bonus on that day applies after them.
+            let mut recorded_splits: Vec<(NaiveDate, Decimal)> = Vec::new();
             for action in announced {
                 let kind = parse_subject(&action.subject);
                 if kind == ActionKind::Ignored {
@@ -543,6 +546,12 @@ pub fn propose_corporate_actions(
                         PendingChange::Split(ratio) => Some(*ratio),
                         PendingChange::Bonus(_) => None,
                     })
+                    .chain(
+                        recorded_splits
+                            .iter()
+                            .filter(|(d, _)| *d == action.ex_date)
+                            .map(|(_, ratio)| *ratio),
+                    )
                     .reduce(|a, b| a * b);
                 let after_split = matches!(kind, ActionKind::Bonus { .. })
                     .then_some(same_day_split)
@@ -564,6 +573,19 @@ pub fn propose_corporate_actions(
                     continue;
                 }
                 if is_recorded(&kind, list, action.ex_date) {
+                    if let ActionKind::Split { ratio } = kind {
+                        let on_or_after = list.iter().any(|a| {
+                            day(a) >= action.ex_date
+                                && (day(a) - action.ex_date).num_days() <= RECORDED_WINDOW_DAYS
+                                && effective_activity_type(
+                                    &a.activity_type,
+                                    a.activity_type_override.as_deref(),
+                                ) == ACTIVITY_TYPE_SPLIT
+                        });
+                        if on_or_after {
+                            recorded_splits.push((action.ex_date, ratio));
+                        }
+                    }
                     recorded += 1;
                     continue;
                 }
