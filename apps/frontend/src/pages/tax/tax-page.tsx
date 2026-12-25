@@ -8,7 +8,11 @@ import {
 import { AccountScopeSelector } from "@/components/account-filter-selector";
 import { useAccountScopeStore } from "@/lib/account-scope-store";
 import { QueryKeys } from "@/lib/query-keys";
-import type { IndianCapitalGainCalculation, IndianTaxYearSummary } from "@/lib/types";
+import type {
+  HealthCategory,
+  IndianCapitalGainCalculation,
+  IndianTaxYearSummary,
+} from "@/lib/types";
 import { Badge } from "@wealthfolio/ui/components/ui/badge";
 import { Button } from "@wealthfolio/ui/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@wealthfolio/ui/components/ui/card";
@@ -387,10 +391,19 @@ function FillFmvButton() {
  * 31 Jan 2018 values (with the fill button), and the data problems the
  * health check found (missing prices, sales with no matching purchase…).
  */
+const TAX_HEALTH_CATEGORIES: HealthCategory[] = [
+  "PRICE_STALENESS",
+  "FX_INTEGRITY",
+  "DATA_CONSISTENCY",
+];
+
 function NeedsAttentionCard({ summary }: { summary: IndianTaxYearSummary }) {
   const { t } = useTranslation();
   const { data: health } = useHealthStatus();
-  const issues = (health?.issues ?? []).filter((i) => i.severity !== "INFO");
+  // Only problems that can change the figures here: prices, rates and activities.
+  const issues = (health?.issues ?? []).filter(
+    (i) => i.severity !== "INFO" && TAX_HEALTH_CATEGORIES.includes(i.category),
+  );
   const missingFmv = summary.calculations.some(needsFmv2018);
   if (summary.warnings.length === 0 && issues.length === 0 && !missingFmv) return null;
   return (
