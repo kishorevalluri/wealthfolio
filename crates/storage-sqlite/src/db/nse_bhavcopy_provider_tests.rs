@@ -312,3 +312,85 @@ fn undo_restores_yahoo_prices_only_for_shares_that_still_exist() {
     assert!(quote_sources(&conn, "GONE").is_empty());
     assert_eq!(provider(&conn, "TCS"), None);
 }
+
+const FUNDS_TO_AMFI: &str =
+    include_str!("../../migrations/2026-12-26-000001_yahoo_fund_codes_to_amfi/up.sql");
+
+#[test]
+fn yahoo_fund_codes_moved_to_nse_go_to_amfi_with_their_yahoo_prices() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("funds.db");
+    DbAccess::plaintext(path.to_str().unwrap())
+        .run_migrations()
+        .unwrap();
+    let conn = Connection::open(path).unwrap();
+
+    // Before the NSE move: a fund on Yahoo's BSE fund code with an INF ISIN,
+    // a BSE share, and a fund whose provider the user picked.
+    insert_asset(
+        &conn,
+        "0P0000ABCD",
+        Some("XBOM"),
+        Some("INF000A01AB1"),
+        None,
+    );
+    insert_asset(&conn, "500325", Some("XBOM"), Some("INE002A01018"), None);
+    insert_asset(
+        &conn,
+        "0P0000WXYZ",
+        Some("XBOM"),
+        Some("INF000A01CD7"),
+        Some(r#"{"preferred_provider":"CUSTOM_SCRAPER"}"#),
+    );
+    insert_quote(&conn, "0P0000ABCD", "2026-12-01", "YAHOO", "55.5");
+    insert_quote(&conn, "500325", "2026-12-01", "YAHOO", "1500");
+    conn.execute(
+        "INSERT INTO quote_sync_state (asset_id, data_source, error_count, last_error)
+         VALUES ('0P0000ABCD', 'NSE_BHAVCOPY', 6, 'No data')",
+        [],
+    )
+    .unwrap();
+
+    conn.execute_batch(UP).unwrap();
+    assert_eq!(
+        provider(&conn, "0P0000ABCD").as_deref(),
+        Some("NSE_BHAVCOPY")
+    );
+    assert!(quote_sources(&conn, "0P0000ABCD").is_empty());
+
+    conn.execute_batch(FUNDS_TO_AMFI).unwrap();
+
+    assert_eq!(provider(&conn, "0P0000ABCD").as_deref(), Some("AMFI"));
+    assert_eq!(quote_sources(&conn, "0P0000ABCD"), vec!["YAHOO"]);
+    assert_eq!(data_source(&conn, "0P0000ABCD"), "");
+    let errors: i64 = conn
+        .query_row(
+            "SELECT error_count FROM quote_sync_state WHERE asset_id = '0P0000ABCD'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(errors, 0);
+    // Shares stay on NSE; a provider the user picked stays.
+    assert_eq!(provider(&conn, "500325").as_deref(), Some("NSE_BHAVCOPY"));
+    assert_eq!(
+        provider(&conn, "0P0000WXYZ").as_deref(),
+        Some("CUSTOM_SCRAPER")
+    );
+
+    // With AMFI turned off, a fund goes back to the default (Yahoo).
+    insert_asset(
+        &conn,
+        "0P0000EFGH",
+        Some("XBOM"),
+        Some("INF000A01EF3"),
+        Some(r#"{"preferred_provider":"NSE_BHAVCOPY"}"#),
+    );
+    conn.execute(
+        "UPDATE market_data_providers SET enabled = FALSE WHERE id = 'AMFI'",
+        [],
+    )
+    .unwrap();
+    conn.execute_batch(FUNDS_TO_AMFI).unwrap();
+    assert_eq!(provider(&conn, "0P0000EFGH"), None);
+}
