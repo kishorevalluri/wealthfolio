@@ -10463,7 +10463,11 @@ pub(crate) mod tests {
             draft.name.as_deref(),
             Some("Housing Development Finance Corporation Ltd")
         );
-        assert_eq!(draft.quote_mode, QuoteMode::Manual);
+        assert_eq!(draft.quote_mode, QuoteMode::Market);
+        assert_eq!(
+            draft.provider_config,
+            Some(serde_json::json!({ "preferred_provider": "NSE_BHAVCOPY" }))
+        );
         assert_eq!(draft.quote_ccy, "INR");
         assert_eq!(draft.instrument_type, Some(InstrumentType::Equity));
         assert_eq!(draft.instrument_exchange_mic, None);

@@ -258,6 +258,61 @@ impl RulesResolver {
         })
     }
 
+    /// Resolve an Indian share for the NSE bhavcopy provider as `SYMBOL|ISIN`.
+    ///
+    /// Only a share whose preferred provider is NSE_BHAVCOPY resolves, so NSE's
+    /// as-traded prices never land on top of another provider's adjusted
+    /// history.
+    /// - An NSE listing: its ticker is the NSE symbol, plus its ISIN if known.
+    /// - A BSE listing: only by ISIN, as a BSE ticker is not an NSE symbol.
+    /// - No exchange: an Indian share ISIN (`INE…`) is needed, as for a
+    ///   delisted share. Its ticker joins as the NSE symbol unless it is the
+    ///   ISIN itself.
+    fn resolve_nse_bhavcopy(&self, context: &QuoteContext) -> Option<ProviderInstrument> {
+        if context.preferred_provider.as_deref() != Some("NSE_BHAVCOPY") {
+            return None;
+        }
+        let InstrumentId::Equity { ticker, mic } = &context.instrument else {
+            return None;
+        };
+        let ticker = ticker.trim();
+        let isin = context
+            .identifiers
+            .isin
+            .as_deref()
+            .map(str::trim)
+            .filter(|isin| looks_like_isin(isin))
+            .or_else(|| looks_like_isin(ticker).then_some(ticker))
+            .map(str::to_ascii_uppercase);
+        let nse_symbol = |value: &str| {
+            !value.is_empty()
+                && !looks_like_isin(value)
+                && value
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'&' | b'-' | b'_'))
+        };
+        let mic = mic.as_deref().map(str::trim).filter(|m| !m.is_empty());
+        let (symbol, isin) = match mic.map(str::to_ascii_uppercase).as_deref() {
+            Some("XNSE") => (Some(ticker).filter(|t| nse_symbol(t)), isin),
+            Some("XBOM") => (None, Some(isin?)),
+            None => {
+                let isin = isin.filter(|isin| isin.starts_with("INE"))?;
+                (Some(ticker).filter(|t| nse_symbol(t)), Some(isin))
+            }
+            Some(_) => return None,
+        };
+        if symbol.is_none() && isin.is_none() {
+            return None;
+        }
+        Some(ProviderInstrument::EquitySymbol {
+            symbol: Arc::from(format!(
+                "{}|{}",
+                symbol.unwrap_or_default().to_ascii_uppercase(),
+                isin.unwrap_or_default()
+            )),
+        })
+    }
+
     /// Resolve an option instrument.
     /// Yahoo and Alpha Vantage accept OCC symbols as equity-like symbols.
     /// Alpha Vantage internally routes to the REALTIME_OPTIONS endpoint.
@@ -332,6 +387,26 @@ impl Resolver for RulesResolver {
                 instrument: ProviderInstrument::EquitySymbol { symbol },
                 source: ResolutionSource::Rules,
             }));
+        }
+
+        if provider.as_ref() == "NSE_BHAVCOPY" {
+            return self.resolve_nse_bhavcopy(context).map(|instrument| {
+                Ok(ResolvedInstrument {
+                    instrument,
+                    source: ResolutionSource::Rules,
+                })
+            });
+        }
+
+        // A share priced from NSE's files with no exchange is delisted: its old
+        // ticker on another provider would be a different, live security (the
+        // bare `HDFC` on Yahoo), so no other provider is asked.
+        if context.preferred_provider.as_deref() == Some("NSE_BHAVCOPY") {
+            if let InstrumentId::Equity { mic, .. } = &context.instrument {
+                if mic.as_deref().is_none_or(|m| m.trim().is_empty()) {
+                    return None;
+                }
+            }
         }
 
         if provider.as_ref() == "AMFI" {
@@ -953,6 +1028,81 @@ mod tests {
         assert_eq!(chosen("INF879O01027").as_deref(), Some("INF879O01027"));
         // Without an ISIN, a ticker from another provider identifies nothing.
         assert_eq!(chosen("0P0000YWL1"), None);
+    }
+
+    #[test]
+    fn test_nse_bhavcopy_resolves_indian_shares_as_symbol_and_isin() {
+        let resolver = RulesResolver::new();
+        let resolve = |context: &QuoteContext| {
+            resolver
+                .resolve(&"NSE_BHAVCOPY".into(), context)
+                .map(|resolved| resolved.unwrap().instrument.to_symbol_string())
+        };
+
+        let chosen = |mut context: QuoteContext| {
+            context.preferred_provider = Some("NSE_BHAVCOPY".into());
+            context
+        };
+        // Not chosen: never, so NSE doesn't add to another provider's history.
+        assert_eq!(
+            resolve(&make_equity_context("RELIANCE", Some("XNSE"))),
+            None
+        );
+
+        let mut nse = chosen(make_equity_context("RELIANCE", Some("XNSE")));
+        assert_eq!(resolve(&nse).as_deref(), Some("RELIANCE|"));
+        nse.identifiers.isin = Some("ine002a01018".into());
+        assert_eq!(resolve(&nse).as_deref(), Some("RELIANCE|INE002A01018"));
+
+        // A BSE code is not an NSE symbol: only the ISIN goes.
+        let mut bse = chosen(make_equity_context("500325", Some("XBOM")));
+        assert_eq!(resolve(&bse), None);
+        bse.identifiers.isin = Some("INE002A01018".into());
+        assert_eq!(resolve(&bse).as_deref(), Some("|INE002A01018"));
+
+        // Other exchanges never.
+        assert_eq!(
+            resolve(&chosen(make_equity_context("AAPL", Some("XNAS")))),
+            None
+        );
+        // A blank exchange is no exchange.
+        let mut blank = chosen(make_equity_context("HDFC", Some("")));
+        blank.identifiers.isin = Some("INE001A01036".into());
+        assert_eq!(resolve(&blank).as_deref(), Some("HDFC|INE001A01036"));
+    }
+
+    #[test]
+    fn test_nse_bhavcopy_prices_delisted_shares_only_when_chosen() {
+        let resolver = RulesResolver::new();
+        let resolve = |context: &QuoteContext| {
+            resolver
+                .resolve(&"NSE_BHAVCOPY".into(), context)
+                .map(|resolved| resolved.unwrap().instrument.to_symbol_string())
+        };
+        let mut delisted = make_equity_context("HDFC", None);
+        delisted.identifiers.isin = Some("INE001A01036".into());
+        assert_eq!(resolve(&delisted), None, "not chosen");
+
+        delisted.preferred_provider = Some("NSE_BHAVCOPY".into());
+        assert_eq!(resolve(&delisted).as_deref(), Some("HDFC|INE001A01036"));
+
+        // ISIN as the ticker; fund ISINs (AMFI's) and foreign ISINs never.
+        let mut by_isin = make_equity_context("INE043D01016", None);
+        by_isin.preferred_provider = Some("NSE_BHAVCOPY".into());
+        assert_eq!(resolve(&by_isin).as_deref(), Some("|INE043D01016"));
+        let mut fund = make_equity_context("INF879O01027", None);
+        fund.preferred_provider = Some("NSE_BHAVCOPY".into());
+        assert_eq!(resolve(&fund), None);
+        let mut no_isin = make_equity_context("HDFC", None);
+        no_isin.preferred_provider = Some("NSE_BHAVCOPY".into());
+        assert_eq!(resolve(&no_isin), None);
+
+        // Another provider would read the old ticker as a live share.
+        assert!(resolver.resolve(&"YAHOO".into(), &delisted).is_none());
+        // A listed share chosen for NSE still has Yahoo behind it.
+        let mut listed = make_equity_context("RELIANCE", Some("XNSE"));
+        listed.preferred_provider = Some("NSE_BHAVCOPY".into());
+        assert!(resolver.resolve(&"YAHOO".into(), &listed).is_some());
     }
 
     #[test]

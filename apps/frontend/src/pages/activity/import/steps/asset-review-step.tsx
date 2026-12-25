@@ -218,7 +218,7 @@ function AutoResolvedRow({
     ? getExchangeDisplayName(asset.instrumentExchangeMic)
     : undefined;
   const metaPills = [asset?.instrumentType, asset?.quoteCcy, exchangeDisplay].filter(Boolean);
-  // A delisted Indian share kept as a manual asset: the backend says why.
+  // A delisted Indian share (priced from NSE history): the backend says why.
   const isDelisted = item.resolutionSource === "delisted_manual";
   const delistedNote = isDelisted ? item.warnings?.symbol?.[0] : undefined;
 

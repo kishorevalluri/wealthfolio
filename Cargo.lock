@@ -9340,6 +9340,7 @@ dependencies = [
  "rust_decimal_macros",
  "serde",
  "serde_json",
+ "tempfile",
  "thiserror 2.0.21",
  "time",
  "tokio",
@@ -9347,6 +9348,7 @@ dependencies = [
  "urlencoding",
  "wealthfolio-http",
  "yahoo_finance_api",
+ "zip 9.4.0",
 ]
 
 [[package]]

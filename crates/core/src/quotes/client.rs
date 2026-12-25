@@ -41,8 +41,8 @@ use wealthfolio_market_data::{
     yahoo_exchange_to_mic, yahoo_suffix_to_mic, AlphaVantageProvider, AmfiProvider,
     AssetProfile as MarketAssetProfile, BoerseFrankfurtProvider, DividendEvent, ExchangeMap,
     FinnhubProvider, FixtureProvider, MarketDataAppProvider, MetalPriceApiProvider, MoexProvider,
-    OpenFigiProvider, ProviderId, ProviderRegistry, Quote as MarketQuote, QuoteContext,
-    QuoteIdentifiers, ResolverChain, SearchResult as MarketSearchResult, SplitEvent,
+    NseBhavcopyProvider, OpenFigiProvider, ProviderId, ProviderRegistry, Quote as MarketQuote,
+    QuoteContext, QuoteIdentifiers, ResolverChain, SearchResult as MarketSearchResult, SplitEvent,
     UsTreasuryCalcProvider, YahooProvider,
 };
 
@@ -247,6 +247,7 @@ impl MarketDataClient {
             | DATA_SOURCE_FINNHUB
             | DATA_SOURCE_OPENFIGI
             | DATA_SOURCE_AMFI
+            | DATA_SOURCE_NSE_BHAVCOPY
             | DATA_SOURCE_CUSTOM_SCRAPER => {
                 warn!(
                     "Provider {} is disabled because WEALTHFOLIO_E2E=1; add fixture support before using it in e2e",
@@ -330,6 +331,10 @@ impl MarketDataClient {
             DATA_SOURCE_AMFI => {
                 // Indian mutual fund NAVs from AMFI (no API key)
                 Ok(Some(Arc::new(AmfiProvider::new())))
+            }
+            DATA_SOURCE_NSE_BHAVCOPY => {
+                // End-of-day Indian share prices from NSE's daily files (no API key)
+                Ok(Some(Arc::new(NseBhavcopyProvider::new())))
             }
             DATA_SOURCE_MOEX => {
                 // Moscow Exchange shares, DRs and ETFs via the public ISS API (no API key)

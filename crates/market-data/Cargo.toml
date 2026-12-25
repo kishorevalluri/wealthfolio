@@ -20,10 +20,12 @@ tracing = "0.1"
 urlencoding = "2"
 yahoo_finance_api = "5.0.0"
 lazy_static = "1.4"
+zip = "9.2.1"
 
 [dev-dependencies]
 rust_decimal_macros = "1"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util"] }
+tempfile = "3"
 
 [lints]
 workspace = true
