@@ -288,7 +288,9 @@ fn held_before_with(
         while let Some((_, change)) = changes.next_if(|(d, _)| *d <= day(activity)) {
             held = apply_pending(held, *change);
         }
-        held = holding_after(held, activity);
+        // A sale of more than is recorded (history before the first
+        // statement) can't leave less than nothing for later purchases.
+        held = holding_after(held, activity).max(Decimal::ZERO);
     }
     for (_, change) in changes {
         held = apply_pending(held, *change);
