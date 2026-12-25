@@ -110,6 +110,12 @@ describe("CSV column auto-mapping", () => {
     ).toEqual({ symbol: "symbol", unitPrice: "unitPrice", amount: "amount" });
   });
 
+  it("maps a trade list's side column to the activity type", () => {
+    expect(initializeColumnMapping(["Date", "Side", "Symbol"]).activityType).toBe("Side");
+    expect(initializeColumnMapping(["Date", "Buy/Sell", "Symbol"]).activityType).toBe("Buy/Sell");
+    expect(initializeColumnMapping(["Date", "B/S", "Symbol"]).activityType).toBe("B/S");
+  });
+
   it("continues matching exact, word-boundary, and substring aliases without canonical columns", () => {
     expect(
       initializeColumnMapping([

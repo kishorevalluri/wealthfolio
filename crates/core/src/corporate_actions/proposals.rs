@@ -84,6 +84,15 @@ pub fn parse_subject(subject: &str) -> ActionKind {
         };
     }
     if lower.contains("bonus") {
+        // A bonus of preference shares or debentures (often under a scheme of
+        // arrangement) adds a different security and leaves the equity
+        // shares as they are, so there is nothing to record for them.
+        let other_security = ["preference", "crps", "debenture", "ncd", "redeemable"]
+            .iter()
+            .any(|w| lower.contains(w));
+        if other_security {
+            return ActionKind::Ignored;
+        }
         if let Some(caps) = BONUS.captures(subject) {
             let new = Decimal::from_str(&caps[1]).ok();
             let held = Decimal::from_str(&caps[2]).ok();
@@ -216,13 +225,14 @@ fn subtype(activity: &Activity) -> &str {
 /// Quantity held at the end of `before` (exclusive) from the activities of
 /// one account and asset, in date order.
 fn held_before(activities: &[&Activity], before: NaiveDate) -> Decimal {
-    activities
-        .iter()
-        .filter(|a| day(a) < before)
-        .fold(Decimal::ZERO, |held, activity| {
-            holding_after(held, activity)
-        })
-        .max(Decimal::ZERO)
+    held_before_with(activities, &[], before)
+}
+
+/// A bonus or split proposed earlier in the same check, not yet recorded.
+#[derive(Debug, Clone, Copy)]
+enum PendingChange {
+    Bonus(Decimal),
+    Split(Decimal),
 }
 
 /// The quantity after one activity.
@@ -245,6 +255,45 @@ fn holding_after(mut held: Decimal, activity: &Activity) -> Decimal {
             }
         }
         _ => {}
+    }
+    held
+}
+
+fn apply_pending(held: Decimal, change: PendingChange) -> Decimal {
+    match change {
+        PendingChange::Bonus(shares) => held + shares,
+        PendingChange::Split(ratio) => held * ratio,
+    }
+}
+
+/// Like `held_before`, counting bonuses and splits proposed for earlier
+/// ex-dates as if recorded: a split after an unrecorded bonus applies to the
+/// bonus shares too. A change takes effect at the start of its ex-date.
+fn held_before_with(
+    activities: &[&Activity],
+    pending: &[(NaiveDate, PendingChange)],
+    before: NaiveDate,
+) -> Decimal {
+    let mut changes = pending.iter().filter(|(d, _)| *d < before).peekable();
+    let mut held = Decimal::ZERO;
+    let mut current_day = None;
+    for activity in activities.iter().filter(|a| day(a) < before) {
+        if current_day != Some(day(activity)) {
+            // A sale of more than is recorded (history before the first
+            // statement) can't leave less than nothing for later purchases.
+            // Checked at the end of each day: a day's trades may be listed
+            // sale first.
+            held = held.max(Decimal::ZERO);
+            current_day = Some(day(activity));
+        }
+        while let Some((_, change)) = changes.next_if(|(d, _)| *d <= day(activity)) {
+            held = apply_pending(held, *change);
+        }
+        held = holding_after(held, activity);
+    }
+    held = held.max(Decimal::ZERO);
+    for (_, change) in changes {
+        held = apply_pending(held, *change);
     }
     held
 }
@@ -462,10 +511,13 @@ pub fn propose_corporate_actions(
             let Some(announced) = actions.get(&symbol) else {
                 continue;
             };
-            for action in announced
+            let mut announced: Vec<&ExchangeAction> = announced
                 .iter()
                 .filter(|a| a.ex_date <= today && announced_for(asset, a))
-            {
+                .collect();
+            announced.sort_by_key(|a| a.ex_date);
+            let mut pending: Vec<(NaiveDate, PendingChange)> = Vec::new();
+            for action in announced {
                 let kind = parse_subject(&action.subject);
                 if kind == ActionKind::Ignored {
                     continue;
@@ -475,7 +527,7 @@ pub fn propose_corporate_actions(
                 {
                     continue;
                 }
-                let held = held_before(list, action.ex_date);
+                let held = held_before_with(list, &pending, action.ex_date);
                 if held <= Decimal::ZERO {
                     continue;
                 }
@@ -500,9 +552,13 @@ pub fn propose_corporate_actions(
                         if shares <= Decimal::ZERO {
                             continue;
                         }
+                        pending.push((action.ex_date, PendingChange::Bonus(shares)));
                         (ProposalKind::Bonus, Some(shares), None)
                     }
-                    ActionKind::Split { ratio } => (ProposalKind::Split, None, Some(ratio)),
+                    ActionKind::Split { ratio } => {
+                        pending.push((action.ex_date, PendingChange::Split(ratio)));
+                        (ProposalKind::Split, None, Some(ratio))
+                    }
                     ActionKind::Dividend { per_share } => {
                         dividend = Some((per_share, (held * per_share).round_dp(2)));
                         (ProposalKind::Dividend, None, None)

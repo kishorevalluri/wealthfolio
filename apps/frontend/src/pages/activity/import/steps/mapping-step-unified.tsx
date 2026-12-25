@@ -305,6 +305,18 @@ export function MappingStepUnified() {
     );
   }, [distinctAccountIds, localMapping.accountMappings, validAccountIds]);
 
+  // A statement lists each folio or demat account apart; one click puts every
+  // one not yet linked in the account chosen in Upload.
+  const assignUnlinkedToSelectedAccount = useCallback(() => {
+    if (!accountId || invalidAccounts.length === 0) return;
+    updateMapping({
+      accountMappings: {
+        ...localMapping.accountMappings,
+        ...Object.fromEntries(invalidAccounts.map((account) => [account, accountId])),
+      },
+    });
+  }, [accountId, invalidAccounts, localMapping.accountMappings, updateMapping]);
+
   const missingAccountRowsCount = useMemo(() => {
     if (
       !localMapping.fieldMappings[ImportFormat.ACCOUNT] ||
@@ -356,7 +368,10 @@ export function MappingStepUnified() {
         activityTypeMap.set(normalizedCsvType, { row, count: 1 });
       } else {
         const current = activityTypeMap.get(normalizedCsvType)!;
-        activityTypeMap.set(normalizedCsvType, { ...current, count: current.count + 1 });
+        activityTypeMap.set(normalizedCsvType, {
+          ...current,
+          count: current.count + 1,
+        });
       }
     });
 
@@ -409,7 +424,9 @@ export function MappingStepUnified() {
     }
 
     if (missingAccountRowsCount > 0) {
-      return t("activity:import.mapping.missingAccountRows", { count: missingAccountRowsCount });
+      return t("activity:import.mapping.missingAccountRows", {
+        count: missingAccountRowsCount,
+      });
     }
 
     if (localMapping.fieldMappings[ImportFormat.ACCOUNT] && localMapping.accountMappings?.[""]) {
@@ -607,16 +624,22 @@ export function MappingStepUnified() {
         const value = getMappedValue(row, field)?.trim();
         if (value) counts.set(value, (counts.get(value) ?? 0) + 1);
       });
-      return Array.from(counts, ([value, count]) => ({ label: value, value, count })).sort((a, b) =>
-        a.label.localeCompare(b.label),
-      );
+      return Array.from(counts, ([value, count]) => ({
+        label: value,
+        value,
+        count,
+      })).sort((a, b) => a.label.localeCompare(b.label));
     };
     return {
       types: valueOptions(ImportFormat.ACTIVITY_TYPE),
       symbols: valueOptions(ImportFormat.SYMBOL),
       accounts: valueOptions(ImportFormat.ACCOUNT),
       statuses: [
-        { label: t("activity:import.review.statusSkipped"), value: "skipped", count: skippedCount },
+        {
+          label: t("activity:import.review.statusSkipped"),
+          value: "skipped",
+          count: skippedCount,
+        },
         {
           label: t("activity:import.mapping.statusIncluded"),
           value: "included",
@@ -715,7 +738,9 @@ export function MappingStepUnified() {
         name: savedTemplate.name,
         parseConfig: savedTemplate.parseConfig,
       });
-      void queryClient.invalidateQueries({ queryKey: [QueryKeys.IMPORT_TEMPLATES] });
+      void queryClient.invalidateQueries({
+        queryKey: [QueryKeys.IMPORT_TEMPLATES],
+      });
     },
     onError: (error) => {
       setTemplateError(
@@ -730,7 +755,9 @@ export function MappingStepUnified() {
       setTemplateError(null);
       dispatch(setSelectedTemplate(null, null));
       setTemplateName(localMapping.name ?? "");
-      void queryClient.invalidateQueries({ queryKey: [QueryKeys.IMPORT_TEMPLATES] });
+      void queryClient.invalidateQueries({
+        queryKey: [QueryKeys.IMPORT_TEMPLATES],
+      });
     },
     onError: (error) => {
       setTemplateError(
@@ -762,7 +789,10 @@ export function MappingStepUnified() {
         let nextParseConfig: typeof state.parseConfig = isDefaultTemplate
           ? baselineParseConfig
           : template.parseConfig
-            ? ({ ...state.parseConfig, ...template.parseConfig } as typeof state.parseConfig)
+            ? ({
+                ...state.parseConfig,
+                ...template.parseConfig,
+              } as typeof state.parseConfig)
             : state.parseConfig;
 
         dispatch(setParseConfig(nextParseConfig));
@@ -894,7 +924,9 @@ export function MappingStepUnified() {
       // A native dialog draws its own text: no bidi isolation marks.
       !window.confirm(
         stripBidiControls(
-          t("activity:import.template.deleteConfirm", { name: templateName || localMapping.name }),
+          t("activity:import.template.deleteConfirm", {
+            name: templateName || localMapping.name,
+          }),
         ),
       )
     ) {
@@ -1047,6 +1079,30 @@ export function MappingStepUnified() {
           rightIcon={accountsReady ? Icons.CheckCircle : Icons.AlertCircle}
         />
       </div>
+
+      {selectedAccount && invalidAccounts.length > 0 && (
+        <ImportAlert
+          variant="warning"
+          size="sm"
+          title={t("activity:import.mapping.accountsUnlinkedTitle")}
+          description={t("activity:import.mapping.accountsUnlinkedDescription", {
+            name: selectedAccount.name,
+          })}
+          className="shrink-0"
+        >
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            className="mt-2"
+            onClick={assignUnlinkedToSelectedAccount}
+          >
+            {t("activity:import.mapping.assignAllToSelected", {
+              name: selectedAccount.name,
+            })}
+          </Button>
+        </ImportAlert>
+      )}
 
       {!accountsReady &&
         (missingAccountRowsCount > 0 || !localMapping.fieldMappings[ImportFormat.ACCOUNT]) && (

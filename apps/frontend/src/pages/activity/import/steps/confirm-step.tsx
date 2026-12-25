@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { motion } from "motion/react";
 import { Button } from "@wealthfolio/ui/components/ui/button";
+import { Switch } from "@wealthfolio/ui/components/ui/switch";
 import { Icons, type Icon } from "@wealthfolio/ui/components/ui/icons";
 import { ProgressIndicator } from "@wealthfolio/ui/components/ui/progress-indicator";
 import {
@@ -20,8 +21,10 @@ import { ImportAlert } from "../components/import-alert";
 import { createAsset, recordGmailImport } from "@/adapters";
 import { draftToActivityImport } from "../utils/draft-utils";
 import { buildNewAssetFromDraft } from "../utils/asset-review-utils";
+import { buildFundingActivities, shouldOfferFunding } from "../utils/funding-activities";
 import type { ActivityType } from "@/lib/constants";
 import { Spinner } from "@wealthfolio/ui";
+import { useSettingsContext } from "@/lib/settings-provider";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Types
@@ -43,6 +46,15 @@ interface ActivityTypeDisplayConfig {
   labelKey: string;
   icon: Icon;
   color: string;
+}
+
+/** Rows the backend will write: duplicates only when marked "import anyway". */
+function willBeImported(draft: DraftActivity): boolean {
+  return (
+    draft.status === "valid" ||
+    draft.status === "warning" ||
+    (draft.status === "duplicate" && !!draft.forceImport)
+  );
 }
 
 function hasDuplicateWarning(draft: DraftActivity): boolean {
@@ -221,6 +233,7 @@ function translateSkipReason(t: TFunction, reason: string): string {
 export function ConfirmStep() {
   const { state, dispatch } = useImportContext();
   const { t } = useTranslation();
+  const { settings } = useSettingsContext();
   const [importError, setImportError] = useState<string | null>(null);
   const [isPreparingAssets, setIsPreparingAssets] = useState(false);
 
@@ -235,6 +248,26 @@ export function ConfirmStep() {
         const errored = result.activities.filter(
           (a) => !a.isValid || (a.errors && Object.keys(a.errors).length > 0),
         );
+        // The added money in/out rows match no draft, so the review grid
+        // can't show their errors: say so here instead.
+        const fundingLines = new Set(fundingToAdd.map((a) => a.lineNumber));
+        const draftLines = new Set(state.draftActivities.map((d) => d.rowIndex + 1));
+        const fundingErrors = errored.filter(
+          (a) =>
+            a.lineNumber !== undefined &&
+            fundingLines.has(a.lineNumber) &&
+            !draftLines.has(a.lineNumber),
+        );
+        const fundingMessage =
+          fundingErrors.length > 0
+            ? t("activity:import.confirm.fundingFailed", {
+                reason: fundingErrors
+                  .flatMap((a) => Object.values(a.errors ?? {}).flat())
+                  .filter(Boolean)
+                  .slice(0, 3)
+                  .join("; "),
+              })
+            : null;
         if (errored.length > 0) {
           const errorMap = new Map(errored.map((a) => [a.lineNumber, a]));
           const updatedDrafts = state.draftActivities.map((draft) => {
@@ -250,7 +283,16 @@ export function ConfirmStep() {
               status: "error" as DraftActivityStatus,
             };
           });
-          dispatch({ type: "SET_VALIDATED_DRAFT_ACTIVITIES", payload: updatedDrafts });
+          dispatch({
+            type: "SET_VALIDATED_DRAFT_ACTIVITIES",
+            payload: updatedDrafts,
+          });
+          // The review grid can't show the added rows' errors: stay here and
+          // say so; Back shows the file rows' errors.
+          if (fundingMessage) {
+            setImportError(fundingMessage);
+            return;
+          }
           dispatch(setStep("review"));
           return;
         }
@@ -267,7 +309,7 @@ export function ConfirmStep() {
         setImportResult({
           success: result.summary.success,
           stats: {
-            total: summary.total,
+            total: summary.total + fundingToAdd.length,
             imported: result.summary.imported,
             skipped: result.summary.skipped + frontendSkipped,
             duplicates: result.summary.duplicates ?? 0,
@@ -289,6 +331,29 @@ export function ConfirmStep() {
   const summary = useMemo(() => computeSummary(state.draftActivities), [state.draftActivities]);
 
   const skippedTotal = summary.skipped + summary.errors;
+
+  // Statements and contract notes have trades but no deposits. Offer to add
+  // the money in and out, so the account's cash doesn't go below zero.
+  const fundingLabels = useMemo(
+    () => ({
+      deposit: t("activity:import.confirm.fundingDepositComment"),
+      withdrawal: t("activity:import.confirm.fundingWithdrawalComment"),
+    }),
+    [t],
+  );
+  const funding = useMemo(() => {
+    const rows = state.draftActivities.filter(willBeImported).map(draftToActivityImport);
+    if (!shouldOfferFunding(rows)) return null;
+    const lastLine = state.draftActivities.reduce((max, d) => Math.max(max, d.rowIndex + 1), 0);
+    const added = buildFundingActivities(rows, fundingLabels, lastLine, settings?.timezone);
+    return {
+      activities: added,
+      deposits: added.filter((a) => a.activityType === "DEPOSIT").length,
+      withdrawals: added.filter((a) => a.activityType === "WITHDRAWAL").length,
+    };
+  }, [state.draftActivities, fundingLabels, settings?.timezone]);
+  const [addFunding, setAddFunding] = useState(true);
+  const fundingToAdd = funding && addFunding ? funding.activities : [];
 
   const persistCreatedAssets = (assetIdByKey: Record<string, string>) => {
     const createdKeys = Object.keys(assetIdByKey);
@@ -393,7 +458,9 @@ export function ConfirmStep() {
         }),
       );
 
-      confirmImportMutation.mutate({ activities: activitiesToImport });
+      confirmImportMutation.mutate({
+        activities: [...activitiesToImport, ...fundingToAdd],
+      });
     } catch (error) {
       persistCreatedAssets(createdAssetIdsByKey);
       setImportError(
@@ -438,7 +505,9 @@ export function ConfirmStep() {
       ) : summary.warnings > 0 ? (
         <ImportAlert
           variant="warning"
-          title={t("activity:import.confirm.readyTitle", { count: summary.toImport })}
+          title={t("activity:import.confirm.readyTitle", {
+            count: summary.toImport,
+          })}
           description={t("activity:import.confirm.warningsDescription", {
             count: summary.warnings,
           })}
@@ -446,7 +515,9 @@ export function ConfirmStep() {
       ) : summary.forcedDuplicates > 0 ? (
         <ImportAlert
           variant="warning"
-          title={t("activity:import.confirm.readyTitle", { count: summary.toImport })}
+          title={t("activity:import.confirm.readyTitle", {
+            count: summary.toImport,
+          })}
           description={t("activity:import.confirm.forcedDuplicatesDescription", {
             count: summary.forcedDuplicates,
           })}
@@ -556,6 +627,32 @@ export function ConfirmStep() {
         )}
       </div>
 
+      {funding && funding.activities.length > 0 && (
+        <div className="bg-muted/50 flex items-start gap-4 rounded-xl p-4">
+          <Switch
+            id="import-add-funding"
+            checked={addFunding}
+            onCheckedChange={setAddFunding}
+            disabled={isProcessing}
+            className="mt-0.5"
+          />
+          <label htmlFor="import-add-funding" className="cursor-pointer space-y-1">
+            <span className="block text-sm font-medium">
+              {t("activity:import.confirm.fundingTitle")}
+            </span>
+            <span className="text-muted-foreground block text-sm">
+              {t("activity:import.confirm.fundingDescription")}
+            </span>
+            <span className="text-muted-foreground block text-sm">
+              {t("activity:import.confirm.fundingCounts", {
+                deposits: funding.deposits,
+                withdrawals: funding.withdrawals,
+              })}
+            </span>
+          </label>
+        </div>
+      )}
+
       {/* Progress indicator dialog */}
       <ProgressIndicator
         title={t("activity:import.confirm.progressTitle")}
@@ -588,7 +685,9 @@ export function ConfirmStep() {
             ) : (
               <>
                 <Icons.Import className="me-2 h-4 w-4" />
-                {t("activity:import.confirm.importActivities", { count: summary.toImport })}
+                {t("activity:import.confirm.importActivities", {
+                  count: summary.toImport + fundingToAdd.length,
+                })}
               </>
             )}
           </Button>

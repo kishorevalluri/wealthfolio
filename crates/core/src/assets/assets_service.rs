@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use crate::events::{DomainEvent, DomainEventSink, NoOpDomainEventSink};
 use crate::fx::normalize_amount;
+use crate::quotes::constants::DATA_SOURCE_AMFI;
 use crate::quotes::{QuoteServiceTrait, SymbolSearchResult};
 use crate::taxonomies::TaxonomyServiceTrait;
 use crate::utils::isin::looks_like_isin;
@@ -432,6 +433,9 @@ struct ImportProviderSelectionConstraints<'a> {
     /// The row carries an Indian ISIN: only an INR listing can be it, and of
     /// an NSE and a BSE listing, take NSE.
     indian_isin: bool,
+    /// The row is an Indian mutual fund (`INF` ISIN) with no exchange: a fund
+    /// held with the fund house, which AMFI prices.
+    unlisted_indian_fund: bool,
 }
 
 /// Service for managing assets
@@ -537,6 +541,15 @@ impl AssetService {
         // AMFI publishes the NAVs of these funds; Yahoo has none for them.
         if Self::is_unlisted_indian_fund(instrument_type, instrument_symbol, isin, exchange_mic) {
             return Some(serde_json::json!({ "preferred_provider": "AMFI" }));
+        }
+
+        // A fund Yahoo lists under a BSE fund code is still a mutual fund: NSE's
+        // share prices have none, AMFI has its NAV.
+        if instrument_symbol.is_some_and(Self::is_yahoo_fund_code) {
+            let fund_isin = isin
+                .map(|isin| isin.trim().to_uppercase())
+                .is_some_and(|isin| looks_like_isin(&isin) && isin.starts_with("INF"));
+            return fund_isin.then(|| serde_json::json!({ "preferred_provider": "AMFI" }));
         }
 
         // Indian shares and ETFs are priced from NSE's daily files: NSE and BSE
@@ -1077,12 +1090,47 @@ impl AssetService {
         }
     }
 
+    /// A Yahoo result for an Indian mutual fund: a Morningstar code (`0P…`)
+    /// on BSE's fund platform, not a share or ETF trading on the exchange.
+    fn is_yahoo_fund_listing(result: &SymbolSearchResult) -> bool {
+        result.quote_type.eq_ignore_ascii_case("MUTUALFUND") && !Self::is_amfi_result(result)
+    }
+
+    fn is_amfi_result(result: &SymbolSearchResult) -> bool {
+        [result.provider_id.as_deref(), result.data_source.as_deref()]
+            .into_iter()
+            .flatten()
+            .any(|provider| provider.eq_ignore_ascii_case(DATA_SOURCE_AMFI))
+    }
+
+    /// Yahoo's code for an Indian mutual fund (`0P` and eight characters,
+    /// with or without `.BO`): a Morningstar id, not an exchange ticker.
+    fn is_yahoo_fund_code(symbol: &str) -> bool {
+        let code = symbol
+            .trim()
+            .trim_end_matches(".BO")
+            .trim_end_matches(".bo");
+        code.len() == 10
+            && code.get(..2).is_some_and(|p| p.eq_ignore_ascii_case("0P"))
+            && code.bytes().all(|b| b.is_ascii_alphanumeric())
+    }
+
     fn select_provider_result_for_import(
         results: Vec<SymbolSearchResult>,
         constraints: &ImportProviderSelectionConstraints<'_>,
     ) -> Option<SymbolSearchResult> {
+        // A fund held with the fund house is priced from AMFI, which publishes
+        // every scheme's NAV. Yahoo's BSE fund codes lack prices for some
+        // schemes, and as "listed" securities they were sent to NSE's share
+        // prices, which have no funds at all.
+        let prefer_amfi = constraints.unlisted_indian_fund
+            && results.iter().any(|result| {
+                Self::is_amfi_result(result)
+                    && Self::provider_result_matches_import_constraints(result, constraints)
+            });
         results
             .into_iter()
+            .filter(|result| !(prefer_amfi && Self::is_yahoo_fund_listing(result)))
             .filter(|result| Self::provider_result_matches_import_constraints(result, constraints))
             .max_by(|a, b| {
                 Self::provider_result_import_rank(a, constraints)
@@ -1972,6 +2020,11 @@ impl AssetServiceTrait for AssetService {
                     && has_unrecognized_dotted_suffix(&resolution_symbol),
                 indian_isin: Self::indian_isin(input.isin.as_deref()).is_some()
                     || Self::indian_isin(Some(&resolution_symbol)).is_some(),
+                unlisted_indian_fund: exchange_mic.is_none()
+                    && [input.isin.as_deref(), Some(resolution_symbol.as_str())]
+                        .into_iter()
+                        .filter_map(|id| Self::indian_isin(id))
+                        .any(|isin| isin.starts_with("INF")),
             };
             let mut provider_result = None;
             let search_symbols = Self::with_isin_search(
@@ -5348,9 +5401,10 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_resolve_import_asset_inputs_prefers_listed_fund_to_amfi_scheme() {
-        // With AMFI enabled, an ISIN search lists Yahoo's BSE fund and AMFI's
-        // scheme. The listed fund keeps winning, as before AMFI searched.
+    async fn test_resolve_import_asset_inputs_prefers_amfi_scheme_to_yahoo_fund_code() {
+        // An ISIN search lists Yahoo's BSE fund code and AMFI's scheme. A fund
+        // held with the fund house is AMFI's: Yahoo's code went to NSE's share
+        // prices, which have no funds.
         let mut listed = yahoo_search_result(
             "0P0000YWL1.BO",
             "0P0000YWL1",
@@ -5381,10 +5435,105 @@ mod tests {
                 .pop()
                 .unwrap();
 
-            assert_eq!(output.provider_id.as_deref(), Some("YAHOO"));
-            assert_eq!(output.provider_symbol.as_deref(), Some("0P0000YWL1.BO"));
-            assert_eq!(output.exchange_mic.as_deref(), Some("XBOM"));
+            assert_eq!(output.provider_id.as_deref(), Some("AMFI"));
+            assert_eq!(output.provider_symbol.as_deref(), Some("122639"));
+            assert_eq!(output.exchange_mic, None);
+            assert_eq!(
+                output
+                    .provider_config
+                    .as_ref()
+                    .and_then(|c| c.get("preferred_provider"))
+                    .and_then(|p| p.as_str()),
+                Some("AMFI")
+            );
         }
+    }
+
+    #[tokio::test]
+    async fn test_resolve_import_keeps_an_etf_listing_and_a_named_exchange() {
+        // An ETF trades on the exchange: AMFI's NAV doesn't replace its price.
+        let mut etf = yahoo_search_result(
+            "NIFTYBEES.NS",
+            "NIFTYBEES",
+            "XNSE",
+            "Nippon India ETF Nifty 50 BeES",
+            "INR",
+            "NIFTYBEES.NS",
+        );
+        etf.quote_type = "ETF".to_string();
+        let scheme = amfi_search_result("140084", "Nippon India ETF Nifty 50 BeES");
+        let service = test_asset_service(
+            Vec::new(),
+            TestQuoteService::default()
+                .with_result("INF000Z01ET5", vec![scheme.clone(), etf.clone()]),
+        );
+        let output = service
+            .resolve_import_asset_inputs(vec![import_input("INF000Z01ET5", "INR")])
+            .await
+            .unwrap()
+            .pop()
+            .unwrap();
+        assert_eq!(output.provider_symbol.as_deref(), Some("NIFTYBEES.NS"));
+        assert_eq!(output.exchange_mic.as_deref(), Some("XNSE"));
+
+        // A row that names BSE keeps Yahoo's BSE fund code: the user chose it.
+        let mut listed = yahoo_search_result(
+            "0P0000YWL1.BO",
+            "0P0000YWL1",
+            "XBOM",
+            "Parag Parikh Flexi Cap Dir Gr",
+            "INR",
+            "0P0000YWL1.BO",
+        );
+        listed.quote_type = "MUTUALFUND".to_string();
+        let service = test_asset_service(
+            Vec::new(),
+            TestQuoteService::default().with_result(
+                "INF879O01027",
+                vec![amfi_search_result("122639", "Parag Parikh"), listed],
+            ),
+        );
+        let output = service
+            .resolve_import_asset_inputs(vec![AssetResolutionInput {
+                exchange_mic: Some("XBOM".to_string()),
+                ..import_input("INF879O01027", "INR")
+            }])
+            .await
+            .unwrap()
+            .pop()
+            .unwrap();
+        assert_eq!(output.provider_symbol.as_deref(), Some("0P0000YWL1.BO"));
+    }
+
+    #[test]
+    fn test_yahoo_fund_codes_are_priced_by_amfi_not_nse() {
+        let equity = Some(&InstrumentType::Equity);
+        let amfi = Some(serde_json::json!({ "preferred_provider": "AMFI" }));
+        for symbol in ["0P0000YWL1", "0P0000YWL1.BO"] {
+            assert_eq!(
+                AssetService::inferred_provider_config(
+                    QuoteMode::Market,
+                    equity,
+                    Some(symbol),
+                    Some("INF879O01027"),
+                    Some("XBOM"),
+                ),
+                amfi,
+                "{symbol}"
+            );
+        }
+        // Without a fund ISIN, a fund code isn't guessed at.
+        assert!(AssetService::inferred_provider_config(
+            QuoteMode::Market,
+            equity,
+            Some("0P0000YWL1"),
+            None,
+            Some("XBOM"),
+        )
+        .is_none());
+        // Shares named like codes are not fund codes.
+        assert!(!AssetService::is_yahoo_fund_code("0PX"));
+        assert!(!AssetService::is_yahoo_fund_code("RELIANCE"));
     }
 
     #[tokio::test]
@@ -6440,7 +6589,7 @@ mod tests {
         assert_eq!(
             infer(
                 equity,
-                Some("INF204KB14I2"),
+                Some("INF000Z01ET5"),
                 None,
                 Some("XBOM"),
                 QuoteMode::Market
@@ -6451,7 +6600,7 @@ mod tests {
             infer(
                 equity,
                 Some("NIFTYBEES"),
-                Some("INF204KB14I2"),
+                Some("INF000Z01ET5"),
                 Some("XNSE"),
                 QuoteMode::Market
             ),

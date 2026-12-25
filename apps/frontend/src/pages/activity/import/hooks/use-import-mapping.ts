@@ -75,6 +75,11 @@ const COLUMN_ALIASES: Record<string, string[]> = {
     "trans description",
     "transdescription",
     "particulars",
+    // Broker trade lists name the column after the trade's side.
+    "side",
+    "buy/sell",
+    "buy sell",
+    "b/s",
   ],
   [ImportFormat.SYMBOL]: [
     "symbol",

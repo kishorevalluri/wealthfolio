@@ -57,6 +57,11 @@ impl AssetResolutionInput {
                     || parse_symbol_with_exchange_suffix(&self.source_symbol)
                         .1
                         .is_some()
+                    // An Indian fund held with the fund house has no exchange:
+                    // AMFI, which the review placed it with, finds it by ISIN.
+                    || self.provider_id.as_deref().is_some_and(|provider| {
+                        provider.eq_ignore_ascii_case(crate::quotes::constants::DATA_SOURCE_AMFI)
+                    })
             }
             InstrumentType::Crypto
             | InstrumentType::Fx

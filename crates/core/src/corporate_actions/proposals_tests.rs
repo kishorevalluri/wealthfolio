@@ -649,3 +649,116 @@ fn bse_only_tickers_are_told_apart_from_nse_symbols() {
         HashSet::from(["ONLYB".to_string()])
     );
 }
+
+#[test]
+fn later_actions_count_the_shares_from_earlier_unrecorded_ones() {
+    let accounts = vec![account("z")];
+    let assets = vec![asset("chn", "CHN")];
+    let activities = vec![
+        act("z", "chn", "BUY", "2019-03-11", "13", "410"),
+        // Bought after the split: already in post-split shares.
+        act("z", "chn", "BUY", "2021-02-03", "4", "95"),
+    ];
+    let actions = HashMap::from([(
+        "CHN".to_string(),
+        // NSE lists newest first.
+        vec![
+            action("CHN", "Final Dividend - Rs 3", "2022-07-14"),
+            action("CHN", "Bonus 1:1", "2021-08-19"),
+            action(
+                "CHN",
+                "Face Value Split (Sub-Division) - From Rs 10/- Per Share To Rs 2/- Per Share",
+                "2020-11-05",
+            ),
+        ],
+    )]);
+    let (proposals, _) = propose_corporate_actions(
+        &accounts,
+        &assets,
+        &activities,
+        &actions,
+        d("2026-11-23"),
+        Some(d("2022-04-01")),
+    );
+    assert_eq!(proposals.len(), 3, "{proposals:#?}");
+    // 13 shares split 5 for 1.
+    assert_eq!(proposals[0].kind, ProposalKind::Split);
+    assert_eq!(proposals[0].held_quantity, dec!(13));
+    // 65 from the split plus 4 bought after it.
+    assert_eq!(proposals[1].kind, ProposalKind::Bonus);
+    assert_eq!(proposals[1].held_quantity, dec!(69));
+    assert_eq!(proposals[1].bonus_quantity, Some(dec!(69)));
+    // The bonus shares earn the dividend too.
+    assert_eq!(proposals[2].kind, ProposalKind::Dividend);
+    assert_eq!(proposals[2].held_quantity, dec!(138));
+    assert_eq!(proposals[2].dividend_amount, Some(dec!(414)));
+}
+
+#[test]
+fn a_sale_from_before_the_first_statement_does_not_hide_later_shares() {
+    let accounts = vec![account("z")];
+    let assets = vec![asset("old", "OLDH")];
+    let activities = vec![
+        // Bought before the history starts: the sale has no recorded buy.
+        act("z", "old", "SELL", "2018-05-09", "6", "910"),
+        act("z", "old", "BUY", "2024-08-21", "7", "1330"),
+    ];
+    let actions = HashMap::from([(
+        "OLDH".to_string(),
+        vec![action("OLDH", "Bonus 3:1", "2025-03-17")],
+    )]);
+    let (proposals, _) = propose_corporate_actions(
+        &accounts,
+        &assets,
+        &activities,
+        &actions,
+        d("2026-11-23"),
+        None,
+    );
+    assert_eq!(proposals.len(), 1, "{proposals:#?}");
+    assert_eq!(proposals[0].held_quantity, dec!(7));
+    assert_eq!(proposals[0].bonus_quantity, Some(dec!(21)));
+}
+
+#[test]
+fn a_same_day_sale_listed_before_its_purchase_leaves_nothing_held() {
+    let accounts = vec![account("z")];
+    let assets = vec![asset("day", "DAYT")];
+    let activities = vec![
+        // An intraday round trip with no times: the sale sorts first.
+        act("z", "day", "SELL", "2024-08-21", "9", "1340"),
+        act("z", "day", "BUY", "2024-08-21", "9", "1330"),
+    ];
+    let actions = HashMap::from([(
+        "DAYT".to_string(),
+        vec![action("DAYT", "Bonus 1:1", "2025-03-17")],
+    )]);
+    let (proposals, _) = propose_corporate_actions(
+        &accounts,
+        &assets,
+        &activities,
+        &actions,
+        d("2026-11-23"),
+        None,
+    );
+    assert!(proposals.is_empty(), "{proposals:#?}");
+}
+
+#[test]
+fn a_bonus_of_another_security_leaves_the_shares_alone() {
+    // These add preference shares or debentures, not more equity shares.
+    for subject in [
+        "Scheme Of Arrangement - Bonus Ncrps 3:1",
+        "Bonus Issue Of Non-Convertible Redeemable Preference Shares 2:7",
+        "Bonus Debentures 1:1",
+    ] {
+        assert_eq!(parse_subject(subject), ActionKind::Ignored, "{subject}");
+    }
+    assert_eq!(
+        parse_subject("Bonus 3:7"),
+        ActionKind::Bonus {
+            new: dec!(3),
+            held: dec!(7)
+        }
+    );
+}

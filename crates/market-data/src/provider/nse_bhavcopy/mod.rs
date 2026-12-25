@@ -21,6 +21,8 @@
 //!   can't be reached at all, the registry falls back to the next provider
 //!   (Yahoo). If NSE fails partway through a range, the days read so far are
 //!   returned and the next sync asks for the rest again.
+//! - A long range is read from a per-year index of the cached files (see
+//!   [`year_index`]), so each share reads its own rows rather than every file.
 
 use std::collections::{HashMap, VecDeque};
 use std::io::{Cursor, Read};
@@ -36,6 +38,10 @@ use log::{debug, warn};
 use reqwest::{Client, StatusCode};
 use rust_decimal::Decimal;
 use tokio::sync::Mutex;
+
+mod year_index;
+
+use year_index::{year_entries, IndexedRow, YearIndex};
 
 use crate::errors::MarketDataError;
 use crate::models::{Coverage, InstrumentKind, ProviderInstrument, Quote, QuoteContext};
@@ -60,6 +66,15 @@ const SETTLED_AFTER_DAYS: u64 = 7;
 /// file, so one bad archive date can't stop a share's sync for good.
 const SETTLED_FAILURES_ALLOWED: u32 = 3;
 const RECENT_MISSING_TTL: Duration = Duration::from_secs(30 * 60);
+/// A range with at least this many days in a year reads that year's index
+/// instead of its files one by one (an incremental sync of a few days doesn't
+/// build one).
+const INDEX_MIN_DAYS: i64 = 30;
+/// Indexes unused this long are dropped, to give their memory back.
+const INDEX_IDLE: Duration = Duration::from_secs(15 * 60);
+/// The current year's index is rebuilt once this many day files arrived since
+/// it was built; until then the new days are read file by file.
+const INDEX_STALE_ENTRIES: usize = 5;
 /// Days a latest-quote request looks back for the last trading day.
 const LATEST_LOOKBACK_DAYS: u64 = 10;
 /// Separates the NSE symbol from the ISIN in a resolved instrument symbol.
@@ -466,10 +481,20 @@ impl MemoryCache {
     }
 }
 
+/// Year indexes in memory, and when one was last used.
+#[derive(Default)]
+struct IndexCache {
+    years: HashMap<i32, Arc<YearIndex>>,
+    last_used: Option<Instant>,
+}
+
 pub struct NseBhavcopyProvider {
     client: Client,
     cache_dir: Option<PathBuf>,
     memory: std::sync::Mutex<MemoryCache>,
+    /// Async-aware: held while a year is built on a blocking thread, so a
+    /// second share syncing at once waits without holding a worker.
+    indexes: Mutex<IndexCache>,
     /// Serialises downloads and spaces them by [`DOWNLOAD_GAP`].
     last_download: Mutex<Option<Instant>>,
     #[cfg(test)]
@@ -497,6 +522,7 @@ impl NseBhavcopyProvider {
             client,
             cache_dir,
             memory: std::sync::Mutex::new(MemoryCache::default()),
+            indexes: Mutex::new(IndexCache::default()),
             last_download: Mutex::new(None),
             #[cfg(test)]
             host: ARCHIVE_HOST.to_string(),
@@ -516,6 +542,66 @@ impl NseBhavcopyProvider {
 
     fn memory(&self) -> std::sync::MutexGuard<'_, MemoryCache> {
         self.memory.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// The index of `year`'s cached files, built (or rebuilt, when files
+    /// arrived since) on first use. `None` without a cache folder or files.
+    async fn year_index(&self, year: i32) -> Option<Arc<YearIndex>> {
+        let root = self.cache_dir.clone()?;
+        // Held while building, so two shares syncing at once build it once.
+        let mut cache = self.indexes.lock().await;
+        if cache.last_used.is_some_and(|at| at.elapsed() > INDEX_IDLE) {
+            cache.years.clear();
+        }
+        cache.last_used = Some(Instant::now());
+
+        let (zips, nones) = year_entries(&root, year);
+        if zips.is_empty() && nones.is_empty() {
+            return None;
+        }
+        if let Some(index) = cache.years.get(&year) {
+            let (added, removed) = index.changes(&zips, &nones);
+            // Days the index has that changed on disk would be answered
+            // wrongly; days it lacks are read file by file until enough
+            // arrive (the current year) or at once (a past year, now filled).
+            let past_year = year < india_today().year();
+            if removed == 0 && (added == 0 || (!past_year && added < INDEX_STALE_ENTRIES)) {
+                return Some(index.clone());
+            }
+        }
+
+        let started = Instant::now();
+        // Reading and parsing a year of files takes seconds: off the async
+        // workers, so the app keeps answering meanwhile.
+        let index = tokio::task::spawn_blocking(move || {
+            YearIndex::build(&zips, &nones, |date| {
+                let (zip_path, _) = cache_paths(&root, date);
+                let bytes = std::fs::read(&zip_path).ok()?;
+                let file = DayFile::from_zip(&bytes);
+                if file.is_none() {
+                    // Left on disk, it would count as a day the index lacks
+                    // and rebuild the year on every sync. The day is
+                    // downloaded again when next needed.
+                    warn!(
+                        "Discarding unreadable cached bhavcopy {}",
+                        zip_path.display()
+                    );
+                    let _ = std::fs::remove_file(&zip_path);
+                }
+                file
+            })
+        })
+        .await
+        .ok()?;
+        debug!(
+            "Indexed {} NSE bhavcopy files of {year} in {:?} ({} KB)",
+            index.files.len(),
+            started.elapsed(),
+            index.size() / 1024
+        );
+        let index = Arc::new(index);
+        cache.years.insert(year, index.clone());
+        Some(index)
     }
 
     /// A day's file from memory, disk or NSE; `None` for a day without one.
@@ -727,9 +813,32 @@ impl NseBhavcopyProvider {
         let mut security = security.clone();
         let mut quotes = Vec::new();
         let mut files = 0usize;
+        let first = first.max(first_trading_day());
+        let mut years: HashMap<i32, Option<IndexedYear>> = HashMap::new();
         // Latest first, so a security known by ISIN learns its symbol from
         // recent files before reaching older files without ISINs.
-        for date in days_desc(first.max(first_trading_day()), last) {
+        for date in days_desc(first, last) {
+            if let std::collections::hash_map::Entry::Vacant(slot) = years.entry(date.year()) {
+                slot.insert(self.indexed_year(&security, date.year(), first, last).await);
+            }
+            let indexed = years.get_mut(&date.year()).and_then(Option::as_mut);
+            if let Some(year) = indexed.filter(|year| year.index.covers(date)) {
+                if year.index.holidays.contains(&date) {
+                    continue;
+                }
+                files += 1;
+                if let Some(row) = year.find(date, &security) {
+                    let row = row.clone();
+                    if security.symbol.is_none() {
+                        // Older days of this year may list the share under
+                        // this symbol with a blank ISIN.
+                        year.learn_symbol(&row.symbol);
+                        security.symbol = Some(row.symbol.clone());
+                    }
+                    quotes.push(quote_of(date, &row));
+                }
+                continue;
+            }
             let file = match self.day(date).await {
                 Ok(Some(file)) => file,
                 Ok(None) => continue,
@@ -745,6 +854,9 @@ impl NseBhavcopyProvider {
             files += 1;
             if let Some(row) = file.find(&security) {
                 if security.symbol.is_none() {
+                    if let Some(Some(year)) = years.get_mut(&date.year()) {
+                        year.learn_symbol(&row.symbol);
+                    }
                     security.symbol = Some(row.symbol.clone());
                 }
                 quotes.push(quote_of(date, row));
@@ -755,6 +867,80 @@ impl NseBhavcopyProvider {
         }
         quotes.reverse();
         Ok(quotes)
+    }
+}
+
+impl NseBhavcopyProvider {
+    /// A security's rows from the year's index, when the range spans enough
+    /// of the year to be worth one and the security has an ISIN (files are
+    /// indexed by ISIN).
+    async fn indexed_year(
+        &self,
+        security: &Security,
+        year: i32,
+        first: NaiveDate,
+        last: NaiveDate,
+    ) -> Option<IndexedYear> {
+        let isin = security.isin.as_deref()?;
+        let start = NaiveDate::from_ymd_opt(year, 1, 1)?.max(first);
+        let end = NaiveDate::from_ymd_opt(year, 12, 31)?.min(last);
+        if (end - start).num_days() + 1 < INDEX_MIN_DAYS {
+            return None;
+        }
+        let index = self.year_index(year).await?;
+        let rows = index.rows(isin);
+        let without_isin = security
+            .symbol
+            .as_deref()
+            .map(|symbol| index.rows_without_isin(symbol))
+            .unwrap_or_default();
+        let mut issuer: HashMap<NaiveDate, Vec<IndexedRow>> = HashMap::new();
+        for (date, row) in index.issuer_rows(isin) {
+            issuer.entry(date).or_default().push(row);
+        }
+        Some(IndexedYear {
+            index,
+            rows,
+            issuer,
+            without_isin,
+        })
+    }
+}
+
+/// One security's rows in a year's index.
+struct IndexedYear {
+    index: Arc<YearIndex>,
+    rows: HashMap<NaiveDate, IndexedRow>,
+    /// Rows of the issuer's other ISINs, for days the security's own ISIN
+    /// isn't in the file (a split renumbers the ISIN; the symbol bridges).
+    issuer: HashMap<NaiveDate, Vec<IndexedRow>>,
+    /// Rows under the security's symbol with a blank ISIN.
+    without_isin: HashMap<NaiveDate, IndexedRow>,
+}
+
+impl IndexedYear {
+    /// Picks up the rows with a blank ISIN under a symbol learned after the
+    /// year was looked up (a share stored by ISIN only).
+    fn learn_symbol(&mut self, symbol: &str) {
+        if self.without_isin.is_empty() {
+            self.without_isin = self.index.rows_without_isin(symbol);
+        }
+    }
+
+    /// The security's row on `date`, as [`DayFile::find`] picks it in a file
+    /// with ISINs: its own ISIN's, else a share of the same issuer traded
+    /// under its symbol in an ordinary series.
+    fn find(&self, date: NaiveDate, security: &Security) -> Option<&DayRow> {
+        if let Some(found) = self.rows.get(&date) {
+            return Some(&found.row);
+        }
+        let symbol = security.symbol.as_deref()?;
+        let same_issuer = self.issuer.get(&date).into_iter().flatten();
+        same_issuer
+            .chain(self.without_isin.get(&date))
+            .filter(|found| found.row.symbol == symbol && found.rank <= MAX_EQUITY_RANK)
+            .min_by_key(|found| found.rank)
+            .map(|found| &found.row)
     }
 }
 
@@ -1036,6 +1222,229 @@ RELIANCE,EQ,1000,1010,990,1005,1004,998,100000,100500000,04-JAN-2010\n";
             Some(csv) => write_atomic(&zip_path, &zip_of("day.csv", csv)).unwrap(),
             None => write_atomic(&none_path, b"").unwrap(),
         }
+    }
+
+    /// A legacy file with one share: `symbol`, `isin` closing at `close`.
+    fn one_share(symbol: &str, isin: &str, close: &str) -> String {
+        format!(
+            "{}{symbol},EQ,{close},{close},{close},{close},{close},{close},100,1000,01-JUN-2023,1,{isin},\n",
+            LEGACY.lines().next().unwrap().to_owned() + "\n"
+        )
+    }
+
+    /// Every day from `first` to `last` cached as a holiday.
+    fn cache_holidays(dir: &Path, first: &str, last: &str) {
+        for day in days_desc(date(first), date(last)) {
+            let (_, none_path) = cache_paths(dir, day);
+            write_atomic(&none_path, b"").unwrap();
+        }
+    }
+
+    fn cache_file(dir: &Path, day: &str, csv: &str) {
+        let (zip_path, none_path) = cache_paths(dir, date(day));
+        let _ = std::fs::remove_file(none_path);
+        write_atomic(&zip_path, &zip_of("day.csv", csv)).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_long_range_reads_the_year_index_not_every_file() {
+        let dir = tempfile::tempdir().unwrap();
+        cache_holidays(dir.path(), "2023-05-01", "2023-07-31");
+        cache_file(dir.path(), "2023-05-02", LEGACY);
+        cache_file(dir.path(), "2023-06-15", LEGACY);
+        cache_file(dir.path(), "2023-07-13", LEGACY);
+        let provider = provider_with_cache(dir.path());
+        let reliance = security(None, Some("INE002A01018"));
+
+        let quotes = provider
+            .quotes(&reliance, date("2023-05-01"), date("2023-07-31"))
+            .await
+            .unwrap();
+        let days: Vec<_> = quotes.iter().map(|q| q.timestamp.date_naive()).collect();
+        assert_eq!(
+            days,
+            vec![date("2023-05-02"), date("2023-06-15"), date("2023-07-13")]
+        );
+        assert_eq!(quotes[2].close, dec!(2531.6));
+        assert_eq!(quotes[2].open, Some(dec!(2510)));
+        assert_eq!(quotes[2].volume, Some(dec!(6143275)));
+
+        // The next share reads the index built for the first: the files
+        // themselves are not opened again (these would be unreadable now).
+        for day in ["2023-05-02", "2023-06-15", "2023-07-13"] {
+            let (zip_path, _) = cache_paths(dir.path(), date(day));
+            write_atomic(&zip_path, b"not a zip").unwrap();
+        }
+        let hdfc = provider
+            .quotes(
+                &security(None, Some("INE001A01036")),
+                date("2023-05-01"),
+                date("2023-07-31"),
+            )
+            .await
+            .unwrap();
+        assert_eq!(hdfc.len(), 3);
+        // The EQ row wins over the block deal (BL) on the same day.
+        assert_eq!(hdfc[2].close, dec!(2771.2));
+    }
+
+    #[tokio::test]
+    async fn the_index_bridges_a_renumbered_isin_by_symbol_and_skips_other_issuers() {
+        let dir = tempfile::tempdir().unwrap();
+        cache_holidays(dir.path(), "2023-05-01", "2023-06-30");
+        // Before the split the share traded under its old ISIN; after it,
+        // under a new serial of the same issuer. Another company's share
+        // took a similar symbol and must never be picked up.
+        cache_file(
+            dir.path(),
+            "2023-05-10",
+            &one_share("ACME", "INE123A01011", "200"),
+        );
+        cache_file(
+            dir.path(),
+            "2023-06-20",
+            &one_share("ACME", "INE123A01029", "100"),
+        );
+        cache_file(
+            dir.path(),
+            "2023-06-21",
+            &one_share("ACME", "INE999Z01011", "5"),
+        );
+        let provider = provider_with_cache(dir.path());
+
+        let quotes = provider
+            .quotes(
+                &security(None, Some("INE123A01029")),
+                date("2023-05-01"),
+                date("2023-06-30"),
+            )
+            .await
+            .unwrap();
+        let closes: Vec<_> = quotes
+            .iter()
+            .map(|q| (q.timestamp.date_naive(), q.close))
+            .collect();
+        assert_eq!(
+            closes,
+            vec![
+                (date("2023-05-10"), dec!(200)),
+                (date("2023-06-20"), dec!(100))
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn the_index_finds_a_row_with_a_blank_isin_by_its_symbol() {
+        let dir = tempfile::tempdir().unwrap();
+        cache_holidays(dir.path(), "2023-05-01", "2023-07-31");
+        cache_file(dir.path(), "2023-05-02", &one_share("NEWSME", "", "41.5"));
+        cache_file(dir.path(), "2023-07-13", &one_share("NEWSME", "", "47.85"));
+        let provider = provider_with_cache(dir.path());
+
+        let quotes = provider
+            .quotes(
+                &security(Some("NEWSME"), Some("INE000Z01017")),
+                date("2023-05-01"),
+                date("2023-07-31"),
+            )
+            .await
+            .unwrap();
+        let closes: Vec<_> = quotes.iter().map(|q| q.close).collect();
+        assert_eq!(closes, vec![dec!(41.5), dec!(47.85)]);
+    }
+
+    #[tokio::test]
+    async fn blank_isin_rows_are_found_once_the_symbol_is_learned_from_later_days() {
+        let dir = tempfile::tempdir().unwrap();
+        cache_holidays(dir.path(), "2023-05-01", "2023-07-31");
+        cache_file(dir.path(), "2023-05-02", &one_share("NEWSME", "", "41.5"));
+        cache_file(
+            dir.path(),
+            "2023-07-13",
+            &one_share("NEWSME", "INE000Z01017", "47.85"),
+        );
+        let provider = provider_with_cache(dir.path());
+
+        // Stored by ISIN only: the symbol comes from the July file.
+        let quotes = provider
+            .quotes(
+                &security(None, Some("INE000Z01017")),
+                date("2023-05-01"),
+                date("2023-07-31"),
+            )
+            .await
+            .unwrap();
+        let closes: Vec<_> = quotes.iter().map(|q| q.close).collect();
+        assert_eq!(closes, vec![dec!(41.5), dec!(47.85)]);
+    }
+
+    #[tokio::test]
+    async fn a_cached_file_that_cannot_be_read_does_not_rebuild_the_year() {
+        let dir = tempfile::tempdir().unwrap();
+        cache_holidays(dir.path(), "2023-05-01", "2023-07-31");
+        cache_file(dir.path(), "2023-05-02", LEGACY);
+        // A folder where a day's zip should be: reading it fails.
+        let (odd_zip, odd_none) = cache_paths(dir.path(), date("2023-06-15"));
+        let _ = std::fs::remove_file(odd_none);
+        std::fs::create_dir_all(&odd_zip).unwrap();
+        let provider = provider_with_cache(dir.path());
+
+        let first = provider.year_index(2023).await.unwrap();
+        let again = provider.year_index(2023).await.unwrap();
+        assert!(Arc::ptr_eq(&first, &again));
+    }
+
+    #[tokio::test]
+    async fn an_unreadable_cached_file_is_dropped_once_not_rebuilt_every_sync() {
+        let dir = tempfile::tempdir().unwrap();
+        cache_holidays(dir.path(), "2023-05-01", "2023-07-31");
+        cache_file(dir.path(), "2023-05-02", LEGACY);
+        cache_file(dir.path(), "2023-06-15", LEGACY);
+        let (bad_zip, _) = cache_paths(dir.path(), date("2023-06-15"));
+        write_atomic(&bad_zip, b"not a zip").unwrap();
+        let provider = provider_with_cache(dir.path());
+
+        let first = provider.year_index(2023).await.unwrap();
+        assert!(!bad_zip.exists());
+        let again = provider.year_index(2023).await.unwrap();
+        assert!(Arc::ptr_eq(&first, &again));
+    }
+
+    #[tokio::test]
+    async fn an_indexed_year_still_reads_files_without_isins_and_new_days() {
+        let dir = tempfile::tempdir().unwrap();
+        cache_holidays(dir.path(), "2010-01-01", "2010-03-31");
+        cache_file(dir.path(), "2010-01-04", NO_ISIN);
+        cache_file(
+            dir.path(),
+            "2010-03-01",
+            &one_share("RELIANCE", "INE002A01018", "1050"),
+        );
+        let provider = provider_with_cache(dir.path());
+        let reliance = security(None, Some("INE002A01018"));
+
+        // The ISIN file teaches the symbol, which places the share in the
+        // older file without ISINs, read on its own.
+        let quotes = provider
+            .quotes(&reliance, date("2010-01-01"), date("2010-03-31"))
+            .await
+            .unwrap();
+        assert_eq!(quotes.len(), 2);
+        assert_eq!(quotes[0].close, dec!(1005));
+        assert_eq!(quotes[1].close, dec!(1050));
+
+        // A file that arrives after the index was built is read too.
+        cache_file(
+            dir.path(),
+            "2010-03-15",
+            &one_share("RELIANCE", "INE002A01018", "1070"),
+        );
+        let quotes = provider
+            .quotes(&reliance, date("2010-01-01"), date("2010-03-31"))
+            .await
+            .unwrap();
+        assert_eq!(quotes.len(), 3);
+        assert_eq!(quotes[2].close, dec!(1070));
     }
 
     #[tokio::test]

@@ -8,8 +8,11 @@
 //!   expires.
 //! - History comes from the endpoint behind AMFI's NAV history page. It is not
 //!   documented as an API and rejects spans of 1,825 days or more, so a long
-//!   range is fetched in yearly windows, up to the first window without NAVs
-//!   after earlier ones.
+//!   range is fetched in windows of just under five years, up to the first
+//!   window without NAVs after earlier ones.
+//! - AMFI's server answers HTTP 429 to an address that sends requests too fast,
+//!   and keeps doing so while requests continue. Requests are therefore spaced
+//!   out, and after a 429 every request waits out a pause before trying again.
 //! - Many closed and merged funds are missing from `NAVAll.txt`. Their ISINs are
 //!   looked up in AMFI's NAV history report, which lists every NAV published on
 //!   a day, for days in the requested range. The codes in every report read are
@@ -51,9 +54,38 @@ const REPORT_URL: &str = "https://portal.amfiindia.com/DownloadNAVHistoryReport_
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 /// How long a downloaded `NAVAll.txt` is reused, so a sync's funds share one copy.
 const NAV_ALL_TTL: Duration = Duration::from_secs(60 * 60);
-/// Days per history request. AMFI rejects spans of 1,825 days or more, and a
-/// year of NAVs takes it about five seconds to serve.
-const HISTORY_WINDOW_DAYS: u64 = 365;
+/// Days per history request. AMFI rejects spans of 1,825 days or more; five
+/// years of one fund's NAVs is about 250 KB and comes back in under a second,
+/// so fewer, longer requests keep under its rate limit.
+const HISTORY_WINDOW_DAYS: u64 = 1_820;
+/// Requests a minute to AMFI. Its server refused requests about every three
+/// seconds with HTTP 429, so they are spaced five seconds apart.
+const REQUESTS_PER_MINUTE: u32 = 12;
+/// How long every request waits after an HTTP 429. AMFI keeps refusing an
+/// address while it sends requests and accepts it again about a minute after
+/// they stop.
+const BLOCKED_PAUSE: Duration = Duration::from_secs(90);
+/// Times a request refused with HTTP 429 is tried again, each after
+/// [`BLOCKED_PAUSE`], before the call fails as rate limited.
+const BLOCKED_RETRIES: usize = 2;
+/// How long a search waits for a `NAVAll.txt` download a sync started.
+const SEARCH_WAIT: Duration = Duration::from_secs(20);
+/// What [`AmfiProvider::send`] does when AMFI refuses a request with HTTP 429.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum OnRefusal {
+    /// Wait out the pause and try again: what a quote sync asks for in the
+    /// background (history, reports, latest prices, profiles).
+    PauseAndRetry,
+    /// Fail as rate limited at once: searches a person may be waiting on.
+    FailFast,
+}
+
+fn rate_limited() -> MarketDataError {
+    MarketDataError::RateLimited {
+        provider: PROVIDER_ID.to_string(),
+    }
+}
+
 /// Maximum report days per ISIN lookup, at about 1 MB a day. Quote sync
 /// requests a new fund's history from 45 days before its first activity;
 /// nine lookups reach about two months into the range.
@@ -62,9 +94,19 @@ const REPORT_LOOKUPS: usize = 9;
 /// lookups fall on different weekdays: some funds don't publish a NAV every
 /// weekday.
 const REPORT_LOOKUP_STEP_WEEKDAYS: usize = 6;
-/// The NAV history report's first line. Rows are read by position, so a report
-/// with other columns isn't read.
-const REPORT_HEADER: &str = "Scheme Code;NAV Name;Plan;Option;ISIN Div Payout/ISIN Growth;ISIN Div Reinvestment;Net Asset Value;Date";
+/// The NAV history report's column headings, in order. Rows are read by
+/// position, so a report with other columns isn't read. The second column has
+/// been headed both "NAV Name" and "Scheme Name", so its heading isn't checked.
+const REPORT_COLUMNS: [&str; 8] = [
+    "Scheme Code",
+    "",
+    "Plan",
+    "Option",
+    "ISIN Div Payout/ISIN Growth",
+    "ISIN Div Reinvestment",
+    "Net Asset Value",
+    "Date",
+];
 /// What AMFI's page says for a day without NAVs.
 const REPORT_NO_DATA: &str = "No data found on the basis of selected parameters for this report";
 
@@ -254,6 +296,10 @@ pub struct AmfiProvider {
     /// Held while downloading, so concurrent lookups share reports.
     reports: Mutex<ReportIndex>,
     request_limiter: RateLimiter,
+    /// Until when requests wait after AMFI answered HTTP 429.
+    blocked_until: std::sync::Mutex<Option<Instant>>,
+    /// [`BLOCKED_PAUSE`]; tests shorten it.
+    blocked_pause: Duration,
 }
 
 /// Where AMFI's files are downloaded from; tests use a local server.
@@ -289,8 +335,8 @@ impl AmfiProvider {
         request_limiter.configure(
             &Cow::Borrowed(PROVIDER_ID),
             RateLimitConfig {
-                requests_per_minute: 30,
-                burst_capacity: 2.0,
+                requests_per_minute: REQUESTS_PER_MINUTE,
+                burst_capacity: 1.0,
             },
         );
 
@@ -300,26 +346,93 @@ impl AmfiProvider {
             nav_all: Mutex::new(None),
             reports: Mutex::new(ReportIndex::default()),
             request_limiter,
+            blocked_until: std::sync::Mutex::new(None),
+            blocked_pause: BLOCKED_PAUSE,
         }
     }
 
-    async fn send(&self, request: RequestBuilder) -> Result<(StatusCode, String), MarketDataError> {
+    /// Send a request, spaced out by the rate limiter. A request refused with
+    /// HTTP 429 pauses every request; with [`OnRefusal::PauseAndRetry`] it is
+    /// tried again up to [`BLOCKED_RETRIES`] times, otherwise it fails as rate
+    /// limited at once, and also without being sent while a pause is in force.
+    async fn send(
+        &self,
+        request: RequestBuilder,
+        on_refusal: OnRefusal,
+    ) -> Result<(StatusCode, String), MarketDataError> {
         let provider_id: ProviderId = Cow::Borrowed(PROVIDER_ID);
-        self.request_limiter.acquire(&provider_id).await;
-        let response = request.send().await.map_err(request_error)?;
-        let status = response.status();
-        if status == StatusCode::TOO_MANY_REQUESTS {
-            return Err(MarketDataError::RateLimited {
-                provider: PROVIDER_ID.to_string(),
-            });
+        let mut retries = 0;
+        loop {
+            if on_refusal == OnRefusal::FailFast {
+                if self.is_blocked() {
+                    return Err(rate_limited());
+                }
+            } else {
+                self.wait_while_blocked().await;
+            }
+            self.request_limiter.acquire(&provider_id).await;
+            let attempt = request
+                .try_clone()
+                .ok_or_else(|| provider_error("request can't be sent again".to_string()))?;
+            let response = attempt.send().await.map_err(request_error)?;
+            let status = response.status();
+            if status != StatusCode::TOO_MANY_REQUESTS {
+                let body = response.text().await.map_err(request_error)?;
+                return Ok((status, body));
+            }
+            self.block();
+            if on_refusal == OnRefusal::FailFast || retries == BLOCKED_RETRIES {
+                return Err(rate_limited());
+            }
+            retries += 1;
+            debug!("AMFI: HTTP 429, trying again after a pause ({retries}/{BLOCKED_RETRIES})");
         }
-        let body = response.text().await.map_err(request_error)?;
-        Ok((status, body))
+    }
+
+    fn lock_blocked(&self) -> std::sync::MutexGuard<'_, Option<Instant>> {
+        self.blocked_until
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    fn is_blocked(&self) -> bool {
+        self.lock_blocked()
+            .is_some_and(|until| until > Instant::now())
+    }
+
+    /// Pause every request for [`Self::blocked_pause`] from now.
+    fn block(&self) {
+        let until = Instant::now() + self.blocked_pause;
+        let mut blocked = self.lock_blocked();
+        *blocked = Some(blocked.map_or(until, |current| current.max(until)));
+    }
+
+    /// Wait until no pause is in force; another 429 can extend it meanwhile.
+    async fn wait_while_blocked(&self) {
+        loop {
+            let until = *self.lock_blocked();
+            match until {
+                Some(until) if until > Instant::now() => {
+                    tokio::time::sleep_until(until.into()).await;
+                }
+                _ => return,
+            }
+        }
     }
 
     /// The parsed `NAVAll.txt`, downloaded at most once per [`NAV_ALL_TTL`].
-    async fn nav_index(&self) -> Result<Arc<NavIndex>, MarketDataError> {
-        let mut cached = self.nav_all.lock().await;
+    /// A search a person waits on passes [`OnRefusal::FailFast`]: it fails as
+    /// rate limited at once during a pause, and gives up after
+    /// [`SEARCH_WAIT`] if a sync is already downloading the file. A sync
+    /// passes [`OnRefusal::PauseAndRetry`], so a pause doesn't send its funds
+    /// to another provider.
+    async fn nav_index(&self, on_refusal: OnRefusal) -> Result<Arc<NavIndex>, MarketDataError> {
+        let mut cached = match on_refusal {
+            OnRefusal::FailFast => tokio::time::timeout(SEARCH_WAIT, self.nav_all.lock())
+                .await
+                .map_err(|_| rate_limited())?,
+            OnRefusal::PauseAndRetry => self.nav_all.lock().await,
+        };
         if let Some(fresh) = cached
             .as_ref()
             .filter(|entry| entry.fetched_at.elapsed() < NAV_ALL_TTL)
@@ -329,7 +442,7 @@ impl AmfiProvider {
 
         debug!("AMFI: downloading NAVAll.txt");
         let (status, body) = self
-            .send(self.client.get(self.urls.nav_all.as_ref()))
+            .send(self.client.get(self.urls.nav_all.as_ref()), on_refusal)
             .await?;
         if !status.is_success() {
             return Err(provider_error(format!("NAVAll.txt returned HTTP {status}")));
@@ -359,7 +472,7 @@ impl AmfiProvider {
             SchemeRef::Code(code) => return Ok(code.clone()),
             SchemeRef::Isin(isin) => isin,
         };
-        let index = self.nav_index().await?;
+        let index = self.nav_index(OnRefusal::PauseAndRetry).await?;
         if let Some(row) = index.find(scheme) {
             return Ok(row.code.clone());
         }
@@ -392,7 +505,7 @@ impl AmfiProvider {
                 .client
                 .get(self.urls.report.as_ref())
                 .query(&[("frmdt", day.as_str()), ("todt", day.as_str())]);
-            let (status, body) = self.send(request).await?;
+            let (status, body) = self.send(request, OnRefusal::PauseAndRetry).await?;
             reports.add(date, report_text(status, &body)?.unwrap_or_default());
         }
         reports
@@ -417,7 +530,7 @@ impl AmfiProvider {
             ("to_date", to_date.as_str()),
             ("sd_id", code),
         ]);
-        let (status, body) = self.send(request).await?;
+        let (status, body) = self.send(request, OnRefusal::PauseAndRetry).await?;
         parse_history(status, &body)
     }
 }
@@ -566,7 +679,12 @@ fn report_text(status: StatusCode, body: &str) -> Result<Option<&str>, MarketDat
             "NAV history report returned HTTP {status}"
         )));
     }
-    if body.trim_start().lines().next() == Some(REPORT_HEADER) {
+    if body
+        .trim_start()
+        .lines()
+        .next()
+        .is_some_and(is_report_header)
+    {
         Ok(Some(body))
     } else if body.contains(REPORT_NO_DATA) {
         Ok(None)
@@ -575,6 +693,16 @@ fn report_text(status: StatusCode, body: &str) -> Result<Option<&str>, MarketDat
             "NAV history report: unexpected response".to_string(),
         ))
     }
+}
+
+/// Whether `line` heads a NAV history report with the columns rows are read by.
+fn is_report_header(line: &str) -> bool {
+    let headings: Vec<&str> = line.split(';').map(str::trim).collect();
+    headings.len() == REPORT_COLUMNS.len()
+        && headings
+            .iter()
+            .zip(REPORT_COLUMNS)
+            .all(|(heading, expected)| expected.is_empty() || *heading == expected)
 }
 
 /// A NAV dated midnight UTC, so its day is the same in every time zone's storage.
@@ -635,6 +763,9 @@ impl MarketDataProvider for AmfiProvider {
     }
 
     fn rate_limit(&self) -> RateLimit {
+        // Latest prices come from the cached NAVAll.txt with no request, so
+        // the registry's limit stays loose; real requests are spaced by
+        // `request_limiter` in `send`.
         RateLimit {
             requests_per_minute: 30,
             max_concurrency: 2,
@@ -652,7 +783,7 @@ impl MarketDataProvider for AmfiProvider {
         let Some(scheme) = searched_scheme(query) else {
             return Ok(Vec::new());
         };
-        let index = self.nav_index().await?;
+        let index = self.nav_index(OnRefusal::FailFast).await?;
         Ok(index.find(&scheme).map(search_result).into_iter().collect())
     }
 
@@ -661,7 +792,7 @@ impl MarketDataProvider for AmfiProvider {
     async fn get_profile(&self, symbol: &str) -> Result<AssetProfile, MarketDataError> {
         let not_found = || MarketDataError::SymbolNotFound(symbol.to_string());
         let scheme = SchemeRef::parse(symbol).ok_or_else(not_found)?;
-        self.nav_index()
+        self.nav_index(OnRefusal::PauseAndRetry)
             .await?
             .find(&scheme)
             .ok_or_else(not_found)?;
@@ -679,7 +810,7 @@ impl MarketDataProvider for AmfiProvider {
         instrument: ProviderInstrument,
     ) -> Result<Quote, MarketDataError> {
         let scheme = scheme_ref(&instrument)?;
-        let index = self.nav_index().await?;
+        let index = self.nav_index(OnRefusal::PauseAndRetry).await?;
         let row = index
             .find(&scheme)
             .ok_or_else(|| MarketDataError::SymbolNotFound(instrument.to_symbol_string()))?;
@@ -941,9 +1072,9 @@ PPFAS Mutual Fund\r
     }
 
     /// Lines from AMFI's NAV history report for 17 March 2017, including its
-    /// headings, placeholder and malformed ISIN cells, and an ISIN listed under
-    /// two codes.
-    const REPORT: &str = "Scheme Code;NAV Name;Plan;Option;ISIN Div Payout/ISIN Growth;ISIN Div Reinvestment;Net Asset Value;Date\r
+    /// headings as served in December 2026, placeholder and malformed ISIN
+    /// cells, and an ISIN listed under two codes.
+    const REPORT: &str = "Scheme Code;Scheme Name;Plan;Option;ISIN Div Payout/ISIN Growth;ISIN Div Reinvestment;Net Asset Value;Date\r
 \r
 Open Ended Schemes ( Income )\r
 \r
@@ -956,7 +1087,8 @@ Tata Mutual Fund\r
 139252;Reliance Dual Advantage Fixed Tenure Fund IX- Plan C- Dividend Payout Option;;;INF204KB1304;;10.9848;17-Mar-2017\r
 ";
 
-    /// A report that lists only another fund (its line from 17 March 2017).
+    /// A report that lists only another fund (its line from 17 March 2017),
+    /// with the second column's older heading.
     const OTHER_REPORT: &str = "Scheme Code;NAV Name;Plan;Option;ISIN Div Payout/ISIN Growth;ISIN Div Reinvestment;Net Asset Value;Date\r
 119661;Aditya Birla Sun Life Tax Plan - Direct Plan - Growth Option;;;INF209K01VV9;;32.63;17-Mar-2017\r
 ";
@@ -1005,11 +1137,15 @@ Tata Mutual Fund\r
             report_text(StatusCode::OK, NO_DATA).expect("a day without NAVs"),
             None
         );
+        assert!(report_text(StatusCode::OK, OTHER_REPORT)
+            .expect("a report with the older heading")
+            .is_some());
         // A page without the no-data message, such as the one an invalid date
         // redirects to, isn't a report.
         for body in [
             "<html><head><title>View/Download NAV History</title></head></html>",
             "Scheme Code;unrelated csv",
+            "Scheme Code;Scheme Name;Plan;Option;ISIN;ISIN Div Reinvestment;Net Asset Value;Date",
             NAV_ALL,
             r#"{"error":"No data found"}"#,
             "<html>No data found</html>",
@@ -1332,8 +1468,8 @@ Tata Mutual Fund\r
     #[tokio::test]
     async fn history_stops_at_the_first_empty_window_after_navs() {
         let (provider, requests) = local_provider(|target| {
-            // NAVs only in the window starting on 1 January 2016.
-            if param(target, "from_date") == Some("2016-01-01") {
+            // NAVs only in the window starting on 26 December 2014.
+            if param(target, "from_date") == Some("2014-12-26") {
                 (200, history_body(&[("2016-06-30", "11.92")]))
             } else {
                 (200, history_body(&[]))
@@ -1341,15 +1477,102 @@ Tata Mutual Fund\r
         })
         .await;
 
-        let quotes = history(&provider, "101828", "2015-01-01", "2020-12-31")
+        let quotes = history(&provider, "101828", "2010-01-01", "2026-12-31")
             .await
             .expect("NAVs of a closed fund");
         assert_eq!(quotes.len(), 1);
         // An empty window before the first NAVs doesn't stop the requests.
         assert_eq!(
             requested(&requests, "/history", "from_date"),
-            vec!["2015-01-01", "2016-01-01", "2016-12-31"]
+            vec!["2010-01-01", "2014-12-26", "2019-12-20"]
         );
+    }
+
+    #[tokio::test]
+    async fn a_refused_request_is_tried_again_after_a_pause() {
+        let refusals = Arc::new(std::sync::atomic::AtomicUsize::new(2));
+        let left = Arc::clone(&refusals);
+        let (mut provider, requests) = local_provider(move |_| {
+            let refuse = left
+                .fetch_update(
+                    std::sync::atomic::Ordering::SeqCst,
+                    std::sync::atomic::Ordering::SeqCst,
+                    |n| n.checked_sub(1),
+                )
+                .is_ok();
+            if refuse {
+                (429, "Too Many Requests".to_string())
+            } else {
+                (200, history_body(&[("2026-10-28", "88.8018")]))
+            }
+        })
+        .await;
+        provider.blocked_pause = Duration::from_millis(50);
+
+        let started = Instant::now();
+        let quotes = history(&provider, "122639", "2026-10-01", "2026-10-31")
+            .await
+            .expect("NAVs once AMFI accepts the request again");
+        assert_eq!(quotes.len(), 1);
+        assert_eq!(requested(&requests, "/history", "sd_id").len(), 3);
+        assert!(started.elapsed() >= Duration::from_millis(100));
+    }
+
+    #[tokio::test]
+    async fn a_request_refused_every_time_fails_as_rate_limited() {
+        let (mut provider, requests) =
+            local_provider(|_| (429, "Too Many Requests".to_string())).await;
+        provider.blocked_pause = Duration::from_millis(10);
+
+        let result = history(&provider, "122639", "2026-10-01", "2026-10-31").await;
+        assert!(matches!(result, Err(MarketDataError::RateLimited { .. })));
+        assert_eq!(
+            requested(&requests, "/history", "sd_id").len(),
+            BLOCKED_RETRIES + 1
+        );
+    }
+
+    #[tokio::test]
+    async fn a_refused_scheme_list_fails_at_once_and_holds_no_lookup() {
+        let (mut provider, requests) =
+            local_provider(|_| (429, "Too Many Requests".to_string())).await;
+        provider.blocked_pause = Duration::from_secs(60);
+
+        let started = Instant::now();
+        let first = provider.search("INF000Z01AA4").await;
+        assert!(matches!(first, Err(MarketDataError::RateLimited { .. })));
+        // While the pause is in force, the next lookup isn't sent at all.
+        let second = provider.search("INF000Z01AA4").await;
+        assert!(matches!(second, Err(MarketDataError::RateLimited { .. })));
+        assert!(started.elapsed() < Duration::from_secs(5));
+        let sent = requests
+            .lock()
+            .expect("request log")
+            .iter()
+            .filter(|target| target.starts_with("/NAVAll.txt"))
+            .count();
+        assert_eq!(sent, 1);
+    }
+
+    #[tokio::test]
+    async fn a_sync_lookup_waits_out_a_refusal_of_the_scheme_list() {
+        let refused = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let seen = Arc::clone(&refused);
+        let (mut provider, _) = local_provider(move |target| {
+            if !target.starts_with("/NAVAll.txt") {
+                return (404, String::new());
+            }
+            if seen.swap(true, std::sync::atomic::Ordering::SeqCst) {
+                (200, NAV_ALL.to_string())
+            } else {
+                (429, "Too Many Requests".to_string())
+            }
+        })
+        .await;
+        provider.blocked_pause = Duration::from_millis(20);
+
+        let profile = provider.get_profile("122639").await;
+        assert!(profile.is_ok(), "{profile:?}");
     }
 
     /// A local provider that serves `NAV_ALL` and nothing else.

@@ -286,18 +286,25 @@ pub fn suggest_gain_sale(
     fractional: bool,
 ) -> Option<IndianHarvestSale> {
     let mut sale = IndianHarvestSale::default();
+    // Compared, not subtracted: with `room` at Decimal::MAX (no limit), the
+    // room left after a loss lot would overflow.
+    let room_left = |sale: &IndianHarvestSale| {
+        room.checked_sub(sale.long_term_gain)
+            .unwrap_or(Decimal::MAX)
+    };
     for lot in lots {
-        if room - sale.long_term_gain <= Decimal::ZERO {
+        if sale.long_term_gain >= room {
             break;
         }
         if lot.tax_section != IndianTaxSection::Sec112a || lot.quantity <= Decimal::ZERO {
             break;
         }
         let per_unit = lot.gain / lot.quantity;
-        let units = if per_unit <= Decimal::ZERO || sale.long_term_gain + lot.gain <= room {
+        let left = room_left(&sale);
+        let units = if per_unit <= Decimal::ZERO || lot.gain <= left {
             lot.quantity
         } else {
-            tradable((room - sale.long_term_gain) / per_unit, fractional).min(lot.quantity)
+            tradable(left / per_unit, fractional).min(lot.quantity)
         };
         add_units(&mut sale, lot, units);
         if units < lot.quantity {

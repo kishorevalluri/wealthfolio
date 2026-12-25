@@ -5655,7 +5655,7 @@ impl ActivityService {
             quote_mode: Self::parse_import_quote_mode(activity.quote_mode.as_deref()),
             isin: None,
             asset_id: activity.asset_id.clone(),
-            provider_id: None,
+            provider_id: activity.provider_id.clone(),
             provider_symbol: None,
         }
         .reviewed_metadata_is_sufficient()
@@ -9985,6 +9985,19 @@ mod reviewed_import_metadata_tests {
         let activity = import_with_metadata("ZFL", Some("EQUITY"), Some("CAD"), Some("XTSE"), None);
 
         assert!(ActivityService::reviewed_import_asset_metadata_is_sufficient(&activity));
+    }
+
+    #[test]
+    fn reviewed_amfi_fund_needs_no_second_lookup() {
+        // A fund the assets step placed with AMFI has no exchange; searching
+        // again for each fund ran into rate limits and took minutes.
+        let mut activity =
+            import_with_metadata("122639", Some("EQUITY"), Some("INR"), None, Some("MARKET"));
+        activity.provider_id = Some("AMFI".to_string());
+        assert!(ActivityService::reviewed_import_asset_metadata_is_sufficient(&activity));
+
+        activity.provider_id = Some("YAHOO".to_string());
+        assert!(!ActivityService::reviewed_import_asset_metadata_is_sufficient(&activity));
     }
 
     #[test]
