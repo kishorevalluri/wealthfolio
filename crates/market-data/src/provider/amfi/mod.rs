@@ -76,9 +76,19 @@ const REPORT_LOOKUPS: usize = 9;
 /// lookups fall on different weekdays: some funds don't publish a NAV every
 /// weekday.
 const REPORT_LOOKUP_STEP_WEEKDAYS: usize = 6;
-/// The NAV history report's first line. Rows are read by position, so a report
-/// with other columns isn't read.
-const REPORT_HEADER: &str = "Scheme Code;NAV Name;Plan;Option;ISIN Div Payout/ISIN Growth;ISIN Div Reinvestment;Net Asset Value;Date";
+/// The NAV history report's column headings, in order. Rows are read by
+/// position, so a report with other columns isn't read. The second column has
+/// been headed both "NAV Name" and "Scheme Name", so its heading isn't checked.
+const REPORT_COLUMNS: [&str; 8] = [
+    "Scheme Code",
+    "",
+    "Plan",
+    "Option",
+    "ISIN Div Payout/ISIN Growth",
+    "ISIN Div Reinvestment",
+    "Net Asset Value",
+    "Date",
+];
 /// What AMFI's page says for a day without NAVs.
 const REPORT_NO_DATA: &str = "No data found on the basis of selected parameters for this report";
 
@@ -627,7 +637,12 @@ fn report_text(status: StatusCode, body: &str) -> Result<Option<&str>, MarketDat
             "NAV history report returned HTTP {status}"
         )));
     }
-    if body.trim_start().lines().next() == Some(REPORT_HEADER) {
+    if body
+        .trim_start()
+        .lines()
+        .next()
+        .is_some_and(is_report_header)
+    {
         Ok(Some(body))
     } else if body.contains(REPORT_NO_DATA) {
         Ok(None)
@@ -636,6 +651,16 @@ fn report_text(status: StatusCode, body: &str) -> Result<Option<&str>, MarketDat
             "NAV history report: unexpected response".to_string(),
         ))
     }
+}
+
+/// Whether `line` heads a NAV history report with the columns rows are read by.
+fn is_report_header(line: &str) -> bool {
+    let headings: Vec<&str> = line.split(';').map(str::trim).collect();
+    headings.len() == REPORT_COLUMNS.len()
+        && headings
+            .iter()
+            .zip(REPORT_COLUMNS)
+            .all(|(heading, expected)| expected.is_empty() || *heading == expected)
 }
 
 /// A NAV dated midnight UTC, so its day is the same in every time zone's storage.
@@ -1002,9 +1027,9 @@ PPFAS Mutual Fund\r
     }
 
     /// Lines from AMFI's NAV history report for 17 March 2017, including its
-    /// headings, placeholder and malformed ISIN cells, and an ISIN listed under
-    /// two codes.
-    const REPORT: &str = "Scheme Code;NAV Name;Plan;Option;ISIN Div Payout/ISIN Growth;ISIN Div Reinvestment;Net Asset Value;Date\r
+    /// headings as served in December 2026, placeholder and malformed ISIN
+    /// cells, and an ISIN listed under two codes.
+    const REPORT: &str = "Scheme Code;Scheme Name;Plan;Option;ISIN Div Payout/ISIN Growth;ISIN Div Reinvestment;Net Asset Value;Date\r
 \r
 Open Ended Schemes ( Income )\r
 \r
@@ -1017,7 +1042,8 @@ Tata Mutual Fund\r
 139252;Reliance Dual Advantage Fixed Tenure Fund IX- Plan C- Dividend Payout Option;;;INF204KB1304;;10.9848;17-Mar-2017\r
 ";
 
-    /// A report that lists only another fund (its line from 17 March 2017).
+    /// A report that lists only another fund (its line from 17 March 2017),
+    /// with the second column's older heading.
     const OTHER_REPORT: &str = "Scheme Code;NAV Name;Plan;Option;ISIN Div Payout/ISIN Growth;ISIN Div Reinvestment;Net Asset Value;Date\r
 119661;Aditya Birla Sun Life Tax Plan - Direct Plan - Growth Option;;;INF209K01VV9;;32.63;17-Mar-2017\r
 ";
@@ -1066,11 +1092,15 @@ Tata Mutual Fund\r
             report_text(StatusCode::OK, NO_DATA).expect("a day without NAVs"),
             None
         );
+        assert!(report_text(StatusCode::OK, OTHER_REPORT)
+            .expect("a report with the older heading")
+            .is_some());
         // A page without the no-data message, such as the one an invalid date
         // redirects to, isn't a report.
         for body in [
             "<html><head><title>View/Download NAV History</title></head></html>",
             "Scheme Code;unrelated csv",
+            "Scheme Code;Scheme Name;Plan;Option;ISIN;ISIN Div Reinvestment;Net Asset Value;Date",
             NAV_ALL,
             r#"{"error":"No data found"}"#,
             "<html>No data found</html>",
