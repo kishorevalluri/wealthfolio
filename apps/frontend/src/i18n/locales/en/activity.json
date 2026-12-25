@@ -1242,7 +1242,8 @@
       "createAsset": "Create Asset",
       "skip": "Skip",
       "skipAsset": "Skip asset and its rows from import",
-      "delisted": "Delisted"
+      "delisted": "Delisted",
+      "closedFund": "Closed fund"
     },
     "holdings": {
       "columns": "Columns",

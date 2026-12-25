@@ -1224,7 +1224,8 @@
       "createAsset": "자산 만들기",
       "skip": "건너뛰기",
       "skipAsset": "이 자산과 해당 행을 가져오지 않음",
-      "delisted": "상장폐지"
+      "delisted": "상장폐지",
+      "closedFund": "종료된 펀드"
     },
     "holdings": {
       "columns": "열",

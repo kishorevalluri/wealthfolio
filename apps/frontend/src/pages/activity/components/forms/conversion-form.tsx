@@ -79,7 +79,8 @@ export const createConversionFormSchema = (t?: TFunction) =>
       toSymbolInstrumentType: z.string().nullable().optional(),
       toAssetMetadata: assetMetadataSchema,
       toQuoteMode: z.enum([QuoteMode.MARKET, QuoteMode.MANUAL]).optional(),
-      // Empty for a conversion; a percentage between 0 and 100 for a demerger.
+      // Empty for a conversion; a percentage from 0 up to 100 for a demerger
+      // (0 for a fund's segregated portfolio valued nil when created).
       costMovedPercent: z.preprocess(
         (value) => (value === "" || value === null ? undefined : value),
         z.coerce
@@ -92,7 +93,7 @@ export const createConversionFormSchema = (t?: TFunction) =>
               ),
             ),
           })
-          .gt(0, {
+          .gte(0, {
             message: msg(
               t,
               "activity:form.err_demerger_cost_share",

@@ -1281,7 +1281,8 @@
       "createAsset": "Crea asset",
       "skip": "Salta",
       "skipAsset": "Escludi il titolo e le sue righe dall'importazione",
-      "delisted": "Delistata"
+      "delisted": "Delistata",
+      "closedFund": "Fondo chiuso"
     },
     "holdings": {
       "columns": "Colonne",
