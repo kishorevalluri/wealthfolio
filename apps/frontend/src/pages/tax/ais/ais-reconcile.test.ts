@@ -1,7 +1,14 @@
 import { describe, expect, it } from "vitest";
 import type { IndianCapitalGainCalculation, IndianTaxYearSummary } from "@/lib/types";
 import { parseAisCsv, parseAisDate, parseAisFile, parseAmount } from "./ais-parser";
-import { nameScore, reconcileAis, reconcileDividends } from "./ais-reconcile";
+import {
+  listedWholeAndPerLot,
+  nameScore,
+  reconcileAis,
+  reconcileDividends,
+  saleAdvice,
+  type SaleFlag,
+} from "./ais-reconcile";
 
 function calc(overrides: Partial<IndianCapitalGainCalculation>): IndianCapitalGainCalculation {
   return {
@@ -413,5 +420,125 @@ describe("AIS reconciliation", () => {
         reportedBy: "CENTRAL DEPOSITORY SERVICES(I) LIMITED",
       }),
     );
+  });
+});
+
+describe("AIS sale actions", () => {
+  const ISIN = "INE000S01017";
+  const sampleCalc = (over: Partial<IndianCapitalGainCalculation> = {}) =>
+    calc({
+      assetId: "SAMPLEPUMP",
+      assetName: "Sample Pumps Ltd",
+      isin: ISIN,
+      disposalDate: "2025-09-17",
+      quantity: "13",
+      salePricePerUnit: "211.3",
+      proceeds: "2746.9",
+      workings: { saleActivityId: "sell-7", accountId: "acc-1" } as never,
+      ...over,
+    });
+  const aisSale = (over: Record<string, unknown> = {}) => ({
+    code: "SFT-018",
+    date: "2025-09-18",
+    name: "SAMPLE PUMPS LIMITED",
+    isin: ISIN,
+    quantity: 13,
+    consideration: 2746.9,
+    ...over,
+  });
+  const rowsOf = (sales: ReturnType<typeof aisSale>[], calcs: IndianCapitalGainCalculation[]) =>
+    reconcileAis(
+      { dividends: [], skipped: 0, sales },
+      summary({ calculations: calcs }),
+    ).scrips.flatMap((s) => s.rows);
+
+  it("offers AIS's price on the one sell when the sale value differs", () => {
+    const [row] = rowsOf([aisSale({ consideration: 2795.0 })], [sampleCalc()]);
+    expect(row.status).toBe("different");
+    const advice = saleAdvice(row);
+    expect(advice.keepApp).toBeUndefined();
+    expect(advice.action).toEqual({
+      kind: "use-ais",
+      activityId: "sell-7",
+      accountId: "acc-1",
+      before: { quantity: 13, unitPrice: 211.3 },
+      after: { quantity: 13, unitPrice: 215 },
+    });
+  });
+
+  it("offers nothing for a matching sale, or when several sells make up the day", () => {
+    expect(saleAdvice(rowsOf([aisSale()], [sampleCalc()])[0]).action.kind).toBe("none");
+    const [row] = rowsOf(
+      [aisSale({ quantity: 20, consideration: 4226 })],
+      [
+        sampleCalc({ quantity: "7", proceeds: "1479.1" }),
+        sampleCalc({
+          quantity: "6",
+          proceeds: "1267.8",
+          workings: { saleActivityId: "sell-8", accountId: "acc-1" } as never,
+        }),
+      ],
+    );
+    expect(row.status).toBe("different");
+    expect(saleAdvice(row).action.kind).toBe("none");
+  });
+
+  it("offers to add a sale only AIS has, with AIS's figures", () => {
+    const [row] = rowsOf([aisSale({ date: "2025-10-09" })], []);
+    expect(row.status).toBe("ais-only");
+    const { action, keepApp } = saleAdvice(row);
+    expect(keepApp).toBeUndefined();
+    expect(action).toMatchObject({
+      kind: "add-sale",
+      isin: ISIN,
+      date: "2025-10-09",
+      figures: { quantity: 13, unitPrice: 211.3 },
+    });
+  });
+
+  it("points to the no-purchase flag instead of adding the sale twice", () => {
+    const flag: SaleFlag = {
+      kind: "missing-purchase",
+      issueId: "issue-1",
+      assetId: "OTHERID",
+      isin: ISIN,
+      saleDate: "2025-10-08",
+    };
+    const [row] = rowsOf([aisSale({ date: "2025-10-09" })], []);
+    expect(saleAdvice(row, [flag]).action).toEqual({ kind: "flag", flag });
+    // A flag on another day is another sale.
+    expect(saleAdvice(row, [{ ...flag, saleDate: "2025-08-01" }]).action.kind).toBe("add-sale");
+  });
+
+  it("points a partly recorded sale to its flag, not to a bigger quantity", () => {
+    const flag: SaleFlag = {
+      kind: "transfer",
+      issueId: "issue-2",
+      assetId: "SAMPLEPUMP",
+      saleDate: "2025-09-17",
+    };
+    const [row] = rowsOf([aisSale({ quantity: 21, consideration: 4437.3 })], [sampleCalc()]);
+    expect(saleAdvice(row, [flag]).action).toEqual({ kind: "flag", flag });
+  });
+
+  it("says to keep the app's figures when AIS lists a sale whole and per lot", () => {
+    const entries = [
+      aisSale({ quantity: 13, consideration: 2746.9 }),
+      aisSale({ quantity: 8, consideration: 1690.4 }),
+      aisSale({ quantity: 5, consideration: 1056.5 }),
+    ];
+    expect(listedWholeAndPerLot(entries)).toBe(true);
+    const rows = rowsOf(entries, [sampleCalc()]);
+    expect(rows).toHaveLength(1);
+    const advice = saleAdvice(rows[0]);
+    expect(advice.action.kind).toBe("none");
+    expect(advice.keepApp).toMatch(/twice/);
+  });
+
+  it("warns that an early-April sale likely belongs to the previous year", () => {
+    const [row] = rowsOf([aisSale({ date: "2025-04-02" })], []);
+    const advice = saleAdvice(row);
+    expect(advice.action.kind).toBe("add-sale");
+    expect(advice.keepApp).toMatch(/previous year/);
   });
 });

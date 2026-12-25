@@ -1,4 +1,13 @@
-import type { IndianTaxYearSummary } from "@/lib/types";
+import { useHealthStatus } from "@/hooks/use-health";
+import type { HealthIssue, IndianTaxYearSummary } from "@/lib/types";
+import {
+  AddPurchaseDialog,
+  isMissingPurchase,
+} from "@/pages/health/components/add-purchase-dialog";
+import {
+  MarkTransferDialog,
+  isPossibleOwnTransfer,
+} from "@/pages/health/components/mark-transfer-dialog";
 import { Badge } from "@wealthfolio/ui/components/ui/badge";
 import { Button } from "@wealthfolio/ui/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@wealthfolio/ui/components/ui/card";
@@ -26,11 +35,17 @@ import { parseAisFile, type AisStatement } from "../ais/ais-parser";
 import {
   appDividends,
   reconcileAis,
+  saleAdvice,
   type DividendRow,
   type ReconStatus,
+  type SaleAction,
+  type SaleFlag,
   type SaleRow,
   type ScripTotals,
 } from "../ais/ais-reconcile";
+import { AddAisSaleDialog, UseAisValuesDialog, saleFlagsFromIssues } from "./ais-sale-actions";
+
+type OnSaleAction = (row: SaleRow, action: SaleAction) => void;
 
 const MANUAL_KEY = "wf.ais.manualPairs";
 
@@ -242,7 +257,59 @@ function DividendTable({
   );
 }
 
-function SaleDetail({ row }: { row: SaleRow }) {
+function SaleActions({
+  row,
+  flags,
+  onAction,
+}: {
+  row: SaleRow;
+  flags: SaleFlag[];
+  onAction: OnSaleAction;
+}) {
+  const { action, keepApp } = saleAdvice(row, flags);
+  if (action.kind === "none" && !keepApp) return null;
+  return (
+    <div className="flex flex-wrap items-center gap-2 pt-1" data-testid="ais-sale-actions">
+      {keepApp && <p className="text-warning w-full">{keepApp}</p>}
+      {action.kind === "flag" && (
+        <>
+          <p className="text-muted-foreground w-full">
+            {action.flag.kind === "missing-purchase"
+              ? "The app has this sale, but no purchase for it, so it is left out of the gains. Add the purchase rather than another sale."
+              : "The app has this sale, but the shares were likely moved in from another of your accounts, so it is left out of the gains. Mark the transfer rather than adding another sale."}
+          </p>
+          <Button size="sm" variant="secondary" onClick={() => onAction(row, action)}>
+            {action.flag.kind === "missing-purchase" ? "Add the purchase" : "Mark as transfer"}
+          </Button>
+        </>
+      )}
+      {action.kind === "add-sale" && (
+        <Button
+          size="sm"
+          variant={keepApp ? "ghost" : "secondary"}
+          onClick={() => onAction(row, action)}
+        >
+          {keepApp ? "Add it anyway" : "Add this sale"}
+        </Button>
+      )}
+      {action.kind === "use-ais" && (
+        <Button size="sm" variant="secondary" onClick={() => onAction(row, action)}>
+          Use AIS values
+        </Button>
+      )}
+    </div>
+  );
+}
+
+function SaleDetail({
+  row,
+  flags,
+  onAction,
+}: {
+  row: SaleRow;
+  flags: SaleFlag[];
+  onAction: OnSaleAction;
+}) {
   return (
     <div className="space-y-1 border-b py-2 text-xs last:border-b-0">
       <div className="flex flex-wrap items-center gap-2">
@@ -299,11 +366,20 @@ function SaleDetail({ row }: { row: SaleRow }) {
         </div>
       </div>
       <Hints hints={row.hints} />
+      <SaleActions row={row} flags={flags} onAction={onAction} />
     </div>
   );
 }
 
-function SalesTable({ scrips }: { scrips: ScripTotals[] }) {
+function SalesTable({
+  scrips,
+  flags,
+  onAction,
+}: {
+  scrips: ScripTotals[];
+  flags: SaleFlag[];
+  onAction: OnSaleAction;
+}) {
   const [open, setOpen] = useState<Record<string, boolean>>({});
   if (!scrips.length)
     return <p className="text-muted-foreground text-sm">No sales on either side.</p>;
@@ -358,7 +434,7 @@ function SalesTable({ scrips }: { scrips: ScripTotals[] }) {
                 <TableRow className="bg-muted/30 hover:bg-muted/30">
                   <TableCell colSpan={8}>
                     {s.rows.map((r, i) => (
-                      <SaleDetail key={i} row={r} />
+                      <SaleDetail key={i} row={r} flags={flags} onAction={onAction} />
                     ))}
                   </TableCell>
                 </TableRow>
@@ -407,6 +483,18 @@ export function AisReconciliationCard({ summary }: { summary: IndianTaxYearSumma
   const [pan, setPan] = useState("");
   const [dob, setDob] = useState("");
   const [opening, setOpening] = useState(false);
+  // Each sale action opens a form; nothing changes until the user saves it.
+  const { data: health } = useHealthStatus();
+  const issues = useMemo(() => health?.issues ?? [], [health]);
+  const flags = useMemo(() => saleFlagsFromIssues(issues), [issues]);
+  const [pending, setPending] = useState<{ row: SaleRow; action: SaleAction } | null>(null);
+  const pendingFlag = pending?.action.kind === "flag" ? pending.action.flag : null;
+  const flagIssue: HealthIssue | null = pendingFlag
+    ? (issues.find((i) => i.id === pendingFlag.issueId) ?? null)
+    : null;
+  const closeAction = (open: boolean) => {
+    if (!open) setPending(null);
+  };
 
   const result = useMemo(
     () => (statement ? reconcileAis(statement, summary, manual) : null),
@@ -612,15 +700,37 @@ export function AisReconciliationCard({ summary }: { summary: IndianTaxYearSumma
             </div>
             <div className="space-y-2">
               <p className="text-sm font-medium">Sales by security</p>
-              <SalesTable scrips={scrips} />
+              <SalesTable
+                scrips={scrips}
+                flags={flags}
+                onAction={(row, action) => setPending({ row, action })}
+              />
             </div>
             <p className="text-muted-foreground text-xs">
               Amounts within ₹1 count as matching. Click a row for each side's entries. AIS
               dividends reported under both SFT-015 and TDS-194 are counted once. Form 26AS is what
-              the department credits TDS from.
+              the department credits TDS from. Changing anything to match AIS is optional and only
+              happens when you save it.
             </p>
           </>
         )}
+        <UseAisValuesDialog
+          action={pending?.action.kind === "use-ais" ? pending.action : null}
+          name={pending?.row.name ?? ""}
+          onOpenChange={closeAction}
+        />
+        <AddAisSaleDialog
+          action={pending?.action.kind === "add-sale" ? pending.action : null}
+          onOpenChange={closeAction}
+        />
+        <AddPurchaseDialog
+          issue={flagIssue && isMissingPurchase(flagIssue) ? flagIssue : null}
+          onOpenChange={closeAction}
+        />
+        <MarkTransferDialog
+          issue={flagIssue && isPossibleOwnTransfer(flagIssue) ? flagIssue : null}
+          onOpenChange={closeAction}
+        />
       </CardContent>
     </Card>
   );
