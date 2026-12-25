@@ -1,0 +1,145 @@
+import { ActivityType } from "@/lib/constants";
+import type { ActivityImport } from "@/lib/types";
+
+/**
+ * Statements and contract notes list trades but never the bank transfers that
+ * paid for them. Imported alone, every purchase takes the account's cash below
+ * zero, so its value, Net Worth and returns come out wrong.
+ *
+ * These helpers add the missing money: for each account, day and currency, one
+ * DEPOSIT for the cash that day's trades took out, or one WITHDRAWAL for the
+ * cash they brought in. Cash then stays where it was, and returns count the
+ * money that went in and came out on the right days.
+ */
+
+/** Activity types that move money in or out of an account. */
+const CASH_FLOW_TYPES = new Set<string>([
+  ActivityType.DEPOSIT,
+  ActivityType.WITHDRAWAL,
+  ActivityType.TRANSFER_IN,
+  ActivityType.TRANSFER_OUT,
+]);
+
+function toNumber(value: ActivityImport["amount"]): number {
+  if (value === null || value === undefined || value === "") return 0;
+  const parsed = typeof value === "number" ? value : Number(value);
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+/**
+ * Signed cash effect of a BUY or SELL: the amount when the row has one (the
+ * final cash figure, as the portfolio engine reads it), otherwise quantity ×
+ * price with charges added to a purchase or taken off a sale. `null` for any
+ * other row or a trade without a usable figure.
+ */
+export function tradeCashEffect(activity: ActivityImport): number | null {
+  const type = activity.activityType;
+  if (type !== ActivityType.BUY && type !== ActivityType.SELL) return null;
+
+  const amount = Math.abs(toNumber(activity.amount));
+  let cash = amount;
+  if (cash === 0) {
+    const gross = Math.abs(
+      toNumber(activity.quantity) * toNumber(activity.unitPrice),
+    );
+    if (gross === 0) return null;
+    const charges =
+      Math.abs(toNumber(activity.fee)) + Math.abs(toNumber(activity.tax));
+    cash = type === ActivityType.BUY ? gross + charges : gross - charges;
+  }
+  return type === ActivityType.BUY ? -cash : cash;
+}
+
+/** Whether a row moves money in or out rather than trading. */
+function isCashFlow(activity: ActivityImport): boolean {
+  if (!CASH_FLOW_TYPES.has(activity.activityType)) return false;
+  // A transfer of shares between accounts carries a symbol; it moves no money.
+  return !activity.symbol?.trim() && !activity.assetId;
+}
+
+/**
+ * Whether adding money in and out suits these rows: they include trades and
+ * no deposits, withdrawals or cash transfers. A file that has its own cash
+ * movements is left alone.
+ */
+export function shouldOfferFunding(activities: ActivityImport[]): boolean {
+  return (
+    activities.some((activity) => tradeCashEffect(activity) !== null) &&
+    !activities.some(isCashFlow)
+  );
+}
+
+/** The calendar day of an import date, which may also carry a time. */
+function dayOf(date: ActivityImport["date"]): string | null {
+  if (date instanceof Date) {
+    return Number.isNaN(date.getTime())
+      ? null
+      : date.toISOString().slice(0, 10);
+  }
+  const text = date?.trim();
+  if (!text) return null;
+  return /^\d{4}-\d{2}-\d{2}/.test(text) ? text.slice(0, 10) : text;
+}
+
+export interface FundingLabels {
+  /** Comment on a deposit for a day's purchases. */
+  deposit: string;
+  /** Comment on a withdrawal for a day's sale proceeds. */
+  withdrawal: string;
+}
+
+/**
+ * One DEPOSIT or WITHDRAWAL per account, day and currency that nets out the
+ * cash of that day's trades. Days whose trades net to zero get none. Rows are
+ * numbered after `firstLineNumber` so they never take a file row's number.
+ */
+export function buildFundingActivities(
+  activities: ActivityImport[],
+  labels: FundingLabels,
+  firstLineNumber: number,
+): ActivityImport[] {
+  interface DayTotal {
+    accountId: string;
+    currency: string;
+    date: ActivityImport["date"];
+    cents: number;
+  }
+  const totals = new Map<string, DayTotal>();
+
+  for (const activity of activities) {
+    const cash = tradeCashEffect(activity);
+    const day = dayOf(activity.date);
+    if (cash === null || day === null || !activity.accountId) continue;
+    const currency = activity.currency?.trim() ?? "";
+    const key = `${activity.accountId}\u0000${day}\u0000${currency}`;
+    const total = totals.get(key) ?? {
+      accountId: activity.accountId,
+      currency,
+      date: activity.date,
+      cents: 0,
+    };
+    // Whole paise or cents, so many rows don't build up rounding error.
+    total.cents += Math.round(cash * 100);
+    totals.set(key, total);
+  }
+
+  const funding: ActivityImport[] = [];
+  for (const total of totals.values()) {
+    if (total.cents === 0) continue;
+    const isDeposit = total.cents < 0;
+    funding.push({
+      accountId: total.accountId,
+      activityType: isDeposit ? ActivityType.DEPOSIT : ActivityType.WITHDRAWAL,
+      date: total.date,
+      symbol: "",
+      amount: Math.abs(total.cents) / 100,
+      currency: total.currency,
+      comment: isDeposit ? labels.deposit : labels.withdrawal,
+      isValid: true,
+      isDraft: false,
+      forceImport: false,
+      lineNumber: firstLineNumber + funding.length + 1,
+    });
+  }
+  return funding;
+}
