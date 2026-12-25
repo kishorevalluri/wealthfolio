@@ -214,3 +214,20 @@ fn a_loss_sale_of_whole_shares_counts_only_those_shares() {
     assert_eq!(sale.gain(), dec!(-1000));
     assert_eq!(sale.value, dec!(2000));
 }
+
+#[test]
+fn a_loss_lot_before_a_gain_lot_with_no_limit_does_not_overflow() {
+    // The oldest lot is at a loss (bought at 300), the next at a gain.
+    let lots = valued(
+        &[
+            lot("dear", "2023-03-07", "3", "900"),
+            lot("cheap", "2024-02-13", "7", "770"),
+        ],
+        dec!(170),
+        "2026-01-15",
+    );
+    let sale = suggest_gain_sale(&lots, Decimal::MAX, false).expect("a sale");
+    assert_eq!(sale.quantity, dec!(10));
+    // −390 on the first lot, +420 on the second.
+    assert_eq!(sale.long_term_gain, dec!(30));
+}
