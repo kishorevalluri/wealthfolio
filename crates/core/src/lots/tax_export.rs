@@ -148,6 +148,7 @@ mod tests {
                 cost_per_unit: dec!(1000),
                 fmv_per_unit_2018: Some(dec!(1500)),
                 transfer_expenses: dec!(0),
+                workings: Default::default(),
             }],
             ..Default::default()
         };

@@ -3151,6 +3151,37 @@ export interface IndianCapitalGainCalculation {
   costPerUnit?: string;
   fmvPerUnit2018?: string;
   transferExpenses?: string;
+  /** How the row was worked out (older servers leave it out). */
+  workings?: IndianGainWorkings;
+}
+
+/** Which rule set the cost behind a gain. */
+export type IndianCostRule =
+  | "actual"
+  | "grandfathered"
+  | "grandfathering_actual_higher"
+  | "grandfathering_no_value"
+  | "indexed"
+  | "no_indexation_ten_percent"
+  | "buyback_deemed_dividend";
+
+export interface IndianGainWorkings {
+  /** The sell: one sale can use several bought lots. */
+  saleActivityId: string;
+  accountId: string;
+  /** FIFO, or FIFO_SAME_DAY (same-day buys matched first). */
+  costBasisMethod: string;
+  /** Long-term when held for more than this many months. */
+  longTermAfterMonths: number;
+  costRule: IndianCostRule;
+  /** STT on the sale: inside the sale value, not deductible. */
+  saleStt: string;
+  /** STT on the purchase: left out of the cost. */
+  purchaseStt: string;
+  ciiPurchase?: string | null;
+  ciiSale?: string | null;
+  /** The asset whose 31 Jan 2018 value was used, when a merger carried the lot in. */
+  fmvSourceAssetName?: string | null;
 }
 
 export interface IndianSpecialRateGain {

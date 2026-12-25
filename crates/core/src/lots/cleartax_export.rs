@@ -478,6 +478,7 @@ mod tests {
             cost_per_unit: cost / qty,
             fmv_per_unit_2018: fmv,
             transfer_expenses: Decimal::ZERO,
+            workings: Default::default(),
         }
     }
 

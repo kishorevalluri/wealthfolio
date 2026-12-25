@@ -277,8 +277,22 @@ pub fn determine_holding_period_category(
         return HoldingPeriodCategory::ShortTerm;
     }
 
+    let months = long_term_after_months(disposal_date, classification);
+    if held_more_than(acquisition_date, disposal_date, months) {
+        HoldingPeriodCategory::LongTerm
+    } else {
+        HoldingPeriodCategory::ShortTerm
+    }
+}
+
+/// Months a lot must be held for *more than* to be long-term (Section
+/// 2(42A)), on a sale date. Section 50AA sales are short-term whatever this says.
+pub fn long_term_after_months(
+    disposal_date: NaiveDate,
+    classification: IndianAssetTaxClassification,
+) -> u32 {
     let post_budget = disposal_date >= budget_2024_date();
-    let months = match classification {
+    match classification {
         IndianAssetTaxClassification::EquityListed | IndianAssetTaxClassification::EquityMf => 12,
         IndianAssetTaxClassification::ReitInvIt => {
             if post_budget {
@@ -305,12 +319,6 @@ pub fn determine_holding_period_category(
                 36
             }
         }
-    };
-
-    if held_more_than(acquisition_date, disposal_date, months) {
-        HoldingPeriodCategory::LongTerm
-    } else {
-        HoldingPeriodCategory::ShortTerm
     }
 }
 
@@ -337,6 +345,54 @@ pub fn determine_tax_section(
         (false, HoldingPeriodCategory::ShortTerm) => IndianTaxSection::SlabStcg,
         (false, HoldingPeriodCategory::LongTerm) => IndianTaxSection::Sec112,
     }
+}
+
+/// Which rule set the cost used for a lot's gain, so the tax page can explain it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum IndianCostRule {
+    /// What was paid, including the buy's brokerage (not its STT).
+    #[default]
+    Actual,
+    /// Bought on or before 31 Jan 2018 and the 31 Jan 2018 value raised the
+    /// cost (Section 55(2)(ac)).
+    Grandfathered,
+    /// Bought on or before 31 Jan 2018, but what was paid was higher than the
+    /// 31 Jan 2018 value (capped at the sale value), so it stays.
+    GrandfatheringActualHigher,
+    /// Bought on or before 31 Jan 2018, but no 31 Jan 2018 value is known.
+    GrandfatheringNoValue,
+    /// Cost raised by the Cost Inflation Index (Section 112 before 23 Jul 2024).
+    Indexed,
+    /// Section 112 proviso: 10% on the gain without indexation was lower.
+    NoIndexationTenPercent,
+    /// A buyback from 1 Oct 2024 to 31 Mar 2026: the payment is a dividend, so
+    /// the sale value is nil and the cost is a capital loss.
+    BuybackDeemedDividend,
+}
+
+/// The steps behind one row's gain, for explaining it in plain words.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct IndianGainWorkings {
+    /// The SELL activity: one sale can use several lots.
+    pub sale_activity_id: String,
+    pub account_id: String,
+    /// How lots were picked: FIFO, or FIFO with same-day buys first.
+    pub cost_basis_method: String,
+    /// The lot is long-term when held for more than this many months.
+    pub long_term_after_months: u32,
+    pub cost_rule: IndianCostRule,
+    /// STT on the sale (share of this lot): in the sale value, not deductible.
+    pub sale_stt: Decimal,
+    /// STT on the purchase (share of this lot): left out of the cost.
+    pub purchase_stt: Decimal,
+    /// Cost Inflation Index of the purchase and sale years, when indexed.
+    pub cii_purchase: Option<Decimal>,
+    pub cii_sale: Option<Decimal>,
+    /// Name of the asset whose 31 Jan 2018 value was used, when a merger
+    /// carried the lot in from another asset.
+    pub fmv_source_asset_name: Option<String>,
 }
 
 /// Individual lot disposal tax calculation result
@@ -370,6 +426,9 @@ pub struct IndianCapitalGainCalculation {
     pub cost_per_unit: Decimal,
     pub fmv_per_unit_2018: Option<Decimal>,
     pub transfer_expenses: Decimal,
+    /// How the row was worked out, for the tax page's explanation.
+    #[serde(default)]
+    pub workings: IndianGainWorkings,
 }
 
 /// Gains taxed at one special rate, after loss set-off and the Section 112A
@@ -727,16 +786,28 @@ pub fn calculate_indian_capital_gains(
             );
         }
 
+        let mut cost_rule = IndianCostRule::Actual;
         let deemed_cost = if tax_section == IndianTaxSection::Sec112a {
-            calculate_grandfathered_cost_basis(
+            let deemed = calculate_grandfathered_cost_basis(
                 acq_date,
                 cost_basis,
                 fmv_per_unit_2018.map(|fmv| fmv * qty),
                 proceeds,
-            )
+            );
+            if acq_date <= grandfathering_cutoff() {
+                cost_rule = if fmv_per_unit_2018.is_none() {
+                    IndianCostRule::GrandfatheringNoValue
+                } else if deemed > cost_basis {
+                    IndianCostRule::Grandfathered
+                } else {
+                    IndianCostRule::GrandfatheringActualHigher
+                };
+            }
+            deemed
         } else {
             cost_basis
         };
+        let mut cii = (None, None);
         // Section 112 before 23 Jul 2024: 20% on the indexed gain. For a
         // listed security that isn't a unit (here, SGBs), 10% on the gain
         // without indexation applies when lower.
@@ -754,12 +825,21 @@ pub fn calculate_indian_capital_gains(
                     {
                         rate = Some(Decimal::new(10, 2));
                         bucket = Some(Bucket::Ltcg112PreProviso);
+                        cost_rule = IndianCostRule::NoIndexationTenPercent;
                     } else {
                         deemed_cost = indexed;
+                        cost_rule = IndianCostRule::Indexed;
+                        cii = (
+                            cost_inflation_index(financial_year_of(acq_date)),
+                            cost_inflation_index(financial_year_of(disp_date)),
+                        );
                     }
                 }
                 None => unindexed = true,
             }
+        }
+        if deemed_dividend {
+            cost_rule = IndianCostRule::BuybackDeemedDividend;
         }
         let gross_gain = proceeds - deemed_cost - transfer_expenses;
 
@@ -823,6 +903,25 @@ pub fn calculate_indian_capital_gains(
             cost_per_unit,
             fmv_per_unit_2018,
             transfer_expenses,
+            workings: IndianGainWorkings {
+                sale_activity_id: d.disposal_activity_id.clone(),
+                account_id: d.account_id.clone(),
+                cost_basis_method: d.cost_basis_method.clone(),
+                long_term_after_months: long_term_after_months(disp_date, classification),
+                cost_rule,
+                sale_stt: if deemed_dividend {
+                    Decimal::ZERO
+                } else {
+                    charge.sale_tax
+                },
+                purchase_stt: charge.purchase_tax,
+                cii_purchase: cii.0,
+                cii_sale: cii.1,
+                fmv_source_asset_name: (fmv_asset_id != d.asset_id)
+                    .then(|| asset_info.get(fmv_asset_id).map(|i| i.name.clone()))
+                    .flatten()
+                    .filter(|n| !n.is_empty()),
+            },
         });
     }
 
@@ -1309,6 +1408,74 @@ mod tests {
         assert_eq!(row.deemed_cost, dec!(150000));
         assert_eq!(row.gross_gain, dec!(50000));
         assert_eq!(row.tax_section, IndianTaxSection::Sec112a);
+        assert_eq!(row.workings.cost_rule, IndianCostRule::Grandfathered);
+        assert_eq!(row.workings.long_term_after_months, 12);
+        assert_eq!(row.workings.sale_activity_id, "act-0");
+        assert_eq!(row.workings.cost_basis_method, "FIFO");
+    }
+
+    #[test]
+    fn workings_name_the_cost_rule_and_stt() {
+        use IndianAssetTaxClassification::*;
+        let base = |bought, fmv| Sale {
+            asset: "A",
+            class: EquityListed,
+            bought,
+            sold: date(2025, 6, 2),
+            qty: dec!(10),
+            cost: dec!(10000),
+            proceeds: dec!(12000),
+            fmv_per_unit: fmv,
+        };
+        // Paid more than the 31 Jan 2018 value: the price paid stays.
+        let rule = |s: Sale| run(&[s], 2025).calculations[0].workings.cost_rule;
+        assert_eq!(
+            rule(base(date(2017, 3, 1), Some(dec!(800)))),
+            IndianCostRule::GrandfatheringActualHigher
+        );
+        assert_eq!(
+            rule(base(date(2017, 3, 1), None)),
+            IndianCostRule::GrandfatheringNoValue
+        );
+        assert_eq!(
+            rule(base(date(2019, 3, 1), Some(dec!(800)))),
+            IndianCostRule::Actual
+        );
+
+        let charges = HashMap::from([(
+            "disp-0".to_string(),
+            IndianDisposalCharges {
+                sale_fee: dec!(20),
+                sale_tax: dec!(12),
+                purchase_tax: dec!(10),
+                buyback: false,
+            },
+        )]);
+        let w = run_with_charges(&[base(date(2019, 3, 1), None)], &charges, 2025).calculations[0]
+            .workings
+            .clone();
+        assert_eq!(w.sale_stt, dec!(12));
+        assert_eq!(w.purchase_stt, dec!(10));
+
+        // Indexed: the two index values are kept.
+        let debt = run(
+            &[sale(
+                "debt",
+                DebtMf,
+                date(2019, 4, 10),
+                date(2024, 6, 1),
+                dec!(100000),
+                dec!(150000),
+            )],
+            2024,
+        );
+        let w = &debt.calculations[0].workings;
+        assert_eq!(w.cost_rule, IndianCostRule::Indexed);
+        assert_eq!(
+            (w.cii_purchase, w.cii_sale),
+            (Some(dec!(289)), Some(dec!(363)))
+        );
+        assert_eq!(w.long_term_after_months, 36);
     }
 
     #[test]
