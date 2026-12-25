@@ -6,6 +6,7 @@ import type { DraftActivity } from "../context";
 import { HoldingsFormat } from "../steps/holdings-mapping-step";
 import {
   canProceedFromAssetReviewStep,
+  findSecurityNameColumn,
   holdingsImportHasAssets,
   type AssetReviewProceedInput,
 } from "./asset-review-utils";
@@ -204,5 +205,13 @@ describe("canProceedFromAssetReviewStep", () => {
         }),
       ),
     ).toBe(true);
+  });
+});
+
+describe("findSecurityNameColumn", () => {
+  it("finds a contract note's Name column", () => {
+    expect(findSecurityNameColumn(["Date", "Symbol", "ISIN", "Name", "Quantity"])).toBe(3);
+    expect(findSecurityNameColumn(["Date", " Security Name ", "Qty"])).toBe(1);
+    expect(findSecurityNameColumn(["Date", "Symbol"])).toBe(-1);
   });
 });

@@ -23,6 +23,7 @@ import type {
 import {
   applyAssetResolution,
   buildImportAssetCandidateFromDraft,
+  findSecurityNameColumn,
 } from "../utils/asset-review-utils";
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -604,6 +605,8 @@ export function ImportProvider({ children, initialAccountId }: ImportProviderPro
   accountIdRef.current = state.accountId;
   const draftRevisionRef = useRef(state.draftRevision);
   draftRevisionRef.current = state.draftRevision;
+  const headersRef = useRef(state.headers);
+  headersRef.current = state.headers;
 
   const validateDrafts = useCallback(
     async (drafts: DraftActivity[], options?: { revision?: number }): Promise<ValidationResult> => {
@@ -775,8 +778,14 @@ export function ImportProvider({ children, initialAccountId }: ImportProviderPro
     async (drafts: DraftActivity[], options?: { revision?: number }) => {
       const run = ++previewRunRef.current;
       const requestedRevision = options?.revision ?? draftRevisionRef.current;
+      const nameColumn = findSecurityNameColumn(headersRef.current);
       const candidates = drafts
-        .map(buildImportAssetCandidateFromDraft)
+        .map((draft) => {
+          const candidate = buildImportAssetCandidateFromDraft(draft);
+          // The file's security name names a share no provider knows any more.
+          const name = nameColumn >= 0 ? draft.rawRow?.[nameColumn]?.trim() : undefined;
+          return candidate && name ? { ...candidate, name } : candidate;
+        })
         .filter((c): c is NonNullable<typeof c> => c !== null)
         .filter((c, i, arr) => arr.findIndex((x) => x.key === c.key) === i);
 

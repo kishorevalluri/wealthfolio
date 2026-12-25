@@ -10290,6 +10290,7 @@ pub(crate) mod tests {
                     isin: Some("ca82509l1076".to_string()),
                     provider_id: None,
                     provider_symbol: None,
+                    name: None,
                 },
                 ImportAssetCandidate {
                     key: "shop-2".to_string(),
@@ -10303,6 +10304,7 @@ pub(crate) mod tests {
                     isin: Some("CA82509L1077".to_string()),
                     provider_id: None,
                     provider_symbol: None,
+                    name: None,
                 },
             ])
             .await
@@ -10347,6 +10349,7 @@ pub(crate) mod tests {
                 isin: None,
                 provider_id: None,
                 provider_symbol: None,
+                name: None,
             }])
             .await
             .expect("preview should succeed");
@@ -10396,6 +10399,7 @@ pub(crate) mod tests {
                 isin: None,
                 provider_id: Some("METAL_PRICE_API".to_string()),
                 provider_symbol: Some("XAU-1KG".to_string()),
+                name: None,
             }])
             .await
             .expect("preview should succeed");
@@ -10407,6 +10411,143 @@ pub(crate) mod tests {
         let input = &batches[0][0];
         assert_eq!(input.provider_id.as_deref(), Some("METAL_PRICE_API"));
         assert_eq!(input.provider_symbol.as_deref(), Some("XAU-1KG"));
+    }
+
+    fn indian_candidate(
+        key: &str,
+        symbol: &str,
+        isin: Option<&str>,
+        name: Option<&str>,
+    ) -> ImportAssetCandidate {
+        ImportAssetCandidate {
+            key: key.to_string(),
+            account_id: "acc-in".to_string(),
+            symbol: symbol.to_string(),
+            currency: Some("INR".to_string()),
+            instrument_type: None,
+            quote_ccy: None,
+            quote_mode: None,
+            exchange_mic: None,
+            isin: isin.map(str::to_string),
+            provider_id: None,
+            provider_symbol: None,
+            name: name.map(str::to_string),
+        }
+    }
+
+    fn indian_activity_service(asset_service: Arc<MockAssetService>) -> ActivityService {
+        let account_service = Arc::new(MockAccountService::new());
+        account_service.add_account(create_test_account("acc-in", "INR"));
+        ActivityService::new(
+            Arc::new(MockActivityRepository::new()),
+            account_service,
+            asset_service,
+            Arc::new(MockFxService::new()),
+            Arc::new(MockQuoteService),
+        )
+    }
+
+    #[tokio::test]
+    async fn test_preview_import_assets_keeps_merged_and_delisted_indian_shares_as_manual() {
+        let asset_service = Arc::new(MockAssetService::new());
+        let activity_service = indian_activity_service(asset_service.clone());
+
+        let preview = activity_service
+            .preview_import_assets(vec![
+                // HDFC Ltd, merged into HDFC Bank; an older note names it by ISIN.
+                indian_candidate(
+                    "hdfc",
+                    "INE001A01036",
+                    Some("INE001A01036"),
+                    Some("HDFC - EQ"),
+                ),
+                // A delisted share not in the merger list.
+                indian_candidate(
+                    "other",
+                    "OLDCO",
+                    Some("INE009A01021"),
+                    Some("Old Company Ltd"),
+                ),
+                // No ISIN and unknown: still asks.
+                indian_candidate("nobody", "NOBODY", None, None),
+            ])
+            .await
+            .expect("preview should succeed");
+
+        let hdfc = &preview[0];
+        assert_eq!(hdfc.status, ImportAssetPreviewStatus::AutoResolvedNewAsset);
+        assert_eq!(hdfc.resolution_source, "delisted_manual");
+        let draft = hdfc.draft.as_ref().unwrap();
+        assert_eq!(draft.instrument_symbol.as_deref(), Some("HDFC"));
+        assert_eq!(
+            draft.name.as_deref(),
+            Some("Housing Development Finance Corporation Ltd")
+        );
+        assert_eq!(draft.quote_mode, QuoteMode::Manual);
+        assert_eq!(draft.quote_ccy, "INR");
+        assert_eq!(draft.instrument_type, Some(InstrumentType::Equity));
+        assert_eq!(draft.instrument_exchange_mic, None);
+        assert_eq!(
+            draft.metadata.as_ref().unwrap()["identifiers"]["isin"],
+            "INE001A01036"
+        );
+        let warning = &hdfc.warnings.as_ref().unwrap()["symbol"][0];
+        assert!(warning.contains("HDFC Bank Ltd"), "{warning}");
+        assert!(warning.contains("13 Jul 2023"), "{warning}");
+
+        let other = &preview[1];
+        assert_eq!(other.status, ImportAssetPreviewStatus::AutoResolvedNewAsset);
+        let draft = other.draft.as_ref().unwrap();
+        assert_eq!(draft.instrument_symbol.as_deref(), Some("OLDCO"));
+        assert_eq!(draft.name.as_deref(), Some("Old Company Ltd"));
+
+        assert_eq!(preview[2].status, ImportAssetPreviewStatus::NeedsFixing);
+    }
+
+    #[tokio::test]
+    async fn test_preview_import_assets_reuses_the_manual_asset_of_a_merged_share() {
+        let asset_service = Arc::new(MockAssetService::new());
+        asset_service.add_asset(create_test_asset_with_instrument_and_isin(
+            "hdfc-manual",
+            "HDFC",
+            None,
+            Some(InstrumentType::Equity),
+            "INR",
+            "INE001A01036",
+        ));
+        let activity_service = indian_activity_service(asset_service);
+        let preview = activity_service
+            .preview_import_assets(vec![indian_candidate(
+                "hdfc",
+                "HDFC",
+                Some("INE001A01036"),
+                None,
+            )])
+            .await
+            .expect("preview should succeed");
+        assert_eq!(preview[0].status, ImportAssetPreviewStatus::ExistingAsset);
+        assert_eq!(preview[0].asset_id.as_deref(), Some("hdfc-manual"));
+    }
+
+    #[tokio::test]
+    async fn test_preview_import_assets_looks_up_a_renamed_share_by_its_new_symbol() {
+        let asset_service = Arc::new(MockAssetService::new());
+        let activity_service = indian_activity_service(asset_service.clone());
+        activity_service
+            .preview_import_assets(vec![indian_candidate(
+                "cadila",
+                "CADILAHC",
+                Some("INE010B01027"),
+                None,
+            )])
+            .await
+            .expect("preview should succeed");
+        let batches = asset_service
+            .resolve_import_asset_input_batches
+            .lock()
+            .unwrap();
+        assert_eq!(batches[0][0].source_symbol, "ZYDUSLIFE");
+        assert_eq!(batches[0][0].exchange_mic.as_deref(), Some("XNSE"));
     }
 
     #[tokio::test]

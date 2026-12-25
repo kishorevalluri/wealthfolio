@@ -1198,7 +1198,14 @@
       "importAnother": "再次匯入",
       "viewHoldings": "檢視持有部位",
       "viewActivities": "檢視交易紀錄",
-      "syncAutomatically": "想要自動同步嗎？"
+      "syncAutomatically": "想要自動同步嗎？",
+      "mergers_description": "這些股票在合併的登記日被持有。新增轉換為新公司股票的紀錄，保留成本和買入日期。",
+      "mergers_title_one": "發現 {{count}} 項合併",
+      "mergers_title_other": "發現 {{count}} 項合併",
+      "mergers_add_one": "新增 {{count}} 項轉換",
+      "mergers_add_other": "新增 {{count}} 項轉換",
+      "mergers_added_one": "已新增 {{count}} 項合併轉換。",
+      "mergers_added_other": "已新增 {{count}} 項合併轉換。"
     },
     "assets": {
       "noAssetsTitle": "沒有需要檢查的資產",
@@ -1233,7 +1240,8 @@
       "useEditedAsset": "使用已編輯的資產",
       "createAsset": "建立資產",
       "skip": "略過",
-      "skipAsset": "匯入時略過該資產及其列"
+      "skipAsset": "匯入時略過該資產及其列",
+      "delisted": "已下市"
     },
     "holdings": {
       "columns": "欄位",
@@ -1507,6 +1515,9 @@
     "dividends_none": "不含股息",
     "financial_year": "{{year}} 財年",
     "kind_dividend": "股息",
-    "dividend_detail": "{{held}} 股 × ₹{{rate}} = ₹{{amount}}（扣稅前）"
+    "dividend_detail": "{{held}} 股 × ₹{{rate}} = ₹{{amount}}（扣稅前）",
+    "kind_merger": "合併",
+    "merger_detail": "{{held}} 股變為 {{quantity}} 股 {{symbol}}，保留成本和買入日期。",
+    "merger_cash": "{{fraction}} 股以現金支付。"
   }
 }

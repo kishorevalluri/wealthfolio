@@ -525,7 +525,8 @@
       "searchPlaceholder": "ابحث بالرمز أو الاسم أو ISIN…",
       "useEditedAsset": "استخدام الأصل المعدل",
       "skip": "تخطٍّ",
-      "skipAsset": "تخطي الأصل وصفوفه من الاستيراد"
+      "skipAsset": "تخطي الأصل وصفوفه من الاستيراد",
+      "delisted": "مشطوبة من الإدراج"
     },
     "columns": {
       "account": "الحساب",
@@ -947,7 +948,26 @@
       "total": "الإجمالي",
       "tryAgain": "حاول مرة أخرى",
       "viewActivities": "عرض الأنشطة",
-      "viewHoldings": "عرض الحيازات"
+      "viewHoldings": "عرض الحيازات",
+      "mergers_description": "كانت هذه الأسهم مملوكة في تاريخ تسجيل اندماج. أضف التحويل إلى أسهم الشركة الجديدة مع الاحتفاظ بالتكلفة وتواريخ الشراء.",
+      "mergers_title_zero": "تم العثور على {{count}} اندماجات",
+      "mergers_title_one": "تم العثور على {{count}} اندماج",
+      "mergers_title_two": "تم العثور على {{count}} اندماجات",
+      "mergers_title_few": "تم العثور على {{count}} اندماجات",
+      "mergers_title_many": "تم العثور على {{count}} اندماجات",
+      "mergers_title_other": "تم العثور على {{count}} اندماجات",
+      "mergers_add_zero": "إضافة {{count}} تحويلات",
+      "mergers_add_one": "إضافة {{count}} تحويل",
+      "mergers_add_two": "إضافة {{count}} تحويلات",
+      "mergers_add_few": "إضافة {{count}} تحويلات",
+      "mergers_add_many": "إضافة {{count}} تحويلات",
+      "mergers_add_other": "إضافة {{count}} تحويلات",
+      "mergers_added_zero": "تمت إضافة {{count}} تحويلات اندماج.",
+      "mergers_added_one": "تمت إضافة {{count}} تحويل اندماج.",
+      "mergers_added_two": "تمت إضافة {{count}} تحويلات اندماج.",
+      "mergers_added_few": "تمت إضافة {{count}} تحويلات اندماج.",
+      "mergers_added_many": "تمت إضافة {{count}} تحويلات اندماج.",
+      "mergers_added_other": "تمت إضافة {{count}} تحويلات اندماج."
     },
     "review": {
       "activitiesCount": "{{count}} نشاط",
@@ -1711,6 +1731,9 @@
     "dividends_none": "بدون أرباح موزعة",
     "financial_year": "السنة المالية {{year}}",
     "kind_dividend": "أرباح موزعة",
-    "dividend_detail": "₹{{amount}} على {{held}} سهم بسعر ₹{{rate}} للسهم، قبل الخصم"
+    "dividend_detail": "₹{{amount}} على {{held}} سهم بسعر ₹{{rate}} للسهم، قبل الخصم",
+    "kind_merger": "اندماج",
+    "merger_detail": "تصبح {{held}} سهمًا {{quantity}} من {{symbol}} مع الاحتفاظ بالتكلفة وتواريخ الشراء.",
+    "merger_cash": "دُفع {{fraction}} من السهم نقدًا."
   }
 }

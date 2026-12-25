@@ -434,3 +434,92 @@ fn proposes_dividends_from_a_date_including_shares_sold_since() {
         propose_corporate_actions(&accounts, &assets, &activities, &actions, today, since);
     assert!(!proposals.iter().any(|p| p.activity_date == d("2026-06-05")));
 }
+
+fn with_isin(mut asset: Asset, isin: &str) -> Asset {
+    asset.metadata = Some(json!({"identifiers": {"isin": isin}}));
+    asset
+}
+
+fn conversion_out(account: &str, asset: &str, date: &str, qty: &str) -> Activity {
+    let mut a = act(account, asset, "ADJUSTMENT", date, qty, "0");
+    a.subtype = Some("CONVERSION_OUT".into());
+    a
+}
+
+#[test]
+fn proposes_hdfc_merger_from_the_built_in_list() {
+    // Kishore's Zerodha history: 15 HDFC Ltd held on 13 Jul 2023, a manual
+    // asset (delisted, no exchange), and the HDFC Bank shares sold later.
+    let mut hdfc = with_isin(asset("hdfc", "HDFC"), "INE001A01036");
+    hdfc.instrument_exchange_mic = None;
+    let bank = with_isin(asset("bank", "HDFCBANK"), "INE040A01034");
+    let activities = vec![
+        act("z", "hdfc", "BUY", "2022-03-07", "10", "2139.4"),
+        act("z", "hdfc", "BUY", "2023-05-05", "5", "2723.65"),
+        // Bought on the record date: settles after it.
+        act("z", "hdfc", "BUY", "2023-07-13", "1", "2700"),
+        act("z", "bank", "SELL", "2023-09-27", "25", "1521.05"),
+    ];
+    let (proposals, recorded) = propose_known_mergers(
+        &[account("z")],
+        &[hdfc.clone(), bank],
+        &activities,
+        d("2026-12-25"),
+    );
+    assert_eq!(recorded, 0);
+    assert_eq!(proposals.len(), 1);
+    let p = &proposals[0];
+    assert_eq!(p.kind, ProposalKind::Merger);
+    assert_eq!(p.asset_id, "hdfc");
+    assert_eq!(p.activity_date, d("2023-07-13"));
+    assert_eq!(p.held_quantity, dec!(15));
+    // 15 × 42/25 = 25.2: 25 shares and 0.2 paid in cash.
+    assert_eq!(p.to_quantity, Some(dec!(25)));
+    assert_eq!(p.cash_fraction, Some(dec!(0.2)));
+    assert_eq!(p.to_symbol.as_deref(), Some("HDFCBANK"));
+    assert_eq!(p.to_asset_id.as_deref(), Some("bank"));
+
+    // Once the conversion is in, nothing is proposed.
+    let mut done = activities.clone();
+    done.push(conversion_out("z", "hdfc", "2023-07-17", "15"));
+    let (proposals, recorded) =
+        propose_known_mergers(&[account("z")], &[hdfc], &done, d("2026-12-25"));
+    assert!(proposals.is_empty());
+    assert_eq!(recorded, 1);
+}
+
+#[test]
+fn no_merger_proposal_when_sold_before_the_record_date() {
+    // Cigniti: all 10 sold on 14 May 2026, record date 16 May 2026.
+    let cigniti = with_isin(asset("cig", "CIGNITITEC"), "INE675C01017");
+    let activities = vec![
+        act("d", "cig", "BUY", "2024-11-22", "10", "1500"),
+        act("d", "cig", "SELL", "2026-05-14", "10", "1254.7"),
+    ];
+    let (proposals, _) =
+        propose_known_mergers(&[account("d")], &[cigniti], &activities, d("2026-12-25"));
+    assert!(proposals.is_empty());
+}
+
+#[test]
+fn known_merger_replaces_the_nse_review_proposal() {
+    let idfc = asset("idfc", "IDFC");
+    let activities = vec![act("z", "idfc", "BUY", "2024-01-10", "100", "110")];
+    let mut actions = HashMap::new();
+    actions.insert(
+        "IDFC".to_string(),
+        vec![action("IDFC", "Scheme Of Amalgamation", "2024-10-10")],
+    );
+    let (proposals, _) = propose_corporate_actions(
+        &[account("z")],
+        &[idfc],
+        &activities,
+        &actions,
+        d("2026-12-25"),
+        None,
+    );
+    assert_eq!(proposals.len(), 1);
+    assert_eq!(proposals[0].kind, ProposalKind::Merger);
+    assert_eq!(proposals[0].to_quantity, Some(dec!(155)));
+    assert_eq!(proposals[0].cash_fraction, None);
+}

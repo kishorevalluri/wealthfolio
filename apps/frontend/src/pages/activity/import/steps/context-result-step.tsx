@@ -12,6 +12,7 @@ import { QueryKeys } from "@/lib/query-keys";
 import type { Account } from "@/lib/types";
 import { useImportContext, reset, setStep } from "../context";
 import { ImportAlert } from "../components/import-alert";
+import { MergerProposalsPanel } from "../components/merger-proposals-panel";
 import { Spinner } from "@wealthfolio/ui";
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -241,6 +242,9 @@ export function ContextResultStep() {
 
         <StatItem label={t("activity:import.result.total")} value={stats.total} />
       </motion.div>
+
+      {/* Mergers of shares held on their record date, from the built-in list */}
+      {!isHoldingsMode && stats.imported > 0 && <MergerProposalsPanel />}
 
       {/* Action buttons */}
       <motion.div className="flex gap-3" variants={itemVariants}>

@@ -189,6 +189,27 @@ export function buildImportAssetCandidateFromDraft(
   };
 }
 
+/** Headers a broker file names the security under ("Name" in contract notes). */
+const SECURITY_NAME_HEADERS = [
+  "name",
+  "security name",
+  "security",
+  "scrip name",
+  "company name",
+  "instrument name",
+  "stock name",
+];
+
+/** Index of the column holding the security's name, or -1. */
+export function findSecurityNameColumn(headers: string[]): number {
+  const lower = headers.map((h) => h.trim().toLowerCase());
+  for (const wanted of SECURITY_NAME_HEADERS) {
+    const index = lower.indexOf(wanted);
+    if (index >= 0) return index;
+  }
+  return -1;
+}
+
 export function buildNewAssetFromSearchResult(
   result: SymbolSearchResult,
   fallbackCurrency: string,

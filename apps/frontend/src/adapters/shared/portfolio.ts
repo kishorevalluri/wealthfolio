@@ -86,6 +86,11 @@ export const getNseCorporateActionProposals = async (
   });
 };
 
+/** Conversions for companies in the built-in merger list; local data only. */
+export const getKnownMergerProposals = async (): Promise<CorporateActionProposals> => {
+  return invoke<CorporateActionProposals>("get_known_merger_proposals");
+};
+
 export const getHistoricalValuations = async (
   filter?: AccountScope,
   startDate?: string,

@@ -1183,7 +1183,11 @@
       "importAnother": "別のファイルをインポート",
       "viewHoldings": "保有銘柄を表示",
       "viewActivities": "取引を表示",
-      "syncAutomatically": "自動で同期しますか?"
+      "syncAutomatically": "自動で同期しますか?",
+      "mergers_description": "これらの株式は合併の基準日に保有されていました。取得費と取得日を引き継いで、新会社の株式への転換を追加してください。",
+      "mergers_title_other": "{{count}} 件の合併が見つかりました",
+      "mergers_add_other": "{{count}} 件の転換を追加",
+      "mergers_added_other": "{{count}} 件の合併による転換を追加しました。"
     },
     "assets": {
       "noAssetsTitle": "確認が必要な資産はありません",
@@ -1218,7 +1222,8 @@
       "useEditedAsset": "編集した資産を使用",
       "createAsset": "資産を作成",
       "skip": "スキップ",
-      "skipAsset": "この資産とその行をインポートしない"
+      "skipAsset": "この資産とその行をインポートしない",
+      "delisted": "上場廃止"
     },
     "holdings": {
       "columns": "列",
@@ -1486,6 +1491,9 @@
     "dividends_none": "配当を含めない",
     "financial_year": "{{year}} 年度",
     "kind_dividend": "配当",
-    "dividend_detail": "{{held}} 株 × ₹{{rate}} = ₹{{amount}}（源泉徴収前）"
+    "dividend_detail": "{{held}} 株 × ₹{{rate}} = ₹{{amount}}（源泉徴収前）",
+    "kind_merger": "合併",
+    "merger_detail": "{{held}} 株が {{symbol}} {{quantity}} 株になります（取得費と取得日は引き継がれます）。",
+    "merger_cash": "{{fraction}} 株分は現金で支払われました。"
   }
 }

@@ -1234,7 +1234,17 @@
       "importAnother": "Importar outro",
       "viewHoldings": "Ver posições",
       "viewActivities": "Ver atividades",
-      "syncAutomatically": "Prefere sincronizar automaticamente?"
+      "syncAutomatically": "Prefere sincronizar automaticamente?",
+      "mergers_description": "Estas ações eram detidas na data de registo de uma fusão. Adicione a conversão em ações da nova empresa, mantendo custo e datas de compra.",
+      "mergers_title_one": "{{count}} fusão encontrada",
+      "mergers_title_many": "{{count}} fusões encontradas",
+      "mergers_title_other": "{{count}} fusões encontradas",
+      "mergers_add_one": "Adicionar {{count}} conversão",
+      "mergers_add_many": "Adicionar {{count}} conversões",
+      "mergers_add_other": "Adicionar {{count}} conversões",
+      "mergers_added_one": "{{count}} conversão por fusão adicionada.",
+      "mergers_added_many": "{{count}} conversões por fusão adicionadas.",
+      "mergers_added_other": "{{count}} conversões por fusão adicionadas."
     },
     "assets": {
       "noAssetsTitle": "Nenhum ativo requer revisão",
@@ -1269,7 +1279,8 @@
       "useEditedAsset": "Usar ativo editado",
       "createAsset": "Criar ativo",
       "skip": "Pular",
-      "skipAsset": "Pular o ativo e suas linhas na importação"
+      "skipAsset": "Pular o ativo e suas linhas na importação",
+      "delisted": "Deslistada"
     },
     "holdings": {
       "columns": "Colunas",
@@ -1558,6 +1569,9 @@
     "dividends_none": "Sem dividendos",
     "financial_year": "Exercício {{year}}",
     "kind_dividend": "Dividendo",
-    "dividend_detail": "₹{{amount}} sobre {{held}} ações a ₹{{rate}} cada, antes da retenção"
+    "dividend_detail": "₹{{amount}} sobre {{held}} ações a ₹{{rate}} cada, antes da retenção",
+    "kind_merger": "Fusão",
+    "merger_detail": "{{held}} ações passam a ser {{quantity}} {{symbol}}, mantendo o custo e as datas de compra.",
+    "merger_cash": "{{fraction}} ação paga em dinheiro."
   }
 }

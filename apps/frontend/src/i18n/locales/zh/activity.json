@@ -1183,7 +1183,11 @@
       "importAnother": "导入另一个",
       "viewHoldings": "查看持仓",
       "viewActivities": "查看活动",
-      "syncAutomatically": "想要自动同步吗？"
+      "syncAutomatically": "想要自动同步吗？",
+      "mergers_description": "这些股票在合并的登记日被持有。添加转换为新公司股票的记录，保留成本和买入日期。",
+      "mergers_title_other": "发现 {{count}} 项合并",
+      "mergers_add_other": "添加 {{count}} 项转换",
+      "mergers_added_other": "已添加 {{count}} 项合并转换。"
     },
     "assets": {
       "noAssetsTitle": "没有需要审核的资产",
@@ -1218,7 +1222,8 @@
       "useEditedAsset": "使用已编辑的资产",
       "createAsset": "创建资产",
       "skip": "跳过",
-      "skipAsset": "导入时跳过该资产及其行"
+      "skipAsset": "导入时跳过该资产及其行",
+      "delisted": "已退市"
     },
     "holdings": {
       "columns": "列",
@@ -1486,6 +1491,9 @@
     "dividends_none": "不含股息",
     "financial_year": "{{year}} 财年",
     "kind_dividend": "股息",
-    "dividend_detail": "{{held}} 股 × ₹{{rate}} = ₹{{amount}}（扣税前）"
+    "dividend_detail": "{{held}} 股 × ₹{{rate}} = ₹{{amount}}（扣税前）",
+    "kind_merger": "合并",
+    "merger_detail": "{{held}} 股变为 {{quantity}} 股 {{symbol}}，保留成本和买入日期。",
+    "merger_cash": "{{fraction}} 股以现金支付。"
   }
 }

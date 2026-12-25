@@ -3544,6 +3544,94 @@ impl ActivityService {
         }
     }
 
+    fn known_rename(
+        candidate: &ImportAssetCandidate,
+    ) -> Option<&'static crate::corporate_actions::KnownRename> {
+        crate::corporate_actions::rename_for(candidate.isin.as_deref(), Some(&candidate.symbol))
+            .filter(|r| !candidate.symbol.trim().eq_ignore_ascii_case(r.new_symbol))
+    }
+
+    fn known_merger(
+        candidate: &ImportAssetCandidate,
+    ) -> Option<&'static crate::corporate_actions::KnownMerger> {
+        crate::corporate_actions::merger_for(candidate.isin.as_deref(), Some(&candidate.symbol))
+    }
+
+    /// A delisted Indian share as a manual, rupee-quoted equity carrying its
+    /// ISIN, named from the merger list, else from the import file.
+    fn delisted_preview(
+        candidate: ImportAssetCandidate,
+        merger: Option<&crate::corporate_actions::KnownMerger>,
+    ) -> ImportAssetPreviewItem {
+        let source = candidate.symbol.trim().to_uppercase();
+        let isin = candidate
+            .isin
+            .as_deref()
+            .map(|i| i.trim().to_uppercase())
+            .filter(|i| !i.is_empty())
+            .or_else(|| merger.map(|m| m.old_isin.to_string()));
+        // Older contract notes name a share by its ISIN alone.
+        let symbol = match merger {
+            Some(m) if isin.as_deref() == Some(source.as_str()) || source.is_empty() => {
+                m.old_symbol.to_string()
+            }
+            _ if source.is_empty() => isin.clone().unwrap_or_default(),
+            _ => source
+                .trim_end_matches(".NS")
+                .trim_end_matches(".BO")
+                .to_string(),
+        };
+        let name = merger
+            .map(|m| m.old_name.to_string())
+            .or_else(|| {
+                candidate
+                    .name
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|n| !n.is_empty() && !n.eq_ignore_ascii_case(&symbol))
+                    .map(str::to_string)
+            })
+            .unwrap_or_else(|| symbol.clone());
+        let mut message = format!(
+            "No quote provider lists {symbol} any more, so it was added as a manual asset (taxed as listed equity)."
+        );
+        if let Some(m) = merger {
+            message.push_str(&format!(
+                " It merged into {} ({} shares, record date {}); the conversion is offered after the import.",
+                m.new_name,
+                m.ratio_text(),
+                m.record_date().format("%d %b %Y")
+            ));
+        }
+        let draft = crate::assets::NewAsset {
+            id: None,
+            kind: AssetKind::Investment,
+            name: Some(name),
+            display_code: Some(symbol.clone()),
+            is_active: true,
+            quote_mode: QuoteMode::Manual,
+            quote_ccy: "INR".to_string(),
+            instrument_type: Some(InstrumentType::Equity),
+            instrument_symbol: Some(symbol.clone()),
+            instrument_exchange_mic: None,
+            provider_config: None,
+            provider_id: None,
+            provider_symbol: None,
+            notes: None,
+            metadata: isin.map(|isin| serde_json::json!({"identifiers": {"isin": isin}})),
+        };
+        ImportAssetPreviewItem {
+            key: candidate.key,
+            status: ImportAssetPreviewStatus::AutoResolvedNewAsset,
+            resolution_source: "delisted_manual".to_string(),
+            review_symbol: Some(symbol),
+            asset_id: None,
+            draft: Some(draft),
+            errors: None,
+            warnings: Some(HashMap::from([("symbol".to_string(), vec![message])])),
+        }
+    }
+
     fn asset_to_new_asset_draft(asset: &crate::assets::Asset) -> crate::assets::NewAsset {
         crate::assets::NewAsset {
             id: Some(asset.id.clone()),
@@ -7554,12 +7642,25 @@ impl ActivityServiceTrait for ActivityService {
                     .map(|account| account.currency)
                     .or_else(|| self.account_service.get_base_currency())
                     .unwrap_or_else(|| "USD".to_string());
+                // A renamed Indian share is looked up under its current NSE
+                // symbol: the providers no longer know the old one.
+                let renamed = Self::known_rename(candidate);
+                let source_symbol = renamed
+                    .map(|r| r.new_symbol.to_string())
+                    .unwrap_or_else(|| candidate.symbol.clone());
+                let exchange_mic = match renamed {
+                    Some(_) => candidate
+                        .exchange_mic
+                        .clone()
+                        .or_else(|| Some("XNSE".to_string())),
+                    None => candidate.exchange_mic.clone(),
+                };
                 ImportAssetResolutionInput {
                     key: candidate.key.clone(),
-                    source_symbol: candidate.symbol.clone(),
+                    source_symbol,
                     account_currency,
                     activity_currency: candidate.currency.clone(),
-                    exchange_mic: candidate.exchange_mic.clone(),
+                    exchange_mic,
                     quote_ccy: candidate.quote_ccy.clone(),
                     instrument_type: Self::parse_instrument_type(
                         candidate.instrument_type.as_deref(),
@@ -7623,12 +7724,31 @@ impl ActivityServiceTrait for ActivityService {
                     };
                 }
 
+                // A share of a company that merged into another is gone from
+                // the providers; a provider match on its old symbol would be
+                // some other listing. Keep it as a manual asset.
+                if let Some(merger) = Self::known_merger(&candidate) {
+                    return Self::delisted_preview(candidate, Some(merger));
+                }
+
                 let is_equity = resolved.instrument_type.as_ref() == Some(&InstrumentType::Equity);
                 let is_manual = candidate
                     .quote_mode
                     .as_deref()
                     .map(|m| m.eq_ignore_ascii_case("MANUAL"))
                     .unwrap_or(false);
+                let unresolved = resolved.draft.is_none()
+                    || (is_equity && resolved.exchange_mic.is_none() && !is_manual);
+                // No provider knows an Indian share with a valid ISIN: it was
+                // delisted. Keep it as a manual asset rather than ask.
+                if unresolved
+                    && candidate
+                        .isin
+                        .as_deref()
+                        .is_some_and(crate::corporate_actions::is_indian_equity_isin)
+                {
+                    return Self::delisted_preview(candidate, None);
+                }
                 if is_equity && resolved.exchange_mic.is_none() && !is_manual {
                     let mut errors = HashMap::new();
                     errors.insert(
