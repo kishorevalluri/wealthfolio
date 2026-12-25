@@ -5465,10 +5465,10 @@ mod tests {
         let service = test_asset_service(
             Vec::new(),
             TestQuoteService::default()
-                .with_result("INF204KB14I2", vec![scheme.clone(), etf.clone()]),
+                .with_result("INF000Z01ET5", vec![scheme.clone(), etf.clone()]),
         );
         let output = service
-            .resolve_import_asset_inputs(vec![import_input("INF204KB14I2", "INR")])
+            .resolve_import_asset_inputs(vec![import_input("INF000Z01ET5", "INR")])
             .await
             .unwrap()
             .pop()
@@ -6589,7 +6589,7 @@ mod tests {
         assert_eq!(
             infer(
                 equity,
-                Some("INF204KB14I2"),
+                Some("INF000Z01ET5"),
                 None,
                 Some("XBOM"),
                 QuoteMode::Market
@@ -6600,7 +6600,7 @@ mod tests {
             infer(
                 equity,
                 Some("NIFTYBEES"),
-                Some("INF204KB14I2"),
+                Some("INF000Z01ET5"),
                 Some("XNSE"),
                 QuoteMode::Market
             ),

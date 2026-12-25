@@ -198,11 +198,11 @@ describe("buildFundingActivities", () => {
   });
 
   it("puts each trade on its day in the app's time zone", () => {
-    // Midnight in India on 22 Dec is the evening of 21 Dec in UTC.
+    // Midnight in India on 9 Mar is the evening of 8 Mar in UTC.
     const funding = buildFundingActivities(
       [
-        row({ date: "2022-12-21T04:35:33.000Z", amount: 1000 }),
-        row({ date: "2022-12-21T18:30:00.000Z", activityType: ActivityType.SELL, amount: 400 }),
+        row({ date: "2021-03-08T05:12:00.000Z", amount: 1000 }),
+        row({ date: "2021-03-08T18:30:00.000Z", activityType: ActivityType.SELL, amount: 400 }),
       ],
       labels,
       0,
