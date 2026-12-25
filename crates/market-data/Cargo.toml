@@ -21,6 +21,7 @@ urlencoding = "2"
 yahoo_finance_api = "5.0.0"
 lazy_static = "1.4"
 zip = "9.2.1"
+flate2 = "1"
 
 [dev-dependencies]
 rust_decimal_macros = "1"
