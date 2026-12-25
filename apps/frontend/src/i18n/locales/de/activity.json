@@ -1242,7 +1242,8 @@
       "createAsset": "Vermögenswert erstellen",
       "skip": "Überspringen",
       "skipAsset": "Wert und seine Zeilen beim Import überspringen",
-      "delisted": "Delistet"
+      "delisted": "Delistet",
+      "closedFund": "Geschlossener Fonds"
     },
     "holdings": {
       "columns": "Spalten",

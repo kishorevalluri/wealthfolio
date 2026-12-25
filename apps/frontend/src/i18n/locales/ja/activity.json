@@ -1224,7 +1224,8 @@
       "createAsset": "資産を作成",
       "skip": "スキップ",
       "skipAsset": "この資産とその行をインポートしない",
-      "delisted": "上場廃止"
+      "delisted": "上場廃止",
+      "closedFund": "終了ファンド"
     },
     "holdings": {
       "columns": "列",

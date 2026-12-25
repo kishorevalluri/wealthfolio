@@ -1242,7 +1242,8 @@
       "createAsset": "建立資產",
       "skip": "略過",
       "skipAsset": "匯入時略過該資產及其列",
-      "delisted": "已下市"
+      "delisted": "已下市",
+      "closedFund": "已結束基金"
     },
     "holdings": {
       "columns": "欄位",

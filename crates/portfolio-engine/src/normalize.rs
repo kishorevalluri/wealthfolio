@@ -643,7 +643,14 @@ fn canonical_activity(
         timestamp: raw.timestamp,
         created_at: raw.created_at,
         quantity: abs(raw.quantity),
-        unit_price: abs(raw.unit_price),
+        // A spin-off's parent row gives the share of cost that moves as its
+        // unit price, and 0 is a share (a segregated portfolio valued nil).
+        // One with no price given carries -1, which pairing rejects (R7.6).
+        unit_price: if subtype == Some(Subtype::SpinOffOut) && raw.unit_price.is_none() {
+            Decimal::NEGATIVE_ONE
+        } else {
+            abs(raw.unit_price)
+        },
         amount: raw.amount.map(|value| value.abs()),
         fee: abs(raw.fee),
         tax: abs(raw.tax),
@@ -867,9 +874,9 @@ fn build_conversion(group: &str, rows: &[&Activity]) -> Result<ConversionPair, S
         return Err("a conversion must not have a fee or tax".into());
     }
     if let Some(share) = spin_off_cost_share(out_leg) {
-        if share <= Decimal::ZERO || share >= Decimal::ONE {
+        if share < Decimal::ZERO || share >= Decimal::ONE {
             return Err(
-                "a spin-off's SPIN_OFF_OUT row must give the share of cost that moves, between 0 and 1, as its unit price".into(),
+                "a spin-off's SPIN_OFF_OUT row must give the share of cost that moves, from 0 up to but not including 1, as its unit price".into(),
             );
         }
     }

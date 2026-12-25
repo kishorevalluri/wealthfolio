@@ -164,9 +164,9 @@ activities:
     assert!(bundle.closures.is_empty(), "{:?}", bundle.closures);
 }
 
-/// Rules R7.6: a spin-off whose cost share is not strictly between 0 and 1,
-/// or whose rows mix a conversion and a spin-off subtype, is rejected whole
-/// and the parent keeps its lots.
+/// Rules R7.6: a spin-off with no cost share or a share of 1 or more, or
+/// whose rows mix a conversion and a spin-off subtype, is rejected whole and
+/// the parent keeps its lots.
 #[test]
 fn a_spin_off_without_a_cost_share_between_0_and_1_is_rejected() {
     let scenario: Scenario = serde_yaml::from_str(
@@ -218,4 +218,54 @@ activities:
         .positions
         .get(&AssetId::new("child"))
         .is_none_or(|position| position.quantity.is_zero()));
+}
+
+/// Rules R7.6: a cost share of 0 is a share. A fund's segregated portfolio
+/// valued nil when created takes no cost: the new units open at no cost with
+/// the parent lot's purchase date, and the parent keeps its whole cost.
+#[test]
+fn a_spin_off_with_a_cost_share_of_0_moves_no_cost() {
+    let scenario: Scenario = serde_yaml::from_str(
+        r#"
+id: SPIN-ZERO-01
+policy: { base_currency: USD, timezone: UTC, as_of: 2025-01-06 }
+accounts:
+  - { id: acc-a, currency: USD }
+assets:
+  - { id: parent, quote_ccy: USD }
+  - { id: child, quote_ccy: USD }
+activities:
+  - { id: dep, account: acc-a, type: DEPOSIT, date: 2025-01-01T10:00:00Z, amount: 1000 }
+  - { id: buy, account: acc-a, type: BUY, date: 2025-01-01T11:00:00Z, asset: parent, quantity: 10, unit_price: 100, amount: 1000 }
+  - { id: zero-out, account: acc-a, type: ADJUSTMENT, subtype: SPIN_OFF_OUT, date: 2025-01-02T10:00:00Z, asset: parent, quantity: 10, unit_price: 0, source_group_id: g-zero }
+  - { id: zero-in, account: acc-a, type: ADJUSTMENT, subtype: SPIN_OFF_IN, date: 2025-01-02T10:01:00Z, asset: child, quantity: 10, source_group_id: g-zero }
+"#,
+    )
+    .expect("scenario");
+    let pipeline = Pipeline::from_scenario(&scenario);
+    let fx = pipeline.fx();
+    let range = pipeline.range();
+    let bundle = project(pipeline.ledger(), pipeline.facts(), &fx, None, range).expect("project");
+
+    let rejected = bundle.rejected_activities();
+    assert!(
+        !rejected.contains(&ActivityId::new("zero-out")),
+        "{rejected:?}"
+    );
+    assert!(
+        !rejected.contains(&ActivityId::new("zero-in")),
+        "{rejected:?}"
+    );
+    let account = &bundle.final_state.accounts[&AccountId::new("acc-a")];
+    let parent = &account.positions[&AssetId::new("parent")];
+    assert_eq!(parent.quantity, Decimal::from(10));
+    let parent_cost: Decimal = parent.lots.iter().map(|lot| lot.cost_basis).sum();
+    assert_eq!(parent_cost, Decimal::from(1000));
+    let child = &account.positions[&AssetId::new("child")];
+    assert_eq!(child.quantity, Decimal::from(10));
+    assert!(child.lots.iter().all(|lot| lot.cost_basis.is_zero()));
+    assert!(child
+        .lots
+        .iter()
+        .all(|lot| lot.acquisition_date == parent.lots[0].acquisition_date));
 }

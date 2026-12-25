@@ -1224,7 +1224,8 @@
       "createAsset": "创建资产",
       "skip": "跳过",
       "skipAsset": "导入时跳过该资产及其行",
-      "delisted": "已退市"
+      "delisted": "已退市",
+      "closedFund": "已结束基金"
     },
     "holdings": {
       "columns": "列",

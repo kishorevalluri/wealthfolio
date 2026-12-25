@@ -3681,6 +3681,71 @@ impl ActivityService {
         }
     }
 
+    /// The ISIN of an import row that names an Indian mutual fund (`INF…`,
+    /// check digit verified) with no exchange: a fund held with the fund
+    /// house, not a listed ETF.
+    fn unlisted_fund_isin(isin: Option<&str>, exchange_mic: Option<&str>) -> Option<String> {
+        if exchange_mic.is_some_and(|mic| !mic.trim().is_empty()) {
+            return None;
+        }
+        isin.map(|isin| isin.trim().to_uppercase())
+            .filter(|isin| isin.starts_with("INF"))
+            .filter(|isin| crate::utils::isin::parse_isin(isin).is_ok())
+    }
+
+    /// A closed or merged Indian fund that no price source lists any more (AMFI
+    /// lists only live schemes): a rupee fund with no exchange, named as on the
+    /// statement and keyed by its ISIN. AMFI prices it from its NAV history
+    /// where AMFI still has it, which also gives its 31 Jan 2018 NAV. Its tax
+    /// type is guessed from its name, as for any fund.
+    fn closed_fund_preview(
+        candidate: ImportAssetCandidate,
+        isin: String,
+    ) -> ImportAssetPreviewItem {
+        let source = candidate
+            .symbol
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        let name = if source.is_empty() || source.eq_ignore_ascii_case(&isin) {
+            isin.clone()
+        } else {
+            source
+        };
+        let message = format!(
+            "{name} is closed or merged, so no price source lists it. It was added as a fund with its ISIN {isin}; past prices come from AMFI's NAV history where AMFI still has them."
+        );
+        let draft = crate::assets::NewAsset {
+            id: None,
+            kind: AssetKind::Investment,
+            name: Some(name),
+            display_code: Some(isin.clone()),
+            is_active: true,
+            quote_mode: QuoteMode::Market,
+            quote_ccy: "INR".to_string(),
+            instrument_type: Some(InstrumentType::Equity),
+            instrument_symbol: Some(isin.clone()),
+            instrument_exchange_mic: None,
+            provider_config: Some(serde_json::json!({
+                "preferred_provider": crate::quotes::constants::DATA_SOURCE_AMFI
+            })),
+            provider_id: None,
+            provider_symbol: None,
+            notes: None,
+            metadata: Some(serde_json::json!({"identifiers": {"isin": isin}})),
+        };
+        ImportAssetPreviewItem {
+            key: candidate.key,
+            status: ImportAssetPreviewStatus::AutoResolvedNewAsset,
+            resolution_source: "closed_fund".to_string(),
+            review_symbol: Some(isin),
+            asset_id: None,
+            draft: Some(draft),
+            errors: None,
+            warnings: Some(HashMap::from([("symbol".to_string(), vec![message])])),
+        }
+    }
+
     fn asset_to_new_asset_draft(asset: &crate::assets::Asset) -> crate::assets::NewAsset {
         crate::assets::NewAsset {
             id: Some(asset.id.clone()),
@@ -5929,10 +5994,21 @@ impl ActivityService {
             let is_delisted_merger = is_equity
                 && resolved_mic.is_none()
                 && Self::import_known_merger(&activity, &account_currency).is_some();
+            // An Indian mutual fund held with the fund house has no exchange:
+            // AMFI prices it by its ISIN, also a closed or merged one that the
+            // assets step added from the statement.
+            let is_unlisted_fund = is_equity
+                && resolved_mic.is_none()
+                && Self::unlisted_fund_isin(
+                    activity.isin.as_deref().or(Some(activity.symbol.as_str())),
+                    activity.exchange_mic.as_deref(),
+                )
+                .is_some();
             if is_equity
                 && resolved_mic.is_none()
                 && !is_manual_quote
                 && !is_delisted_merger
+                && !is_unlisted_fund
                 && existing_id.is_none()
             {
                 activity.is_valid = false;
@@ -7823,6 +7899,37 @@ impl ActivityServiceTrait for ActivityService {
                     .map(|m| m.eq_ignore_ascii_case("MANUAL"))
                     .unwrap_or(false);
                 if is_equity && resolved.exchange_mic.is_none() && !is_manual {
+                    // A closed or merged Indian fund: no provider lists it any
+                    // more, but its ISIN is valid. Keep it as a fund named as
+                    // on the statement instead of asking for a ticker.
+                    // A closed fund only when no provider resolved it.
+                    let unlisted_fund = Self::unlisted_fund_isin(
+                        candidate.isin.as_deref(),
+                        candidate.exchange_mic.as_deref(),
+                    );
+                    // A live fund that only AMFI lists has no exchange either:
+                    // AMFI prices it, so it needs no ticker.
+                    if unlisted_fund.is_some()
+                        && resolved.provider_id.as_deref()
+                            == Some(crate::quotes::constants::DATA_SOURCE_AMFI)
+                        && resolved.draft.is_some()
+                    {
+                        return ImportAssetPreviewItem {
+                            key: candidate.key,
+                            status: ImportAssetPreviewStatus::AutoResolvedNewAsset,
+                            resolution_source: "provider_resolution".to_string(),
+                            review_symbol: resolved.review_symbol.clone(),
+                            asset_id: None,
+                            draft: resolved.draft.clone(),
+                            errors: None,
+                            warnings: None,
+                        };
+                    }
+                    let unresolved =
+                        resolved.provider_id.is_none() && resolved.provider_symbol.is_none();
+                    if let Some(isin) = unlisted_fund.filter(|_| unresolved) {
+                        return Self::closed_fund_preview(candidate, isin);
+                    }
                     let mut errors = HashMap::new();
                     errors.insert(
                         "symbol".to_string(),

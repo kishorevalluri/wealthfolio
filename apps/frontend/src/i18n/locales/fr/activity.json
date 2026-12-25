@@ -1281,7 +1281,8 @@
       "createAsset": "Créer l'actif",
       "skip": "Ignorer",
       "skipAsset": "Ignorer l'actif et ses lignes à l'import",
-      "delisted": "Radiée"
+      "delisted": "Radiée",
+      "closedFund": "Fonds clôturé"
     },
     "holdings": {
       "columns": "Colonnes",

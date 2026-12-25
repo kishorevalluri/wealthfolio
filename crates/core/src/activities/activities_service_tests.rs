@@ -556,6 +556,7 @@ pub(crate) mod tests {
                         metadata: None,
                     });
 
+                    let amfi_live = source_symbol == "Example Live Fund";
                     AssetResolutionOutput {
                         key: input.key,
                         source_symbol,
@@ -565,7 +566,12 @@ pub(crate) mod tests {
                         quote_ccy_source: Some(quote_ccy_source),
                         instrument_type,
                         kind: Some(kind),
-                        provider_id: provider_resolution.as_ref().map(|_| "YAHOO".to_string()),
+                        // AMFI resolves a live fund by its scheme code, with
+                        // no exchange.
+                        provider_id: provider_resolution
+                            .as_ref()
+                            .map(|_| "YAHOO".to_string())
+                            .or_else(|| amfi_live.then(|| "AMFI".to_string())),
                         provider_symbol: provider_resolution
                             .as_ref()
                             .map(|(_, _, _, _, symbol)| symbol.clone()),
@@ -10700,6 +10706,170 @@ pub(crate) mod tests {
             .await
             .expect("preview should succeed");
         assert_ne!(preview[0].resolution_source, "delisted_manual");
+    }
+
+    #[tokio::test]
+    async fn test_preview_import_assets_keeps_a_closed_fund_by_its_isin() {
+        // A merged or wound-up fund: no provider lists its ISIN any more.
+        let asset_service = Arc::new(MockAssetService::new());
+        let activity_service = indian_activity_service(asset_service);
+        let preview = activity_service
+            .preview_import_assets(vec![
+                indian_candidate(
+                    "closed",
+                    "Example Balanced  Fund - Direct Plan - Growth Option",
+                    Some(" inf000x01ab1 "),
+                ),
+                indian_candidate("share", "NOSUCHSHARE", Some("INE000X01AB2")),
+            ])
+            .await
+            .expect("preview should succeed");
+
+        let fund = &preview[0];
+        assert_eq!(fund.status, ImportAssetPreviewStatus::AutoResolvedNewAsset);
+        assert_eq!(fund.resolution_source, "closed_fund");
+        assert_eq!(fund.review_symbol.as_deref(), Some("INF000X01AB1"));
+        let draft = fund.draft.as_ref().expect("closed fund draft");
+        assert_eq!(
+            draft.name.as_deref(),
+            Some("Example Balanced Fund - Direct Plan - Growth Option")
+        );
+        assert_eq!(draft.instrument_symbol.as_deref(), Some("INF000X01AB1"));
+        assert_eq!(draft.instrument_exchange_mic, None);
+        assert_eq!(draft.quote_mode, QuoteMode::Market);
+        assert_eq!(draft.quote_ccy, "INR");
+        assert_eq!(
+            draft.provider_config.as_ref().unwrap()["preferred_provider"],
+            "AMFI"
+        );
+        assert_eq!(
+            draft.metadata.as_ref().unwrap()["identifiers"]["isin"],
+            "INF000X01AB1"
+        );
+        // A share is not a fund: it still asks for a ticker.
+        assert_eq!(preview[1].status, ImportAssetPreviewStatus::NeedsFixing);
+    }
+
+    #[tokio::test]
+    async fn test_preview_import_assets_keeps_a_live_fund_that_only_amfi_resolves() {
+        let asset_service = Arc::new(MockAssetService::new());
+        let activity_service = indian_activity_service(asset_service);
+        let preview = activity_service
+            .preview_import_assets(vec![
+                indian_candidate("live", "Example Live Fund", Some("INF000X01AB1")),
+                // A bad check digit is no fund ISIN: it still asks.
+                indian_candidate("typo", "Example Typo Fund", Some("INF000X01AB9")),
+            ])
+            .await
+            .expect("preview should succeed");
+        // AMFI found it: AMFI's fund, with no ticker asked for.
+        assert_eq!(
+            preview[0].status,
+            ImportAssetPreviewStatus::AutoResolvedNewAsset
+        );
+        assert_eq!(preview[0].resolution_source, "provider_resolution");
+        assert_eq!(preview[1].status, ImportAssetPreviewStatus::NeedsFixing);
+    }
+
+    #[tokio::test]
+    async fn test_preview_import_assets_does_not_treat_a_listed_fund_as_closed() {
+        let asset_service = Arc::new(MockAssetService::new());
+        let activity_service = indian_activity_service(asset_service);
+        let mut listed = indian_candidate("etf", "NOSUCHETF", Some("INF000X01AB1"));
+        listed.exchange_mic = Some("XNSE".to_string());
+        let preview = activity_service
+            .preview_import_assets(vec![listed])
+            .await
+            .expect("preview should succeed");
+        assert_ne!(preview[0].resolution_source, "closed_fund");
+    }
+
+    fn fund_row_from_draft(
+        line: i32,
+        account_id: &str,
+        currency: &str,
+        isin: Option<&str>,
+        draft: &crate::assets::NewAsset,
+    ) -> ActivityImport {
+        ActivityImport {
+            id: None,
+            date: "2024-03-05".to_string(),
+            symbol: draft.instrument_symbol.clone().unwrap_or_default(),
+            activity_type: "BUY".to_string(),
+            quantity: Some(dec!(7)),
+            unit_price: Some(dec!(812.35)),
+            currency: currency.to_string(),
+            fee: Some(dec!(0)),
+            tax: None,
+            amount: Some(dec!(5686.45)),
+            comment: None,
+            account_id: Some(account_id.to_string()),
+            account_name: None,
+            symbol_name: draft.name.clone(),
+            exchange_mic: draft.instrument_exchange_mic.clone(),
+            quote_ccy: Some(draft.quote_ccy.clone()),
+            instrument_type: draft
+                .instrument_type
+                .as_ref()
+                .map(|t| t.as_db_str().to_string()),
+            quote_mode: Some(match draft.quote_mode {
+                QuoteMode::Market => "MARKET".to_string(),
+                QuoteMode::Manual => "MANUAL".to_string(),
+            }),
+            provider_id: None,
+            provider_symbol: None,
+            errors: None,
+            warnings: None,
+            duplicate_of_id: None,
+            duplicate_of_line_number: None,
+            is_draft: false,
+            is_valid: true,
+            line_number: Some(line),
+            fx_rate: None,
+            subtype: None,
+            asset_id: None,
+            isin: isin.map(str::to_string),
+            force_import: false,
+            is_external: None,
+            source_group_id: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn test_check_import_accepts_a_closed_fund_from_the_assets_step() {
+        let asset_service = Arc::new(MockAssetService::new());
+        let activity_service = indian_activity_service(asset_service);
+        let preview = activity_service
+            .preview_import_assets(vec![indian_candidate(
+                "closed",
+                "Example Balanced Fund - Direct Plan - Growth Option",
+                Some("INF000X01AB1"),
+            )])
+            .await
+            .expect("preview should succeed");
+        let draft = preview[0].draft.as_ref().expect("closed fund draft");
+
+        // A share with no exchange still has to be searched for.
+        let mut share = fund_row_from_draft(2, "acc-in", "INR", Some("INE000X01AB2"), draft);
+        share.symbol = "OLDCO".to_string();
+        let result = activity_service
+            .check_activities_import(vec![
+                fund_row_from_draft(1, "acc-in", "INR", Some("INF000X01AB1"), draft),
+                share,
+            ])
+            .await
+            .expect("import check should succeed");
+        let by_line = |line: i32| {
+            result
+                .iter()
+                .find(|a| a.line_number == Some(line))
+                .expect("row")
+        };
+        let fund = by_line(1);
+        assert!(fund.is_valid, "{:?}", fund.errors);
+        assert_eq!(fund.exchange_mic, None);
+        assert_eq!(fund.quote_mode.as_deref(), Some("MARKET"));
+        assert!(!by_line(2).is_valid);
     }
 
     #[tokio::test]

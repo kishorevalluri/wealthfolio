@@ -402,3 +402,67 @@ describe("Mutual fund scheme mergers in a CAMS / KFintech CAS", () => {
     expect(drafts[1].sourceGroupId).toBe(drafts[2].sourceGroupId);
   });
 });
+
+describe("Mutual fund segregated portfolios", () => {
+  const seg = (label: string, isin: string, qty: string, rate: string, bo = "1") => [
+    "24-01-2020",
+    label,
+    "EXAMPLE ULTRA SHORT BOND FUND",
+    isin,
+    qty,
+    rate,
+    "0",
+    `120000000000000${bo}`,
+  ];
+
+  it("turns a segregation debit and credit into a demerger with the cost share", () => {
+    const drafts = draftsFor([
+      row("10-02-2018", "BUY", "EXAMPLE ULTRA SHORT BOND FUND", "INF000X01CC3", "310"),
+      seg("SEGREGATION DEBIT", "INF000X01CC3", "310", "0"),
+      seg("SEGREGATION CREDIT", "INF000X01EE5", "310", "0"),
+    ]);
+    const [, parent, pocket] = drafts;
+    expect(parent.activityType).toBe(ActivityType.ADJUSTMENT);
+    expect(parent.subtype).toBe(ACTIVITY_SUBTYPES.SPIN_OFF_OUT);
+    expect(parent.unitPrice).toBe("0");
+    expect(pocket.activityType).toBe(ActivityType.ADJUSTMENT);
+    expect(pocket.subtype).toBe(ACTIVITY_SUBTYPES.SPIN_OFF_IN);
+    expect(pocket.sourceGroupId).toBeTruthy();
+    expect(pocket.sourceGroupId).toBe(parent.sourceGroupId);
+    expect(parent.status).not.toBe("error");
+    expect(pocket.status).not.toBe("error");
+    const sent = draftToActivityImport(parent);
+    expect(sent.subtype).toBe(ACTIVITY_SUBTYPES.SPIN_OFF_OUT);
+    expect(Number(sent.unitPrice)).toBe(0);
+  });
+
+  it("pairs several segregations of one fund house on one day by units", () => {
+    const drafts = draftsFor([
+      seg("SEGREGATION DEBIT", "INF000X01CC3", "310", "0"),
+      seg("SEGREGATION CREDIT", "INF000X01EE5", "310", "0"),
+      seg("SEGREGATION DEBIT", "INF000X01FF1", "120.5", "0"),
+      seg("SEGREGATION CREDIT", "INF000X01GG9", "120.5", "0"),
+    ]);
+    expect(drafts.map((d) => d.subtype)).toEqual([
+      ACTIVITY_SUBTYPES.SPIN_OFF_OUT,
+      ACTIVITY_SUBTYPES.SPIN_OFF_IN,
+      ACTIVITY_SUBTYPES.SPIN_OFF_OUT,
+      ACTIVITY_SUBTYPES.SPIN_OFF_IN,
+    ]);
+    expect(drafts[1].sourceGroupId).toBe(drafts[0].sourceGroupId);
+    expect(drafts[3].sourceGroupId).toBe(drafts[2].sourceGroupId);
+    expect(drafts[2].sourceGroupId).not.toBe(drafts[0].sourceGroupId);
+  });
+
+  it("takes a segregation credit with no debit in at no cost", () => {
+    const [pocket] = draftsFor([seg("SEGREGATION CREDIT", "INF000X01EE5", "310", "0")]);
+    expect(pocket.activityType).toBe(ActivityType.BUY);
+    expect(pocket.unitPrice).toBe("0");
+    expect(pocket.status).not.toBe("error");
+  });
+
+  it("skips a segregation debit with no credit", () => {
+    const [parent] = draftsFor([seg("SEGREGATION DEBIT", "INF000X01CC3", "310", "0")]);
+    expect(parent.status).toBe("skipped");
+  });
+});
