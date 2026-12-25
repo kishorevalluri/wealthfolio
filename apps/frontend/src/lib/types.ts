@@ -3186,6 +3186,29 @@ export interface IndianGainWorkings {
   fmvSourceAssetId?: string | null;
 }
 
+/** One line of the year's walk from gains to tax: one section at one rate. */
+export interface IndianTaxWalkRow {
+  /** Null for short-term gains taxed at slab rate. */
+  section: IndianTaxSection | null;
+  longTerm: boolean;
+  /** Special rate, or 0 for slab rate. */
+  rate: string;
+  beforeBudget2024: boolean;
+  gains: string;
+  /** Losses of the same type, netted first (a positive amount). */
+  losses: string;
+  /** Loss left after netting, used against other types. */
+  lossPassedOn: string;
+  stLossSetOff: string;
+  ltLossSetOff: string;
+  bfStLossSetOff: string;
+  bfLtLossSetOff: string;
+  /** Section 112A yearly exemption used. */
+  exemption: string;
+  taxable: string;
+  tax: string;
+}
+
 export interface IndianSpecialRateGain {
   section: IndianTaxSection;
   rate: string;
@@ -3274,6 +3297,8 @@ export interface IndianTaxYearSummary {
   estimatedTotalTax: string;
   /** Special-rate gains after set-off and exemption, by rate (for surcharge). */
   specialRateGains?: IndianSpecialRateGain[];
+  /** The year's walk from gains to tax, one row per section and rate. */
+  taxWalk?: IndianTaxWalkRow[];
   warnings: string[];
   /** ClearTax workbooks the year needs (5,000 rows per sheet per file). */
   cleartaxFiles: number;

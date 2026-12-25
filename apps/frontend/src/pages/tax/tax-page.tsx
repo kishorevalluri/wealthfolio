@@ -47,6 +47,7 @@ import { AisReconciliationCard } from "./components/ais-reconciliation-card";
 import { DualRegimeOptimizer } from "./components/dual-regime-optimizer";
 import { HarvestCard } from "./components/harvest-card";
 import { SalesWorkingsTable } from "./components/sales-workings-table";
+import { TaxWalkCard } from "./components/tax-walk-card";
 import { parseSpecialRateGains, sectionNumber } from "./indian-income-tax";
 
 // ── Financial Year Selector ────────────────────────────────────────────────────
@@ -167,62 +168,6 @@ function Sec112ACard({ summary }: { summary: IndianTaxYearSummary }) {
             <span>Taxable LTCG (after set-off)</span>
             <AmountDisplay value={taxable} currency="INR" isHidden={false} />
           </div>
-        </div>
-      </CardContent>
-    </Card>
-  );
-}
-
-// ── Budget 2024 Pre/Post Breakdown ────────────────────────────────────────────
-
-function BudgetBreakdownCard({ summary }: { summary: IndianTaxYearSummary }) {
-  const sec = (section: string) => sectionNumber(section, summary.fyStartYear);
-  const rows = [
-    {
-      label: `STCG — Sec ${sec("111A")} (Pre Budget 2024, @ 15%)`,
-      value: parseFloat(summary.stcg111aPreBudget) || 0,
-    },
-    {
-      label: `STCG — Sec ${sec("111A")} (Post Budget 2024, @ 20%)`,
-      value: parseFloat(summary.stcg111aPostBudget) || 0,
-    },
-    {
-      label: "STCG — Slab Rate",
-      value: parseFloat(summary.stcgSlabTotal) || 0,
-    },
-    {
-      label: `LTCG — Sec ${sec("112A")} (Pre Budget 2024, @ 10%)`,
-      value: parseFloat(summary.ltcg112aPreBudget) || 0,
-    },
-    {
-      label: `LTCG — Sec ${sec("112A")} (Post Budget 2024, @ 12.5%)`,
-      value: parseFloat(summary.ltcg112aPostBudget) || 0,
-    },
-    {
-      label: `LTCG — Sec ${sec("112")} (20% with indexation before 23 Jul 2024, 12.5% after)`,
-      value: parseFloat(summary.ltcgOtherTotal) || 0,
-    },
-    {
-      label: "LTCG — Exempt u/s 10(38) (sold before 1 Apr 2018)",
-      value: parseFloat(summary.exemptLtcgSec1038) || 0,
-    },
-  ].filter((r) => r.value !== 0);
-
-  if (rows.length === 0) return null;
-
-  return (
-    <Card>
-      <CardHeader className="pb-2">
-        <CardTitle className="text-sm font-medium">Gain Breakdown by Rate Bucket</CardTitle>
-      </CardHeader>
-      <CardContent>
-        <div className="space-y-2 text-sm">
-          {rows.map((row, i) => (
-            <div key={i} className="flex justify-between">
-              <span className="text-muted-foreground">{row.label}</span>
-              <AmountDisplay value={row.value} currency="INR" isHidden={false} />
-            </div>
-          ))}
         </div>
       </CardContent>
     </Card>
@@ -842,10 +787,9 @@ export default function TaxPage() {
       )}
 
       {/* Detail cards */}
-      <div className="grid gap-4 md:grid-cols-2">
-        <Sec112ACard summary={summary} />
-        <BudgetBreakdownCard summary={summary} />
-      </div>
+      <TaxWalkCard summary={summary} />
+
+      <Sec112ACard summary={summary} />
 
       {harvest}
 
