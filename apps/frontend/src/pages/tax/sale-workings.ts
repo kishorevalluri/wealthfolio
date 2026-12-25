@@ -10,12 +10,14 @@ const num = (value?: string | null): number => {
   return Number.isFinite(n) ? n : 0;
 };
 
+/** Whole rupees without paise; otherwise always two decimals (₹1,684.50). */
 export function formatInr(value: number): string {
+  const whole = Math.abs(Math.round(value * 100)) % 100 === 0;
   return value.toLocaleString("en-IN", {
     style: "currency",
     currency: "INR",
-    minimumFractionDigits: 0,
-    maximumFractionDigits: 2,
+    minimumFractionDigits: whole ? 0 : 2,
+    maximumFractionDigits: whole ? 0 : 2,
   });
 }
 
@@ -352,7 +354,7 @@ function gainLine(lot: IndianCapitalGainCalculation, fyStartYear: number): Worki
     );
   } else if (rate > 0) {
     lines.push(
-      `On its own this part would be taxed ${formatInr(gain * rate)} at ${percent(rate)}, before losses are set off${lot.taxSection === "sec112a" ? " and the yearly exemption" : ""}. The year's totals are worked out below.`,
+      `On its own this part would be taxed ${formatInr(gain * rate)} at ${percent(rate)}, before losses are set off${lot.taxSection === "sec112a" ? " and the yearly exemption" : ""}. The year's totals are further up this page.`,
     );
   } else {
     lines.push("Added to your other income and taxed at your slab rate.");
