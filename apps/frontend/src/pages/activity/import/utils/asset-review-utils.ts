@@ -24,8 +24,29 @@ export function applyAssetResolution(
     }
     const resolvedDefaultCurrency = resolvedActivityCurrencyFromAssetQuote(row, draft.quoteCcy);
     const resolvedCurrency = resolvedDefaultCurrency ?? row.currency;
+    // A new asset answers the backend's earlier symbol errors on the row
+    // (such as "could not find ... in market data"); the next check reports
+    // any that remain. Symbol errors from local checks stay.
+    const localSymbolMessages = new Set(
+      (row.localErrorMessages?.symbol ?? []).map((m) => m.originalMessage),
+    );
+    const errors: Record<string, string[]> = { ...(row.errors ?? {}) };
+    const keptSymbolErrors = (errors.symbol ?? []).filter((m) => localSymbolMessages.has(m));
+    if (keptSymbolErrors.length > 0) {
+      errors.symbol = keptSymbolErrors;
+    } else {
+      delete errors.symbol;
+    }
+    const status =
+      row.status === "error" && Object.keys(errors).length === 0
+        ? Object.keys(row.warnings ?? {}).length > 0
+          ? "warning"
+          : "valid"
+        : row.status;
     return {
       ...row,
+      errors,
+      status,
       symbol: draft.instrumentSymbol || draft.displayCode || row.symbol,
       symbolName: draft.name || row.symbolName,
       exchangeMic: draft.instrumentExchangeMic || undefined,
