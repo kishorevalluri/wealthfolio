@@ -87,6 +87,13 @@ export function parseStatementDate(text: string): string {
   return `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
 }
 
+/** Statement account of fund-house folios (not demat); joint ones add the holder. */
+export const MF_FOLIOS_ACCOUNT = "MF FOLIOS";
+
+function isMfFolioKey(key: string): boolean {
+  return key === MF_FOLIOS_ACCOUNT || key.startsWith(`${MF_FOLIOS_ACCOUNT} (`);
+}
+
 /** Column of the statement account (BO ID) in the parser's rows. */
 const ACCOUNT_COLUMN = 7;
 
@@ -131,12 +138,15 @@ export function balancesByAccount({
   drafts,
   accountColumn,
   defaultAccountId,
+  accountMappings,
 }: {
   balances: StatementBalance[];
   drafts: Pick<DraftActivity, "rawRow" | "accountId">[];
   /** Index of the account column in the raw rows, or -1 without one. */
   accountColumn: number;
   defaultAccountId: string;
+  /** Saved statement account -> account mappings (the import mapping). */
+  accountMappings?: Record<string, string>;
 }): Map<string, StatementBalance[]> {
   // Statement account -> the account most of its rows go to.
   const counts = new Map<string, Map<string, number>>();
@@ -149,11 +159,26 @@ export function balancesByAccount({
       counts.set(key, byAccount);
     }
   }
-  const accountFor = (key: string): string | undefined => {
-    if (accountColumn < 0) return defaultAccountId || undefined;
+  const mostRowsGoTo = (key: string): string | undefined => {
     const byAccount = counts.get(key);
     if (!byAccount) return undefined;
     return [...byAccount.entries()].sort((a, b) => b[1] - a[1])[0]?.[0];
+  };
+  // Folios held with the fund houses, one key per investor section (sole,
+  // joint). A section with no rows this month is still held in the same
+  // fund account as the others: leaving it out would make the account look
+  // bigger than the statement for every fund held in both sections.
+  const mfAccount = [...counts.keys()]
+    .filter(isMfFolioKey)
+    .sort()
+    .map(mostRowsGoTo)
+    .find((id) => id !== undefined);
+  const accountFor = (key: string): string | undefined => {
+    if (accountColumn < 0) return defaultAccountId || undefined;
+    const withRows = mostRowsGoTo(key);
+    if (withRows || !isMfFolioKey(key)) return withRows;
+    // A folio section mapped to its own account stays there.
+    return accountMappings?.[key] || mfAccount;
   };
 
   const groups = new Map<string, StatementBalance[]>();
@@ -184,6 +209,7 @@ export function statementsToSave(args: {
   drafts: Pick<DraftActivity, "rawRow" | "accountId">[];
   accountColumn: number;
   defaultAccountId: string;
+  accountMappings?: Record<string, string>;
 }): AccountStatementBalances[] {
   return [...balancesByAccount(args).entries()]
     .map(([accountId, list]) => ({

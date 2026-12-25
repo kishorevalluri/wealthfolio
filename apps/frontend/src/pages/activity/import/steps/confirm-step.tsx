@@ -309,6 +309,7 @@ export function ConfirmStep() {
           drafts: state.draftActivities,
           accountColumn: accountHeader ? state.headers.indexOf(accountHeader) : -1,
           defaultAccountId: state.accountId,
+          accountMappings: state.mapping?.accountMappings,
         });
         if (statements.length > 0) {
           saveStatementBalances(statements).catch((error: unknown) =>
