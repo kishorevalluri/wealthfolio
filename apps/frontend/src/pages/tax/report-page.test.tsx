@@ -4,6 +4,9 @@ import type { IndianReport, IndianTaxYearSummary } from "@/lib/types";
 import { ReportView } from "./report-page";
 
 let hidden = false;
+vi.mock("@/hooks/use-accounts", () => ({
+  useAccounts: () => ({ accounts: [{ id: "closed", name: "Upstox" }] }),
+}));
 vi.mock("@/hooks/use-balance-privacy", () => ({
   useBalancePrivacy: () => ({ isBalanceHidden: hidden }),
 }));
@@ -89,7 +92,7 @@ describe("report page", () => {
       transferExpenses: "0",
       workings: {
         saleActivityId: "s1",
-        accountId: "z",
+        accountId: "closed",
         costBasisMethod: "FIFO",
         longTermAfterMonths: 12,
         costRule: "actual",
@@ -122,7 +125,7 @@ describe("report page", () => {
       />,
     );
     expect(screen.getByText("How the tax adds up, FY 2025-26")).toBeInTheDocument();
-    expect(screen.getByText(/You sold 20 units of Infosys in Zerodha/)).toBeInTheDocument();
+    expect(screen.getByText(/You sold 20 units of Infosys in Upstox/)).toBeInTheDocument();
     expect(screen.getByText(/Short or long term \(Sec 2\(42A\)\)/)).toBeInTheDocument();
   });
 

@@ -733,7 +733,7 @@ fn write_workings(ws: &mut Worksheet, r: &IndianReport, f: &Formats) -> Result<(
         ("Which purchase was sold", 22.0),
         ("Bought on", 12.0),
         ("Months held", 8.0),
-        ("Long-term after (months)", 10.0),
+        ("Long-term if held more than (months)", 10.0),
         ("Type of gain", 30.0),
         ("Sale value (STT included)", 14.0),
         ("Price paid (buy brokerage in, STT out)", 14.0),

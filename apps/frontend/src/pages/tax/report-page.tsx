@@ -1,4 +1,5 @@
 import { getIndianReport } from "@/adapters";
+import { useAccounts } from "@/hooks/use-accounts";
 import { useBalancePrivacy } from "@/hooks/use-balance-privacy";
 import { useAccountScopeStore } from "@/lib/account-scope-store";
 import type { IndianCapitalGainCalculation, IndianReport } from "@/lib/types";
@@ -274,6 +275,7 @@ export function ReportView({ report }: { report: IndianReport }) {
 
 /** How each sale's gain and the year's tax were worked out, for the printed report. */
 function ReportWorkings({ report, hidden }: { report: IndianReport; hidden: boolean }) {
+  const { accounts } = useAccounts();
   const t = report.tax;
   const fy = report.fyStartYear;
   if (t.calculations.length === 0) return null;
@@ -285,7 +287,11 @@ function ReportWorkings({ report, hidden }: { report: IndianReport; hidden: bool
       </section>
     );
   }
-  const accountNames = new Map(report.holdings.map((h) => [h.accountId, h.accountName]));
+  // Every account, not only those still holding something: a sale can empty one.
+  const accountNames = new Map([
+    ...report.holdings.map((h) => [h.accountId, h.accountName] as const),
+    ...(accounts ?? []).map((a) => [a.id, a.name] as const),
+  ]);
   const sales = groupSales(t.calculations, t.speculativeTrades).sort((a, b) =>
     (a.saleDate + a.assetName).localeCompare(b.saleDate + b.assetName),
   );
