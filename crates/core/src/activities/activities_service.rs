@@ -3361,6 +3361,8 @@ impl ActivityService {
         &self,
         rows: impl Iterator<Item = (usize, &'a ActivityImport, Option<&'a str>)>,
         default_account_id: &str,
+        // Stored activities other rows of this import already duplicate.
+        claimed: &HashSet<String>,
     ) -> Result<HashMap<usize, (String, String)>> {
         let mut matches = HashMap::new();
         let mut stored_by_account: HashMap<String, Vec<Activity>> = HashMap::new();
@@ -3371,14 +3373,14 @@ impl ActivityService {
                 row.activity_type.as_str(),
                 ACTIVITY_TYPE_BUY | ACTIVITY_TYPE_SELL
             );
-            let priceless = row.unit_price.is_none_or(|p| p.is_zero());
+            let unit_price = row.unit_price.filter(|p| !p.is_zero());
             let Some(quantity) = row.quantity.map(|q| q.abs()).filter(|q| !q.is_zero()) else {
                 continue;
             };
             let Some(asset_id) = asset_id.filter(|id| !id.trim().is_empty()) else {
                 continue;
             };
-            if !is_trade || !priceless {
+            if !is_trade {
                 continue;
             }
             let Some(date) = Self::parse_import_date_for_idempotency(&row.date) else {
@@ -3397,6 +3399,43 @@ impl ActivityService {
                 stored_by_account.insert(account_id.clone(), stored);
             }
             let stored = &stored_by_account[&account_id];
+
+            // A priced fund row (a purchase in a depository statement) is the
+            // same trade as one already imported from another statement when
+            // its day, units, price and amount match: the descriptions differ,
+            // so the exact duplicate check misses it. Only unlisted funds:
+            // exchange trades carry their own trade ids and times, and two of
+            // them can match on all of these.
+            if let Some(price) = unit_price {
+                if !Self::is_unlisted_fund_row(row) {
+                    continue;
+                }
+                let same = stored.iter().enumerate().find(|(index, trade)| {
+                    trade.is_posted()
+                        && !claimed.contains(&trade.id)
+                        && trade.asset_id.as_deref() == Some(asset_id)
+                        && trade.effective_type() == row.activity_type
+                        && trade.activity_date.date_naive() == date
+                        && trade.quantity.map(|q| q.abs()) == Some(quantity)
+                        && trade
+                            .unit_price
+                            .is_some_and(|p| (p - price).abs() <= price.abs() * Decimal::new(1, 4))
+                        && matches!(
+                            (trade.amount, row.amount),
+                            (Some(a), Some(b)) if (a.abs() - b.abs()).abs() <= Decimal::new(1, 2)
+                        )
+                        && !used.contains(&(account_id.clone(), *index))
+                });
+                if let Some((index, trade)) = same {
+                    used.insert((account_id.clone(), index));
+                    let message = format!(
+                        "Already imported from another statement: the same units on {}",
+                        date.format("%Y-%m-%d")
+                    );
+                    matches.insert(position, (trade.id.clone(), message));
+                }
+                continue;
+            }
 
             // Priced trades of this asset and type, by trade date.
             let mut by_date: BTreeMap<NaiveDate, Vec<(usize, &Activity)>> = BTreeMap::new();
@@ -3435,6 +3474,19 @@ impl ActivityService {
             }
         }
         Ok(matches)
+    }
+
+    /// A mutual fund unit row with no exchange: an INF ISIN and no MIC.
+    fn is_unlisted_fund_row(row: &ActivityImport) -> bool {
+        let no_exchange = row
+            .exchange_mic
+            .as_deref()
+            .is_none_or(|mic| mic.trim().is_empty());
+        let fund_isin =
+            row.isin.as_deref().map(str::trim).is_some_and(|isin| {
+                isin.len() == 12 && isin.to_ascii_uppercase().starts_with("INF")
+            });
+        no_exchange && fund_isin
     }
 
     fn add_activity_warning(activity: &mut ActivityImport, key: &str, message: &str) {
@@ -6233,6 +6285,11 @@ impl ActivityService {
                 })
                 .map(|(idx, (activity, _))| (idx, activity, activity.asset_id.as_deref())),
             &account_id,
+            &existing
+                .values()
+                .chain(other_form_duplicates.values())
+                .cloned()
+                .collect(),
         )?;
 
         for (idx, maybe_key) in keys.iter().enumerate() {
@@ -8278,6 +8335,11 @@ impl ActivityServiceTrait for ActivityService {
                     (position, activity, prepared.get_symbol_id())
                 }),
             "",
+            &existing_duplicates
+                .values()
+                .chain(other_form_duplicates.values())
+                .cloned()
+                .collect(),
         )?;
 
         let mut duplicate_count = 0u32;
