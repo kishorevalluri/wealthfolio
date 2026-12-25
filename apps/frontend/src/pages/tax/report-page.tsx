@@ -1,4 +1,5 @@
 import { getIndianReport } from "@/adapters";
+import { useAccounts } from "@/hooks/use-accounts";
 import { useBalancePrivacy } from "@/hooks/use-balance-privacy";
 import { useAccountScopeStore } from "@/lib/account-scope-store";
 import type { IndianCapitalGainCalculation, IndianReport } from "@/lib/types";
@@ -7,6 +8,8 @@ import { Icons } from "@wealthfolio/ui/components/ui/icons";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { sectionNumber } from "./indian-income-tax";
+import { buildSaleWorkings, formatDate, groupSales } from "./sale-workings";
+import { exemptionLimitFor, walkRowKey, walkRowLines, walkRowTitle } from "./tax-walk";
 
 const num = (value?: string | null) => parseFloat(value ?? "") || 0;
 
@@ -229,6 +232,8 @@ export function ReportView({ report }: { report: IndianReport }) {
         )}
       </section>
 
+      <ReportWorkings report={report} hidden={isBalanceHidden} />
+
       <section className="space-y-2">
         <h2 className="text-lg font-semibold">Dividends, {fyLabel(fy)}</h2>
         {!os || os.dividendsByAsset.length === 0 ? (
@@ -265,5 +270,103 @@ export function ReportView({ report }: { report: IndianReport }) {
         before filing your return.
       </p>
     </article>
+  );
+}
+
+/** How each sale's gain and the year's tax were worked out, for the printed report. */
+function ReportWorkings({ report, hidden }: { report: IndianReport; hidden: boolean }) {
+  const { accounts } = useAccounts();
+  const t = report.tax;
+  const fy = report.fyStartYear;
+  if (t.calculations.length === 0) return null;
+  if (hidden) {
+    return (
+      <section className="space-y-2">
+        <h2 className="text-lg font-semibold">How the gains and tax were worked out</h2>
+        <p className="text-muted-foreground">Show balances to include the workings.</p>
+      </section>
+    );
+  }
+  // Every account, not only those still holding something: a sale can empty one.
+  const accountNames = new Map([
+    ...report.holdings.map((h) => [h.accountId, h.accountName] as const),
+    ...(accounts ?? []).map((a) => [a.id, a.name] as const),
+  ]);
+  const sales = groupSales(t.calculations, t.speculativeTrades).sort((a, b) =>
+    (a.saleDate + a.assetName).localeCompare(b.saleDate + b.assetName),
+  );
+  const limit = exemptionLimitFor(fy);
+  const inr = (n: number) =>
+    n.toLocaleString("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 2 });
+  return (
+    <>
+      {(t.taxWalk ?? []).length > 0 && (
+        <section className="space-y-3">
+          <h2 className="text-lg font-semibold">How the tax adds up, {fyLabel(fy)}</h2>
+          {(t.taxWalk ?? []).map((row) => (
+            <div key={walkRowKey(row)} className="break-inside-avoid space-y-1">
+              <h3 className="font-semibold">{walkRowTitle(row, fy)}</h3>
+              {walkRowLines(row, fy, limit, t.taxWalk ?? []).map((line) => (
+                <div
+                  key={line.label}
+                  className={`flex justify-between gap-4 ${line.sign === "=" ? "font-semibold" : ""}`}
+                >
+                  <span>
+                    {line.sign} {line.label}
+                    {line.section ? ` (${line.section})` : ""}
+                  </span>
+                  <span className="tabular-nums">{inr(line.amount)}</span>
+                </div>
+              ))}
+              {parseFloat(row.rate) > 0 && parseFloat(row.lossPassedOn) === 0 && (
+                <div className="flex justify-between gap-4">
+                  <span>
+                    Tax at{" "}
+                    {(parseFloat(row.rate) * 100).toLocaleString("en-IN", {
+                      maximumFractionDigits: 1,
+                    })}
+                    %
+                  </span>
+                  <span className="tabular-nums">{inr(parseFloat(row.tax) || 0)}</span>
+                </div>
+              )}
+            </div>
+          ))}
+          <div className="flex justify-between gap-4 border-t pt-1 font-semibold">
+            <span>Estimated tax on capital gains, with 4% cess, before surcharge and rebates</span>
+            <span className="tabular-nums">{inr(parseFloat(t.estimatedTotalTax) || 0)}</span>
+          </div>
+        </section>
+      )}
+
+      <section className="space-y-4">
+        <h2 className="text-lg font-semibold">How each sale was worked out</h2>
+        {sales.map((group) => (
+          <div key={group.key} className="space-y-2 border-b pb-3">
+            <h3 className="font-semibold">
+              {group.assetName}, sold {formatDate(group.saleDate)}: {inr(group.gain)}
+            </h3>
+            {buildSaleWorkings(
+              group,
+              fy,
+              group.accountId ? accountNames.get(group.accountId) : undefined,
+            ).map((block, i) => (
+              <div key={i} className="space-y-1">
+                {block.heading && <h4 className="font-medium">{block.heading}</h4>}
+                {block.steps.map((step) => (
+                  <div key={step.title} className="break-inside-avoid">
+                    <span className="font-medium">
+                      {step.title}
+                      {step.section ? ` (${step.section})` : ""}:
+                    </span>{" "}
+                    {step.lines.join(" ")}
+                  </div>
+                ))}
+              </div>
+            ))}
+          </div>
+        ))}
+      </section>
+    </>
   );
 }
