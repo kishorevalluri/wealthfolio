@@ -391,8 +391,10 @@ pub struct IndianGainWorkings {
     pub cii_purchase: Option<Decimal>,
     pub cii_sale: Option<Decimal>,
     /// Name of the asset whose 31 Jan 2018 value was used, when a merger
-    /// carried the lot in from another asset.
+    /// carried the lot in from another asset (its id when it has no name).
     pub fmv_source_asset_name: Option<String>,
+    /// That asset's id: its 31 Jan 2018 value is set on its page.
+    pub fmv_source_asset_id: Option<String>,
 }
 
 /// Individual lot disposal tax calculation result
@@ -917,10 +919,14 @@ pub fn calculate_indian_capital_gains(
                 purchase_stt: charge.purchase_tax,
                 cii_purchase: cii.0,
                 cii_sale: cii.1,
-                fmv_source_asset_name: (fmv_asset_id != d.asset_id)
-                    .then(|| asset_info.get(fmv_asset_id).map(|i| i.name.clone()))
-                    .flatten()
-                    .filter(|n| !n.is_empty()),
+                fmv_source_asset_name: (fmv_asset_id != d.asset_id).then(|| {
+                    asset_info
+                        .get(fmv_asset_id)
+                        .map(|i| i.name.clone())
+                        .filter(|n| !n.is_empty())
+                        .unwrap_or_else(|| fmv_asset_id.to_string())
+                }),
+                fmv_source_asset_id: (fmv_asset_id != d.asset_id).then(|| fmv_asset_id.to_string()),
             },
         });
     }

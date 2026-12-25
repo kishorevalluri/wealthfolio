@@ -868,6 +868,7 @@ export default function TaxPage() {
       {/* Disposal-level table */}
       <SalesWorkingsTable
         calculations={summary.calculations}
+        speculativeTrades={summary.speculativeTrades}
         fyStartYear={summary.fyStartYear}
         needsFmv2018={needsFmv2018}
       />

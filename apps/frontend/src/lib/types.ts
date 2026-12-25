@@ -3182,6 +3182,8 @@ export interface IndianGainWorkings {
   ciiSale?: string | null;
   /** The asset whose 31 Jan 2018 value was used, when a merger carried the lot in. */
   fmvSourceAssetName?: string | null;
+  /** That asset's id: its 31 Jan 2018 value is set on its page. */
+  fmvSourceAssetId?: string | null;
 }
 
 export interface IndianSpecialRateGain {

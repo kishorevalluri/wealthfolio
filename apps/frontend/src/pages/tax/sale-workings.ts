@@ -2,11 +2,11 @@
 // a sale was matched with, why each part is short or long term, how its cost
 // was set, which charges count, and the tax section behind every step.
 
-import type { IndianCapitalGainCalculation } from "@/lib/types";
+import type { IndianCapitalGainCalculation, IndianSpeculativeTrade } from "@/lib/types";
 import { sectionRef } from "./indian-income-tax";
 
-const num = (value?: string | null): number => {
-  const n = parseFloat(value ?? "");
+const num = (value?: string | number | null): number => {
+  const n = typeof value === "number" ? value : parseFloat(value ?? "");
   return Number.isFinite(n) ? n : 0;
 };
 
@@ -127,11 +127,25 @@ export interface SaleGroup {
   costForTax: number;
   charges: number;
   gain: number;
+  /** Units of this asset bought and sold that day (intraday, left out of these rows). */
+  intradayUnits: number;
   lots: IndianCapitalGainCalculation[];
 }
 
-/** Groups lot rows into sales, keeping the order the rows came in. */
-export function groupSales(calculations: IndianCapitalGainCalculation[]): SaleGroup[] {
+/**
+ * Groups lot rows into sales, keeping the order the rows came in.
+ * `speculativeTrades` are the year's intraday trades, so a sale can say how
+ * many of its units went there.
+ */
+export function groupSales(
+  calculations: IndianCapitalGainCalculation[],
+  speculativeTrades: IndianSpeculativeTrade[] = [],
+): SaleGroup[] {
+  const intraday = new Map<string, number>();
+  for (const t of speculativeTrades) {
+    const k = `${t.assetId}|${t.date.slice(0, 10)}`;
+    intraday.set(k, (intraday.get(k) ?? 0) + num(t.quantity));
+  }
   const groups = new Map<string, SaleGroup>();
   for (const calc of calculations) {
     const key = calc.workings?.saleActivityId || calc.disposalId;
@@ -150,6 +164,7 @@ export function groupSales(calculations: IndianCapitalGainCalculation[]): SaleGr
         costForTax: 0,
         charges: 0,
         gain: 0,
+        intradayUnits: intraday.get(`${calc.assetId}|${calc.disposalDate.slice(0, 10)}`) ?? 0,
         lots: [],
       };
       groups.set(key, group);
@@ -175,12 +190,24 @@ export interface WorkingsStep {
 }
 
 function matchingStep(group: SaleGroup, fyStartYear: number): WorkingsStep {
-  const method = group.lots[0]?.workings?.costBasisMethod?.toUpperCase() ?? "FIFO";
-  const how =
-    method === "FIFO_SAME_DAY"
-      ? "Shares bought on the same day are matched first (the exchange nets them), then the oldest purchases."
-      : "The oldest purchases are matched first (first in, first out).";
-  const lines = [how];
+  const method = group.lots[0]?.workings?.costBasisMethod?.toUpperCase() || "FIFO";
+  const lines: string[] = [];
+  if (method === "FIFO_SAME_DAY") {
+    lines.push(
+      "Shares bought on the same day are matched first (the exchange nets them), then the oldest purchases.",
+    );
+    if (group.intradayUnits > 0) {
+      lines.push(
+        `${formatUnits(group.intradayUnits)} units were bought and sold the same day. That is intraday trading, taxed as speculative business income, so those units are in the Intraday card and not here.`,
+      );
+    }
+  } else if (method === "FIFO") {
+    lines.push("The oldest purchases are matched first (first in, first out).");
+  } else {
+    lines.push(
+      `This account matches sales by ${method.replace(/_/g, " ").toLowerCase()}. Indian rules expect the oldest purchases to be sold first (first in, first out) for shares and units held in demat, so change the account's cost basis to FIFO.`,
+    );
+  }
   for (const lot of group.lots) {
     const qty = num(lot.quantity);
     const paid = num(lot.actualCost);
@@ -213,7 +240,9 @@ function holdingLine(lot: IndianCapitalGainCalculation, fyStartYear: number): Wo
     const why =
       lot.classification === "unlisted_debenture_post_2024"
         ? "Unlisted bonds sold from 23 Jul 2024 are always short-term."
-        : "Debt fund units bought on or after 1 Apr 2023 are always short-term, however long they are held.";
+        : lot.classification === "debt_mf"
+          ? "Debt fund units bought on or after 1 Apr 2023 are always short-term, however long they are held."
+          : "Gold, international and other non-equity fund units bought on or after 1 Apr 2023 and sold before 1 Apr 2025 are always short-term.";
     return {
       title: "Short or long term",
       lines: [held, why],
@@ -266,7 +295,7 @@ function costLine(lot: IndianCapitalGainCalculation, fyStartYear: number): Worki
       return {
         title: "Cost for tax",
         lines: [
-          `Bought on or before 31 Jan 2018, so the 31 Jan 2018 value (${formatInr(fmvTotal)}, capped at the sale value) is compared with what you paid. What you paid is higher, so the cost is ${formatInr(used)}.`,
+          `Bought on or before 31 Jan 2018, so the 31 Jan 2018 value (${formatUnits(qty)} × ${formatInr(fmv)}, capped at the sale value: ${formatInr(Math.min(fmvTotal, num(lot.proceeds)))}) is compared with what you paid. What you paid is higher, so the cost is ${formatInr(used)}.`,
           ...fromMerger,
           ...sttNote,
         ],
@@ -276,7 +305,9 @@ function costLine(lot: IndianCapitalGainCalculation, fyStartYear: number): Worki
       return {
         title: "Cost for tax",
         lines: [
-          `Bought on or before 31 Jan 2018, but no 31 Jan 2018 value is set, so the price paid (${formatInr(paid)}) is used. Setting that value on the asset's page can lower this gain.`,
+          w.fmvSourceAssetName
+            ? `Bought on or before 31 Jan 2018 as ${w.fmvSourceAssetName}, which merged into this asset. No 31 Jan 2018 value is set for ${w.fmvSourceAssetName}, so the price paid (${formatInr(paid)}) is used. Setting that value on ${w.fmvSourceAssetName}'s page can lower this gain.`
+            : `Bought on or before 31 Jan 2018, but no 31 Jan 2018 value is set, so the price paid (${formatInr(paid)}) is used. Setting that value on the asset's page can lower this gain.`,
           ...sttNote,
         ],
         section: grandfather,
@@ -323,7 +354,7 @@ function chargesLine(lot: IndianCapitalGainCalculation, fyStartYear: number): Wo
   const lines: string[] = [];
   if (charges > 0) {
     lines.push(
-      `Brokerage, exchange charges, stamp duty and GST on the sale: ${formatInr(charges)}, deducted.`,
+      `Brokerage, exchange and SEBI charges and GST on the sale: ${formatInr(charges)}, deducted.`,
     );
   }
   if (saleStt > 0) {

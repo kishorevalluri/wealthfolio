@@ -145,6 +145,57 @@ describe("sale workings", () => {
     expect(st).toContain("Sec 70, Sec 74");
   });
 
+  it("names other matching methods, gold fund 50AA, merged lots and intraday units", () => {
+    const lifo = calc({}, { costBasisMethod: "LIFO" });
+    expect(text(buildSaleWorkings(groupSales([lifo])[0], 2025))).toContain(
+      "This account matches sales by lifo",
+    );
+
+    const gold = calc(
+      {
+        classification: "non_equity_etf",
+        taxSection: "sec50aa",
+        holdingPeriod: "short_term",
+        acquisitionDate: "2023-06-01",
+        disposalDate: "2025-03-01",
+        applicableTaxRate: "0",
+      },
+      { costRule: "actual" },
+    );
+    const goldText = text(buildSaleWorkings(groupSales([gold])[0], 2024));
+    expect(goldText).toContain("Gold, international and other non-equity fund units");
+    expect(goldText).not.toContain("Debt fund");
+
+    const merged = calc(
+      { fmvPerUnit2018: undefined },
+      { costRule: "grandfathering_no_value", fmvSourceAssetName: "HDFC Ltd" },
+    );
+    expect(text(buildSaleWorkings(groupSales([merged])[0], 2025))).toContain(
+      "Setting that value on HDFC Ltd's page",
+    );
+
+    const sameDay = calc({}, { costBasisMethod: "FIFO_SAME_DAY" });
+    const [group] = groupSales(
+      [sameDay],
+      [
+        {
+          disposalId: "x",
+          assetId: "INFY",
+          assetName: "Infosys",
+          date: "2026-03-12",
+          quantity: "5",
+          proceeds: "0",
+          cost: "0",
+          profit: "0",
+        },
+      ],
+    );
+    expect(group.intradayUnits).toBe(5);
+    expect(text(buildSaleWorkings(group, 2025))).toContain(
+      "5 units were bought and sold the same day",
+    );
+  });
+
   it("counts whole months held", () => {
     expect(monthsHeld("2025-03-12", "2026-03-12")).toBe(12);
     expect(monthsHeld("2025-03-13", "2026-03-12")).toBe(11);

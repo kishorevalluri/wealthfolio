@@ -1,5 +1,5 @@
 import { useAccounts } from "@/hooks/use-accounts";
-import type { IndianCapitalGainCalculation } from "@/lib/types";
+import type { IndianCapitalGainCalculation, IndianSpeculativeTrade } from "@/lib/types";
 import { Badge } from "@wealthfolio/ui/components/ui/badge";
 import { Button } from "@wealthfolio/ui/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@wealthfolio/ui/components/ui/card";
@@ -76,13 +76,18 @@ function SaleWorkings({
 export function SalesWorkingsTable({
   calculations,
   fyStartYear,
+  speculativeTrades,
   needsFmv2018,
 }: {
   calculations: IndianCapitalGainCalculation[];
+  speculativeTrades?: IndianSpeculativeTrade[];
   fyStartYear: number;
   needsFmv2018: (calc: IndianCapitalGainCalculation) => boolean;
 }) {
-  const groups = useMemo(() => groupSales(calculations), [calculations]);
+  const groups = useMemo(
+    () => groupSales(calculations, speculativeTrades),
+    [calculations, speculativeTrades],
+  );
   const { accounts } = useAccounts();
   const accountNames = useMemo(
     () => new Map((accounts ?? []).map((a) => [a.id, a.name])),
