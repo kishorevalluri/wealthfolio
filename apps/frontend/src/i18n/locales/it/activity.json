@@ -1234,7 +1234,18 @@
       "importAnother": "Importa un altro",
       "viewHoldings": "Visualizza posizioni",
       "viewActivities": "Visualizza movimenti",
-      "syncAutomatically": "Preferisci la sincronizzazione automatica?"
+      "syncAutomatically": "Preferisci la sincronizzazione automatica?",
+      "mergers_description": "Queste azioni erano detenute alla data di registrazione di una fusione. Aggiungi la conversione in azioni della nuova società, mantenendo costo e date di acquisto.",
+      "mergers_title_one": "{{count}} fusione trovata",
+      "mergers_title_many": "{{count}} fusioni trovate",
+      "mergers_title_other": "{{count}} fusioni trovate",
+      "mergers_add_one": "Aggiungi {{count}} conversione",
+      "mergers_add_many": "Aggiungi {{count}} conversioni",
+      "mergers_add_other": "Aggiungi {{count}} conversioni",
+      "mergers_added_one": "{{count}} conversione per fusione aggiunta.",
+      "mergers_added_many": "{{count}} conversioni per fusione aggiunte.",
+      "mergers_added_other": "{{count}} conversioni per fusione aggiunte.",
+      "mergers_failed": "Non è stato aggiunto nulla: {{reason}}"
     },
     "assets": {
       "noAssetsTitle": "Nessun asset richiede revisione",
@@ -1269,7 +1280,8 @@
       "useEditedAsset": "Usa asset modificato",
       "createAsset": "Crea asset",
       "skip": "Salta",
-      "skipAsset": "Escludi il titolo e le sue righe dall'importazione"
+      "skipAsset": "Escludi il titolo e le sue righe dall'importazione",
+      "delisted": "Delistata"
     },
     "holdings": {
       "columns": "Colonne",
@@ -1558,6 +1570,9 @@
     "dividends_none": "Nessun dividendo",
     "financial_year": "Esercizio {{year}}",
     "kind_dividend": "Dividendo",
-    "dividend_detail": "₹{{amount}} su {{held}} azioni a ₹{{rate}} ciascuna, prima della ritenuta"
+    "dividend_detail": "₹{{amount}} su {{held}} azioni a ₹{{rate}} ciascuna, prima della ritenuta",
+    "kind_merger": "Fusione",
+    "merger_detail": "{{held}} azioni diventano {{quantity}} {{symbol}}, mantenendo costo e date di acquisto.",
+    "merger_cash": "{{fraction}} azione pagata in contanti."
   }
 }

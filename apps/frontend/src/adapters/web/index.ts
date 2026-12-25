@@ -212,6 +212,7 @@ export {
   getIndianHarvestPlan,
   getIndianReport,
   getNseCorporateActionProposals,
+  getKnownMergerProposals,
   getCurrentValuation,
   getLatestValuations,
   getPortfolioAllocations,

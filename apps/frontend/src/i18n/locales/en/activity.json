@@ -1198,7 +1198,15 @@
       "importAnother": "Import Another",
       "viewHoldings": "View Holdings",
       "viewActivities": "View Activities",
-      "syncAutomatically": "Want this to sync automatically?"
+      "syncAutomatically": "Want this to sync automatically?",
+      "mergers_description": "These shares were held on a merger's record date. Add the conversion into the new company's shares, keeping cost and purchase dates.",
+      "mergers_title_one": "{{count}} merger found",
+      "mergers_title_other": "{{count}} mergers found",
+      "mergers_add_one": "Add {{count}} conversion",
+      "mergers_add_other": "Add {{count}} conversions",
+      "mergers_added_one": "{{count}} merger conversion added.",
+      "mergers_added_other": "{{count}} merger conversions added.",
+      "mergers_failed": "Nothing was added: {{reason}}"
     },
     "assets": {
       "noAssetsTitle": "No assets require review",
@@ -1233,7 +1241,8 @@
       "useEditedAsset": "Use Edited Asset",
       "createAsset": "Create Asset",
       "skip": "Skip",
-      "skipAsset": "Skip asset and its rows from import"
+      "skipAsset": "Skip asset and its rows from import",
+      "delisted": "Delisted"
     },
     "holdings": {
       "columns": "Columns",
@@ -1507,6 +1516,9 @@
     "dividends_none": "No dividends",
     "financial_year": "FY {{year}}",
     "kind_dividend": "Dividend",
-    "dividend_detail": "₹{{amount}} on {{held}} shares at ₹{{rate}} each, before TDS"
+    "dividend_detail": "₹{{amount}} on {{held}} shares at ₹{{rate}} each, before TDS",
+    "kind_merger": "Merger",
+    "merger_detail": "{{held}} shares become {{quantity}} {{symbol}}, keeping their cost and purchase dates.",
+    "merger_cash": "{{fraction}} share paid in cash."
   }
 }

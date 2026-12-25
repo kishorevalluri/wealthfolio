@@ -3424,7 +3424,7 @@ export interface IndianReport {
 
 /** A corporate action NSE lists for a share an account held on its ex-date. */
 export interface CorporateActionProposal {
-  kind: "BONUS" | "SPLIT" | "DIVIDEND" | "REVIEW";
+  kind: "BONUS" | "SPLIT" | "DIVIDEND" | "REVIEW" | "MERGER";
   accountId: string;
   accountName: string;
   assetId: string;
@@ -3440,6 +3440,14 @@ export interface CorporateActionProposal {
   dividendPerShare?: string | null;
   /** Before TDS: shares held × the rate. */
   dividendAmount?: string | null;
+  /** A merger's new company: NSE symbol, name, and asset if the portfolio has it. */
+  toSymbol?: string | null;
+  toName?: string | null;
+  toAssetId?: string | null;
+  /** Whole shares of the new company the held shares become. */
+  toQuantity?: string | null;
+  /** The part of a new share paid out in cash instead. */
+  cashFraction?: string | null;
 }
 
 export interface CorporateActionProposals {

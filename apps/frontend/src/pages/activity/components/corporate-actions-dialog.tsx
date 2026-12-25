@@ -24,6 +24,7 @@ import {
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useActivityMutations } from "../hooks/use-activity-mutations";
+import { mergerToActivities } from "./merger-proposals";
 
 export const CORPORATE_ACTIONS_QUERY_KEY = ["nse-corporate-action-proposals"];
 
@@ -59,6 +60,13 @@ export function proposalToActivity(p: CorporateActionProposal): ActivityCreate |
   return null;
 }
 
+/** Every activity a proposal adds: two for a merger, one otherwise. */
+export function proposalToActivities(p: CorporateActionProposal): ActivityCreate[] {
+  if (p.kind === "MERGER") return mergerToActivities(p);
+  const activity = proposalToActivity(p);
+  return activity ? [activity] : [];
+}
+
 const NO_DIVIDENDS = "none";
 
 /** Start year of the Indian financial year (April to March) `date` falls in. */
@@ -74,10 +82,25 @@ function financialYearOptions(today = new Date()): number[] {
 
 const fyLabel = (start: number) => `${start}-${String((start + 1) % 100).padStart(2, "0")}`;
 
-function trimNumber(value?: string | null): string {
+export function trimNumber(value?: string | null): string {
   if (!value) return "";
   const n = Number(value);
   return Number.isFinite(n) ? n.toLocaleString(undefined, { maximumFractionDigits: 4 }) : value;
+}
+
+/** "15 shares become 25 HDFCBANK; 0.2 share paid in cash." */
+export function mergerDetail(
+  t: (key: string, options?: Record<string, unknown>) => string,
+  p: CorporateActionProposal,
+): string {
+  const text = t("activity:corporate_actions.merger_detail", {
+    held: trimNumber(p.heldQuantity),
+    quantity: trimNumber(p.toQuantity),
+    symbol: p.toSymbol ?? "",
+  });
+  return p.cashFraction && Number(p.cashFraction) > 0
+    ? `${text} ${t("activity:corporate_actions.merger_cash", { fraction: trimNumber(p.cashFraction) })}`
+    : text;
 }
 
 export interface CorporateActionsDialogProps {
@@ -123,13 +146,14 @@ export function CorporateActionsDialog({ open, onOpenChange }: CorporateActionsD
   const add = () => {
     const creates = addable
       .filter((p) => selected.has(proposalKey(p)))
-      .map(proposalToActivity)
-      .filter((a): a is ActivityCreate => a !== null);
+      .flatMap(proposalToActivities);
     if (creates.length === 0) return;
     saveActivitiesMutation.mutate(
       { creates },
       {
-        onSuccess: () => {
+        onSuccess: (result) => {
+          // The save is all or nothing: on an error nothing was added.
+          if (result.errors?.length) return;
           onOpenChange(false);
         },
       },
@@ -156,6 +180,13 @@ export function CorporateActionsDialog({ open, onOpenChange }: CorporateActionsD
         held: trimNumber(p.heldQuantity),
         rate: trimNumber(p.dividendPerShare),
       });
+    }
+    if (p.kind === "MERGER") {
+      return mergerDetail(t, p);
+    }
+    // A merger that came to less than one new share: all paid in cash.
+    if (p.toSymbol && p.cashFraction) {
+      return t("activity:corporate_actions.merger_cash", { fraction: trimNumber(p.cashFraction) });
     }
     return t("activity:corporate_actions.review_detail");
   };
@@ -214,7 +245,7 @@ export function CorporateActionsDialog({ open, onOpenChange }: CorporateActionsD
           <p className="text-destructive py-4 text-sm" role="alert">
             {String((query.error as Error)?.message ?? query.error)}
           </p>
-        ) : allFailed ? (
+        ) : allFailed && proposals.length === 0 ? (
           <p className="text-destructive py-4 text-sm" role="alert">
             {t("activity:corporate_actions.failed_all")}
           </p>

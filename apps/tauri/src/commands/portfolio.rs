@@ -1740,6 +1740,20 @@ pub async fn get_nse_corporate_action_proposals(
 }
 
 #[tauri::command]
+pub async fn get_known_merger_proposals(
+    state: ProfileAccess,
+) -> Result<wealthfolio_core::corporate_actions::CorporateActionProposals, String> {
+    let context = state.context()?;
+    wealthfolio_core::corporate_actions::known_merger_proposals_for_active_accounts(
+        context.account_service().as_ref(),
+        context.asset_service().as_ref(),
+        context.activity_service().as_ref(),
+    )
+    .await
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 pub async fn fill_missing_fmv_2018(
     state: ProfileAccess,
 ) -> Result<wealthfolio_core::lots::Fmv2018FillResult, String> {

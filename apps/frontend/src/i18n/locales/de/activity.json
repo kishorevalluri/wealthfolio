@@ -1198,7 +1198,15 @@
       "importAnother": "Weiteren importieren",
       "viewHoldings": "Bestände anzeigen",
       "viewActivities": "Aktivitäten anzeigen",
-      "syncAutomatically": "Lieber automatisch synchronisieren?"
+      "syncAutomatically": "Lieber automatisch synchronisieren?",
+      "mergers_description": "Diese Aktien wurden am Stichtag einer Fusion gehalten. Erfassen Sie den Umtausch in Aktien des neuen Unternehmens; Kosten und Kaufdaten bleiben erhalten.",
+      "mergers_title_one": "{{count}} Fusion gefunden",
+      "mergers_title_other": "{{count}} Fusionen gefunden",
+      "mergers_add_one": "{{count}} Umtausch hinzufügen",
+      "mergers_add_other": "{{count}} Umtausche hinzufügen",
+      "mergers_added_one": "{{count}} Fusionsumtausch hinzugefügt.",
+      "mergers_added_other": "{{count}} Fusionsumtausche hinzugefügt.",
+      "mergers_failed": "Nichts wurde hinzugefügt: {{reason}}"
     },
     "assets": {
       "noAssetsTitle": "Keine Vermögenswerte zu prüfen",
@@ -1233,7 +1241,8 @@
       "useEditedAsset": "Bearbeiteten Vermögenswert verwenden",
       "createAsset": "Vermögenswert erstellen",
       "skip": "Überspringen",
-      "skipAsset": "Wert und seine Zeilen beim Import überspringen"
+      "skipAsset": "Wert und seine Zeilen beim Import überspringen",
+      "delisted": "Delistet"
     },
     "holdings": {
       "columns": "Spalten",
@@ -1507,6 +1516,9 @@
     "dividends_none": "Keine Dividenden",
     "financial_year": "GJ {{year}}",
     "kind_dividend": "Dividende",
-    "dividend_detail": "₹{{amount}} auf {{held}} Aktien zu je ₹{{rate}}, vor Quellensteuer"
+    "dividend_detail": "₹{{amount}} auf {{held}} Aktien zu je ₹{{rate}}, vor Quellensteuer",
+    "kind_merger": "Fusion",
+    "merger_detail": "{{held}} Aktien werden zu {{quantity}} {{symbol}}; Anschaffungskosten und Kaufdaten bleiben erhalten.",
+    "merger_cash": "{{fraction}} Aktie in bar ausgezahlt."
   }
 }

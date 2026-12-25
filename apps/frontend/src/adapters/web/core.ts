@@ -71,6 +71,7 @@ export const COMMANDS: CommandMap = {
   get_indian_harvest_plan: { method: "POST", path: "/tax/indian/harvest/query" },
   get_indian_report: { method: "POST", path: "/tax/indian/report/query" },
   get_nse_corporate_action_proposals: { method: "POST", path: "/corporate-actions/nse/proposals" },
+  get_known_merger_proposals: { method: "POST", path: "/corporate-actions/mergers/proposals" },
   // Goals
   get_goals: { method: "GET", path: "/goals" },
   get_goal: { method: "GET", path: "/goals" },
