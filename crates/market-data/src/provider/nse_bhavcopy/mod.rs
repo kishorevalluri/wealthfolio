@@ -1323,7 +1323,7 @@ RELIANCE,EQ,1000,1010,990,1005,1004,998,100000,100500000,04-JAN-2010\n";
         let dir = tempfile::tempdir().unwrap();
         cache_holidays(dir.path(), "2023-05-01", "2023-07-31");
         cache_file(dir.path(), "2023-05-02", &one_share("NEWSME", "", "41.5"));
-        cache_file(dir.path(), "2023-07-13", &one_share("NEWSME", "", "47.25"));
+        cache_file(dir.path(), "2023-07-13", &one_share("NEWSME", "", "47.85"));
         let provider = provider_with_cache(dir.path());
 
         let quotes = provider
@@ -1335,7 +1335,7 @@ RELIANCE,EQ,1000,1010,990,1005,1004,998,100000,100500000,04-JAN-2010\n";
             .await
             .unwrap();
         let closes: Vec<_> = quotes.iter().map(|q| q.close).collect();
-        assert_eq!(closes, vec![dec!(41.5), dec!(47.25)]);
+        assert_eq!(closes, vec![dec!(41.5), dec!(47.85)]);
     }
 
     #[tokio::test]
