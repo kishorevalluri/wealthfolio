@@ -91,6 +91,7 @@ async fn get_indian_tax_summary_get(
         state.lots_repository.as_ref(),
         state.asset_service.as_ref(),
         state.activity_service.as_ref(),
+        state.account_service.as_ref(),
         &account_ids,
         fy,
     )
@@ -114,6 +115,7 @@ async fn get_indian_tax_summary_post(
         state.lots_repository.as_ref(),
         state.asset_service.as_ref(),
         state.activity_service.as_ref(),
+        state.account_service.as_ref(),
         &account_ids,
         fy,
     )
@@ -137,6 +139,7 @@ async fn export_schedule_cg(
         state.lots_repository.as_ref(),
         state.asset_service.as_ref(),
         state.activity_service.as_ref(),
+        state.account_service.as_ref(),
         &account_ids,
         fy,
     )
@@ -177,6 +180,7 @@ async fn export_schedule_cg_post(
         state.lots_repository.as_ref(),
         state.asset_service.as_ref(),
         state.activity_service.as_ref(),
+        state.account_service.as_ref(),
         &account_ids,
         fy,
     )
@@ -225,6 +229,7 @@ async fn export_cleartax_post(
         state.lots_repository.as_ref(),
         state.asset_service.as_ref(),
         state.activity_service.as_ref(),
+        state.account_service.as_ref(),
         &account_ids,
         fy,
     )
@@ -309,6 +314,7 @@ async fn get_indian_harvest_plan(
         state.lots_repository.as_ref(),
         state.asset_service.as_ref(),
         state.activity_service.as_ref(),
+        state.account_service.as_ref(),
         state.quote_service.as_ref(),
         &account_ids,
         indian_today(),
@@ -331,6 +337,7 @@ async fn indian_report(state: &AppState, body: IndianTaxSummaryBody) -> ApiResul
         state.lots_repository.as_ref(),
         state.asset_service.as_ref(),
         state.activity_service.as_ref(),
+        state.account_service.as_ref(),
         state.quote_service.as_ref(),
         &accounts,
         &base,

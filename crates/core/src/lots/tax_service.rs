@@ -10,6 +10,7 @@ use super::{
     IndianDisposalCharges, IndianLossesBroughtForward, IndianTaxAssetInfo, IndianTaxYearSummary,
     LotDisposal, LotFmv2018, LotRecord, LotRepositoryTrait,
 };
+use crate::accounts::{account_types, Account, AccountServiceTrait, TrackingMode};
 use crate::activities::{
     is_conversion_row, spin_off_cost_share, Activity, ActivityServiceTrait,
     ConversionPairResolution, ACTIVITY_SUBTYPE_BUYBACK, ACTIVITY_SUBTYPE_POSITION_OPEN,
@@ -543,6 +544,24 @@ fn carry_losses_forward(losses: &mut Vec<LossYear>, summary: &IndianTaxYearSumma
     }
 }
 
+/// Accounts whose sales the lot engine matches with purchases, as the health
+/// check counts them: active transactions-mode securities or crypto accounts.
+fn lot_tracked_accounts(accounts: &[Account]) -> std::collections::HashSet<&str> {
+    accounts
+        .iter()
+        .filter(|account| {
+            account.is_active
+                && !account.is_archived
+                && account.tracking_mode == TrackingMode::Transactions
+                && matches!(
+                    account.account_type.as_str(),
+                    account_types::SECURITIES | account_types::CRYPTOCURRENCY
+                )
+        })
+        .map(|account| account.id.as_str())
+        .collect()
+}
+
 /// Sales this financial year with units the lot engine had no purchase for.
 /// Those units are in no capital gains row, so each share is named with the
 /// units missing: a purchase, an ESOP allotment or a transfer in was never
@@ -668,6 +687,7 @@ pub async fn compute_indian_tax_summary(
     lots_repo: &dyn LotRepositoryTrait,
     asset_service: &dyn AssetServiceTrait,
     activity_service: &dyn ActivityServiceTrait,
+    account_service: &dyn AccountServiceTrait,
     account_ids: &[String],
     fy_start_year: i32,
 ) -> Result<IndianTaxYearSummary> {
@@ -856,8 +876,11 @@ pub async fn compute_indian_tax_summary(
         }
         _ => Vec::new(),
     };
-    let lot_accounts: std::collections::HashSet<&str> =
-        all_lots.iter().map(|lot| lot.account_id.as_str()).collect();
+    // Accounts the lot engine tracks, as the health check counts them: a
+    // holdings-mode account has no lots by design and its own warning, while
+    // a transactions account with only sales (an ESOP demat) needs this most.
+    let tracked_accounts = account_service.get_accounts_by_ids(account_ids)?;
+    let lot_accounts = lot_tracked_accounts(&tracked_accounts);
     let mut unmatched_skip = nps_assets.clone();
     unmatched_skip.extend(
         assets
@@ -1305,6 +1328,38 @@ mod tests {
                 "qa-share: 3 unit(s) in 1 sale(s)".to_string(),
             ]
         );
+    }
+
+    #[test]
+    fn only_transactions_securities_accounts_are_checked_for_missing_purchases() {
+        let account = |id: &str, mode: &str, kind: &str, archived: bool| -> Account {
+            serde_json::from_value(serde_json::json!({
+                "id": id,
+                "name": id,
+                "accountType": kind,
+                "currency": "INR",
+                "isDefault": false,
+                "isActive": true,
+                "isArchived": archived,
+                "trackingMode": mode,
+                "createdAt": "2025-01-01T00:00:00",
+                "updatedAt": "2025-01-01T00:00:00",
+            }))
+            .expect("test account")
+        };
+        let accounts = vec![
+            // Only sales imported so far: no lots at all, still checked.
+            account("sells-only", "TRANSACTIONS", "SECURITIES", false),
+            account("holdings", "HOLDINGS", "SECURITIES", false),
+            account("cash", "TRANSACTIONS", "CASH", false),
+            account("old", "TRANSACTIONS", "SECURITIES", true),
+        ];
+        let ids: Vec<&str> = {
+            let mut v: Vec<&str> = lot_tracked_accounts(&accounts).into_iter().collect();
+            v.sort();
+            v
+        };
+        assert_eq!(ids, vec!["sells-only"]);
     }
 
     #[test]

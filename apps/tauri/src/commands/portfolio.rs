@@ -1790,6 +1790,7 @@ pub async fn get_indian_harvest_plan(
         context.lots_repository.as_ref(),
         context.asset_service().as_ref(),
         context.activity_service().as_ref(),
+        context.account_service().as_ref(),
         context.quote_service().as_ref(),
         &account_ids,
         wealthfolio_core::lots::indian_today(),
@@ -1837,6 +1838,7 @@ pub async fn get_indian_tax_summary(
         context.lots_repository.as_ref(),
         context.asset_service().as_ref(),
         context.activity_service().as_ref(),
+        context.account_service().as_ref(),
         &account_ids,
         fy,
     )
@@ -1881,6 +1883,7 @@ async fn indian_tax_summary_for_export(
         context.lots_repository.as_ref(),
         context.asset_service().as_ref(),
         context.activity_service().as_ref(),
+        context.account_service().as_ref(),
         &account_ids,
         fy,
     )
@@ -1949,6 +1952,7 @@ async fn indian_report(
         context.lots_repository.as_ref(),
         context.asset_service().as_ref(),
         context.activity_service().as_ref(),
+        context.account_service().as_ref(),
         context.quote_service().as_ref(),
         &accounts,
         &context.get_base_currency(),
