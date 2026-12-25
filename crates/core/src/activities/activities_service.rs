@@ -5793,7 +5793,16 @@ impl ActivityService {
             }
 
             let resolution_key = import_asset_resolution_key(&activity, activity.currency.trim());
-            let asset_resolution = asset_resolution_cache.get(&resolution_key);
+            // A share on the built-in merger list is delisted: a provider hit on
+            // its old ticker is some other listing, so only an existing asset
+            // counts (as on the assets step).
+            let asset_resolution = asset_resolution_cache
+                .get(&resolution_key)
+                .filter(|output| {
+                    output.existing_asset_id.is_some()
+                        || activity.exchange_mic.is_some()
+                        || Self::import_known_merger(&activity, &account_currency).is_none()
+                });
             let resolution_quote_ccy = asset_resolution
                 .and_then(|output| output.quote_ccy.clone())
                 .filter(|currency| !currency.trim().is_empty());

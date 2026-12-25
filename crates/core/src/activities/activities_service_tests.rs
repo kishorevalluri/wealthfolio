@@ -349,6 +349,15 @@ pub(crate) mod tests {
                             "Berkshire Hathaway Inc.".to_string(),
                             "BRK-B".to_string(),
                         ))
+                    } else if source_symbol.eq_ignore_ascii_case("GRUH") {
+                        // A provider hit on a delisted merger share's old ticker.
+                        Some((
+                            "GRUH".to_string(),
+                            "XBOM".to_string(),
+                            "INR".to_string(),
+                            "Some Other Listing".to_string(),
+                            "GRUH.BO".to_string(),
+                        ))
                     } else if source_symbol.eq_ignore_ascii_case("VOD.L") {
                         Some((
                             "VOD".to_string(),
@@ -10514,11 +10523,15 @@ pub(crate) mod tests {
         other.symbol = "OLDCO".to_string();
         // Matching by symbol alone needs the row to be Indian.
         let us_hdfc = row_from_draft(4, "acc-us", "USD", None, hdfc);
+        // A provider hit on a merger share's old ticker is ignored.
+        let mut gruh = row_from_draft(5, "acc-in", "INR", None, hdfc);
+        gruh.symbol = "GRUH".to_string();
 
         let result = activity_service
             .check_activities_import(vec![
                 row_from_draft(1, "acc-in", "INR", Some("INE675C01017"), cigniti),
                 row_from_draft(2, "acc-in", "INR", None, hdfc),
+                gruh,
                 other,
                 us_hdfc,
             ])
@@ -10531,7 +10544,7 @@ pub(crate) mod tests {
                 .find(|a| a.line_number == Some(line))
                 .expect("row")
         };
-        for line in [1, 2] {
+        for line in [1, 2, 5] {
             let row = by_line(line);
             assert!(row.is_valid, "line {line}: {:?}", row.errors);
             assert_eq!(row.exchange_mic, None);
