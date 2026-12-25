@@ -24,6 +24,8 @@ pub use proposals::{
 
 use std::collections::HashMap;
 
+use proposals::bse_only_symbols;
+
 use chrono::NaiveDate;
 
 use crate::{accounts::Account, activities::Activity, assets::Asset};
@@ -31,7 +33,7 @@ use crate::{accounts::Account, activities::Activity, assets::Asset};
 /// Asks NSE for the actions of every share the accounts hold, or sold more of than
 /// they bought, and proposes
 /// the ones still missing. A symbol NSE refuses is listed in
-/// `failed_symbols`; after three refusals in a row with nothing fetched, the
+/// `failed_symbols`; after three refusals with nothing fetched (BSE-only tickers aside), the
 /// rest are skipped, since NSE is then refusing everything.
 pub async fn nse_corporate_action_proposals(
     client: &NseClient,
@@ -45,6 +47,8 @@ pub async fn nse_corporate_action_proposals(
     let mut actions: HashMap<String, Vec<ExchangeAction>> = HashMap::new();
     let mut failed = Vec::new();
     let mut fetched = 0usize;
+    let bse_only = bse_only_symbols(assets);
+    let mut refused = 0usize;
     for (index, symbol) in symbols.iter().enumerate() {
         if index > 0 {
             tokio::time::sleep(std::time::Duration::from_millis(350)).await;
@@ -56,7 +60,8 @@ pub async fn nse_corporate_action_proposals(
             }
             Err(error) => {
                 failed.push((symbol.clone(), error.to_string()));
-                if fetched == 0 && failed.len() >= 3 {
+                refused += usize::from(!bse_only.contains(symbol));
+                if fetched == 0 && refused >= 3 {
                     for rest in &symbols[index + 1..] {
                         failed.push((
                             rest.clone(),

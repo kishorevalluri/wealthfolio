@@ -9379,6 +9379,16 @@ impl ActivityService {
     /// ISIN) the latest row's wins; on the same date a row bringing units in
     /// (the credit leg of a split or conversion) beats one taking them out.
     /// Bonds keep their own identity rules.
+    /// Whether a different asset already carries `isin`.
+    fn isin_on_another_asset(&self, isin: &str, asset_id: &str) -> bool {
+        self.asset_service.get_assets().is_ok_and(|assets| {
+            assets.iter().any(|other| {
+                other.id != asset_id
+                    && asset_isin(other).is_some_and(|held| held.eq_ignore_ascii_case(isin))
+            })
+        })
+    }
+
     async fn record_import_isins(&self, sources: &[ActivityImport], prepared: &[NewActivity]) {
         let mut latest: HashMap<String, ((String, bool), String)> = HashMap::new();
         for (source, activity) in sources.iter().zip(prepared) {
@@ -9424,7 +9434,7 @@ impl ActivityService {
             // A split renumbers a share's ISIN: the newer one replaces the older.
             let superseded =
                 asset_isin(&asset).is_some_and(|stored| !is_later_isin_of_share(&isin, &stored));
-            if asset.is_bond() || superseded {
+            if asset.is_bond() || superseded || self.isin_on_another_asset(&isin, &asset_id) {
                 continue;
             }
             let mut metadata = asset

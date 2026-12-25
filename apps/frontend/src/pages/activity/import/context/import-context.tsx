@@ -24,7 +24,7 @@ import {
   applyAssetResolution,
   buildImportAssetCandidates,
 } from "../utils/asset-review-utils";
-import { existingAssetIsins } from "../utils/existing-asset-isins";
+import { accountIsins, existingAssetIsins } from "../utils/existing-asset-isins";
 import { skipRecordedSplits } from "../utils/isin-serials";
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -591,6 +591,7 @@ export function ImportProvider({ children, initialAccountId }: ImportProviderPro
 
   const validationRunRef = useRef(0);
   const previewRunRef = useRef(0);
+  const alignIsinsRef = useRef(true);
 
   // Invalidate in-flight async work when navigating backward so stale
   // responses cannot repopulate state the user already left behind.
@@ -779,6 +780,8 @@ export function ImportProvider({ children, initialAccountId }: ImportProviderPro
   const previewAssets = useCallback(
     async (drafts: DraftActivity[], options?: { revision?: number; alignIsins?: boolean }) => {
       const run = ++previewRunRef.current;
+      // A retry passes no options: keep what the import step asked for.
+      if (options?.revision !== undefined) alignIsinsRef.current = options.alignIsins ?? true;
       const requestedRevision = options?.revision ?? draftRevisionRef.current;
       // Set before any await, so the assets step shows its spinner at once.
       dispatch({ type: "SET_IS_PREVIEWING_ASSETS", payload: true });
@@ -790,8 +793,12 @@ export function ImportProvider({ children, initialAccountId }: ImportProviderPro
           drafts,
           existingIsins,
           t("activity:import.review.split_already_held"),
+          await accountIsins(drafts),
         );
-        const candidates = buildImportAssetCandidates(checked, existingIsins, options);
+        if (run !== previewRunRef.current) return;
+        const candidates = buildImportAssetCandidates(checked, existingIsins, {
+          alignIsins: alignIsinsRef.current,
+        });
         if (candidates.length === 0) {
           if (checked !== drafts) dispatch({ type: "SET_DRAFT_ACTIVITIES", payload: checked });
           return;

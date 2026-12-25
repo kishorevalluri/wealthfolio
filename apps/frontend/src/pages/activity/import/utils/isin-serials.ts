@@ -61,6 +61,8 @@ interface ConversionDraft {
   sourceGroupId?: string;
   status?: string;
   skipReason?: string;
+  accountId?: string;
+  activityDate?: string;
 }
 
 /**
@@ -68,11 +70,16 @@ interface ConversionDraft {
  * share as one asset under the new ISIN: its trades from before and after are
  * on that asset, and the split is recorded there, so converting would count the
  * shares twice.
+ *
+ * It is not skipped when the file has this account's earlier trades under the
+ * old ISIN and the account has nothing on the new one (`recorded`, as
+ * `accountId|ISIN`): another account bought the share after the split.
  */
 export function skipRecordedSplits<T extends ConversionDraft>(
   drafts: T[],
   existingIsins: string[],
   reason: string,
+  recorded: ReadonlySet<string> = new Set(),
 ): T[] {
   const held = new Map<string, Set<string>>();
   for (const isin of existingIsins) {
@@ -86,11 +93,22 @@ export function skipRecordedSplits<T extends ConversionDraft>(
         const key = shareKey(arriving.isin);
         const assets = key ? held.get(key) : undefined;
         if (assets?.size !== 1 || !assets.has(arriving.isin!.trim().toUpperCase())) return false;
-        return drafts.some(
-          (leaving) =>
-            leaving.sourceGroupId === arriving.sourceGroupId &&
-            leaving.subtype === "CONVERSION_OUT" &&
-            shareKey(leaving.isin) === key,
+        const leaving = drafts.find(
+          (d) =>
+            d.sourceGroupId === arriving.sourceGroupId &&
+            d.subtype === "CONVERSION_OUT" &&
+            shareKey(d.isin) === key,
+        );
+        if (!leaving) return false;
+        if (recorded.has(`${arriving.accountId}|${arriving.isin!.trim().toUpperCase()}`)) {
+          return true;
+        }
+        return !drafts.some(
+          (d) =>
+            !d.subtype?.startsWith("CONVERSION_") &&
+            d.accountId === arriving.accountId &&
+            d.isin?.trim().toUpperCase() === leaving.isin!.trim().toUpperCase() &&
+            (d.activityDate ?? "") < (leaving.activityDate ?? ""),
         );
       })
       .map((d) => d.sourceGroupId),

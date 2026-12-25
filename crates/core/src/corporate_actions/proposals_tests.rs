@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use chrono::NaiveDate;
 use rust_decimal_macros::dec;
@@ -635,4 +635,17 @@ fn takes_a_bse_listings_actions_only_from_the_same_company() {
     );
     let symbols: Vec<&str> = proposals.iter().map(|p| p.symbol.as_str()).collect();
     assert_eq!(symbols, ["1PAINT"]);
+}
+
+#[test]
+fn bse_only_tickers_are_told_apart_from_nse_symbols() {
+    let assets = vec![
+        bse_asset("bse", "ONLYB.BSE", Some("INE000X01014")),
+        bse_asset("both-b", "BOTH", Some("INE000Y01012")),
+        asset("both-n", "BOTH"),
+    ];
+    assert_eq!(
+        bse_only_symbols(&assets),
+        HashSet::from(["ONLYB".to_string()])
+    );
 }

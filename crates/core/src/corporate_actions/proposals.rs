@@ -1,6 +1,6 @@
 //! Which exchange corporate actions an account still needs recorded.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use chrono::{Duration, NaiveDate};
 use regex::Regex;
@@ -322,9 +322,20 @@ fn action_symbol(asset: &Asset) -> Option<String> {
         .as_deref()?
         .trim()
         .to_ascii_uppercase();
-    let symbol = symbol.trim_end_matches(".BO");
+    let symbol = symbol.trim_end_matches(".BO").trim_end_matches(".BSE");
     let scrip_code = symbol.chars().all(|c| c.is_ascii_digit());
     (!scrip_code).then(|| symbol.to_string())
+}
+
+/// The tickers asked of NSE only because a BSE listing carries them. NSE may
+/// not know them, so its refusing one says nothing about its refusing the rest.
+pub(crate) fn bse_only_symbols(assets: &[Asset]) -> HashSet<String> {
+    let (bse, other): (Vec<&Asset>, Vec<&Asset>) = assets.iter().partition(|a| is_bse(a));
+    let listed: HashSet<String> = other.into_iter().filter_map(action_symbol).collect();
+    bse.into_iter()
+        .filter_map(action_symbol)
+        .filter(|symbol| !listed.contains(symbol))
+        .collect()
 }
 
 /// Whether an announcement is this asset's own. NSE symbols are trusted for

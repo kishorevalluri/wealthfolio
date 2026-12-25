@@ -158,13 +158,13 @@ describe("AIS reconciliation", () => {
             code: "SFT-018",
             date: "2025-07-15",
             name: "UNRELATED NAME",
-            isin: "INE009A01013",
+            isin: "INE000X01014",
             quantity: 10,
             consideration: 15000,
           },
         ],
       },
-      summary({ calculations: [calc({ isin: "INE009A01021" })] }),
+      summary({ calculations: [calc({ isin: "INE000X01022" })] }),
     );
     expect(result.scrips).toHaveLength(1);
     expect(result.scrips[0].status).toBe("match");

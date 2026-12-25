@@ -28,7 +28,7 @@ import {
   buildImportAssetCandidates,
   buildNewAssetFromDraft,
 } from "@/pages/activity/import/utils/asset-review-utils";
-import { existingAssetIsins } from "@/pages/activity/import/utils/existing-asset-isins";
+import { accountIsins, existingAssetIsins } from "@/pages/activity/import/utils/existing-asset-isins";
 import { skipRecordedSplits } from "@/pages/activity/import/utils/isin-serials";
 import { createDraftActivities, validateDraft } from "@/pages/activity/import/utils/draft-utils";
 import { computeFieldMappings } from "@/pages/activity/import/hooks/use-import-mapping";
@@ -731,7 +731,12 @@ export function useChatImportSession({
         );
         const existingIsins = await existingAssetIsins();
         if (cancelled) return;
-        const checked = skipRecordedSplits(drafts, existingIsins, "Split already held");
+        const checked = skipRecordedSplits(
+          drafts,
+          existingIsins,
+          "Split already held",
+          await accountIsins(drafts),
+        );
         const activitiesToValidate = hasAccounts
           ? buildActivitiesToValidate(checked, parseConfig.defaultCurrency ?? "USD")
           : [];

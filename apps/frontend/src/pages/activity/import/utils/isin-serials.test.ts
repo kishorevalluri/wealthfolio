@@ -63,6 +63,24 @@ describe("skipRecordedSplits", () => {
     ]);
   });
 
+  it("keeps a split for an account whose earlier trades don't include it yet", () => {
+    const row = (subtype: string, isin: string, activityDate: string, accountId: string) => ({
+      ...leg(subtype, isin),
+      activityDate,
+      accountId,
+    });
+    const file = [
+      { ...row("", OLD, "2023-01-05", "second"), sourceGroupId: undefined },
+      row("CONVERSION_OUT", OLD, "2024-01-05", "second"),
+      row("CONVERSION_IN", NEW, "2024-01-05", "second"),
+    ];
+    // Only another account traded the share under the new ISIN.
+    expect(skipRecordedSplits(file, [NEW], "why", new Set([`first|${NEW}`]))).toEqual(file);
+    // This account already has it on that asset: the file repeats its history.
+    const recorded = skipRecordedSplits(file, [NEW], "why", new Set([`second|${NEW}`]));
+    expect(recorded.map((d) => d.status)).toEqual([undefined, "skipped", "skipped"]);
+  });
+
   it("keeps a split the portfolio does not have yet", () => {
     expect(skipRecordedSplits(split, [], "why")).toEqual(split);
     expect(skipRecordedSplits(split, [OLD], "why")).toEqual(split);
