@@ -818,9 +818,8 @@ impl NseBhavcopyProvider {
         // Latest first, so a security known by ISIN learns its symbol from
         // recent files before reaching older files without ISINs.
         for date in days_desc(first, last) {
-            if !years.contains_key(&date.year()) {
-                let indexed = self.indexed_year(&security, date.year(), first, last).await;
-                years.insert(date.year(), indexed);
+            if let std::collections::hash_map::Entry::Vacant(slot) = years.entry(date.year()) {
+                slot.insert(self.indexed_year(&security, date.year(), first, last).await);
             }
             let indexed = years.get(&date.year()).and_then(Option::as_ref);
             if let Some(year) = indexed.filter(|year| year.index.covers(date)) {
