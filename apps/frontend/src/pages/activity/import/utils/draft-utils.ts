@@ -1050,7 +1050,117 @@ export const CORPORATE_ACTION_DEBIT_LABEL = "CORPORATE ACTION DEBIT";
  */
 export function isCorporateActionLabel(value: string | undefined): boolean {
   const label = value?.trim().toUpperCase();
-  return label === CORPORATE_ACTION_DEBIT_LABEL || label === CORPORATE_ACTION_CREDIT_LABEL;
+  return (
+    label === CORPORATE_ACTION_DEBIT_LABEL ||
+    label === CORPORATE_ACTION_CREDIT_LABEL ||
+    label === SEGREGATION_DEBIT_LABEL ||
+    label === SEGREGATION_CREDIT_LABEL
+  );
+}
+
+/**
+ * Labels the CAMS / KFintech CAS parser writes for a mutual fund's segregated
+ * portfolio: the main scheme's units it was carved out of (with the share of
+ * their cost that moves as the price) and the segregated units.
+ */
+export const SEGREGATION_DEBIT_LABEL = "SEGREGATION DEBIT";
+export const SEGREGATION_CREDIT_LABEL = "SEGREGATION CREDIT";
+
+/**
+ * A segregated portfolio (a fund's "side pocket") is carved out of the main
+ * scheme: each unit held gets a segregated unit with the same purchase date
+ * (Section 2(42A)) and a share of the unit's cost (Section 49(2AG)). That is
+ * a demerger, so a debit and a credit of one account and day become one
+ * (SPIN_OFF_OUT with the share as its price, and SPIN_OFF_IN, sharing a group
+ * id). A credit left alone, with no type mapped, becomes a buy at a price of
+ * 0; a debit left alone carries nothing and is skipped.
+ */
+function pairSegregations(
+  drafts: DraftActivity[],
+  label: (draft: DraftActivity) => string | undefined,
+  accountTypeById?: Map<string, string>,
+): DraftActivity[] {
+  const groups = new Map<string, { debits: number[]; credits: number[] }>();
+  drafts.forEach((draft, index) => {
+    if (draft.status === "skipped" || !draft.isin) return;
+    const kind = label(draft);
+    if (kind !== SEGREGATION_DEBIT_LABEL && kind !== SEGREGATION_CREDIT_LABEL) return;
+    if (!hasPositiveValue(draft.quantity)) return;
+    const key = `${draft.accountId}|${String(draft.activityDate)}`;
+    const group = groups.get(key) ?? { debits: [], credits: [] };
+    (kind === SEGREGATION_DEBIT_LABEL ? group.debits : group.credits).push(index);
+    groups.set(key, group);
+  });
+  if (groups.size === 0) return drafts;
+
+  const result = [...drafts];
+  const revalidate = (index: number, draft: Partial<DraftActivity>) => {
+    const validation = validateDraft(draft, accountTypeById);
+    result[index] = {
+      ...draft,
+      status: validation.status,
+      errors: validation.errors,
+      localErrorMessages: validation.localErrorMessages,
+      warnings: validation.warnings,
+    } as DraftActivity;
+  };
+  const isinOf = (index: number) => drafts[index].isin!.trim().toUpperCase();
+  for (const { debits, credits } of groups.values()) {
+    const paired =
+      debits.length === 1 && credits.length === 1 && isinOf(debits[0]) !== isinOf(credits[0]);
+    if (paired) {
+      const [debit, credit] = [debits[0], credits[0]];
+      const groupId = [
+        "cas-seg",
+        drafts[debit].accountId,
+        String(drafts[debit].activityDate).slice(0, 10),
+        isinOf(debit),
+        isinOf(credit),
+      ].join(":");
+      const share = Number(drafts[debit].unitPrice);
+      revalidate(debit, {
+        ...drafts[debit],
+        activityType: ActivityType.ADJUSTMENT,
+        subtype: ACTIVITY_SUBTYPES.SPIN_OFF_OUT,
+        sourceGroupId: groupId,
+        unitPrice: Number.isFinite(share) && share >= 0 && share < 1 ? String(share) : "0",
+        amount: undefined,
+        fee: undefined,
+        tax: undefined,
+      });
+      revalidate(credit, {
+        ...drafts[credit],
+        activityType: ActivityType.ADJUSTMENT,
+        subtype: ACTIVITY_SUBTYPES.SPIN_OFF_IN,
+        sourceGroupId: groupId,
+        unitPrice: undefined,
+        amount: undefined,
+        fee: undefined,
+        tax: undefined,
+      });
+      continue;
+    }
+    for (const credit of credits) {
+      if (drafts[credit].activityType) continue;
+      revalidate(credit, {
+        ...drafts[credit],
+        activityType: ActivityType.BUY,
+        unitPrice: "0",
+        amount: "0",
+        fee: undefined,
+        tax: undefined,
+      });
+    }
+    for (const debit of debits) {
+      if (drafts[debit].activityType) continue;
+      result[debit] = {
+        ...drafts[debit],
+        status: "skipped",
+        skipReason: "Segregated portfolio with no matching units",
+      } as DraftActivity;
+    }
+  }
+  return result;
 }
 
 /** Issuer part of an Indian ISIN (country, issuer type and issuer code). */
@@ -1083,11 +1193,12 @@ function indianIssuerCode(isin: string | undefined): string | undefined {
  * calls a bonus, which becomes a buy at a price of 0.
  */
 export function pairCorporateActionConversions(
-  drafts: DraftActivity[],
+  input: DraftActivity[],
   rawTypeOf: (draft: DraftActivity) => string | undefined,
   accountTypeById?: Map<string, string>,
 ): DraftActivity[] {
   const label = (draft: DraftActivity) => rawTypeOf(draft)?.trim().toUpperCase();
+  const drafts = pairSegregations(input, label, accountTypeById);
   // The value moved, from the amount or else units × price.
   const valueOf = (draft: DraftActivity): number | undefined => {
     const amount = Number(draft.amount);

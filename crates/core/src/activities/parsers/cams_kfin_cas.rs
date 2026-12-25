@@ -24,6 +24,14 @@
 //! unit before them. Stamp duty is a purchase charge (cost of acquisition),
 //! so it is the row's fee; STT on a redemption is its tax. A reversed or
 //! rejected transaction is left out together with the row it reverses.
+//!
+//! A segregated portfolio (a "side pocket", SEBI's way of ring-fencing a
+//! defaulted bond) shows as "Creation of units - Segregated Portfolio" rows
+//! with units and no amount, one per purchase lot still held. They become a
+//! pair: units of the main scheme leaving their cost share (SEGREGATION DEBIT)
+//! and the segregated units arriving (SEGREGATION CREDIT). The import makes a
+//! demerger of them, so the segregated units keep each lot's purchase date
+//! (Section 2(42A)) and take the cost share of Section 49(2AG).
 
 use std::str::FromStr;
 use std::sync::LazyLock;
@@ -58,6 +66,11 @@ pub const REINVESTMENT: &str = "REINVESTMENT";
 /// them into a conversion, as it pairs a depository's corporate actions.
 pub const MERGER_OUT: &str = "CORPORATE ACTION DEBIT";
 pub const MERGER_IN: &str = "CORPORATE ACTION CREDIT";
+/// A segregated portfolio's two legs: the main scheme's units it was carved
+/// out of, with the share of their cost that moves as the NAV column, and the
+/// segregated units. The import wizard pairs them into a demerger.
+pub const SEGREGATION_OUT: &str = "SEGREGATION DEBIT";
+pub const SEGREGATION_IN: &str = "SEGREGATION CREDIT";
 
 const DATE: &str = r"\d{2}-[A-Za-z]{3}-\d{4}";
 const SIGNED: &str = r"\(?-?[\d,]+\.\d+\)?";
@@ -113,6 +126,15 @@ static CHARGE: LazyLock<Regex> = LazyLock::new(|| {
     .expect("hard-coded regex is valid")
 });
 
+/// "24-Jan-2020 Creation of units - Segregated Portfolio 825.549 825.549":
+/// units and the unit balance, with no amount or NAV.
+static ALLOTMENT: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(&format!(
+        r"(?i)^({DATE})\s+(creation\s+of\s+units[^*\d()]{{0,80}}?)\s+([\d,]+\.\d+)\s+([\d,]+\.\d+)(?:\s|$)"
+    ))
+    .expect("hard-coded regex is valid")
+});
+
 /// "10-Mar-2023 IDCW Paid @ Rs.1.00 per unit 1,234.00": a payout with no units.
 static PAYOUT: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(&format!(
@@ -138,7 +160,14 @@ struct Row {
 
 impl Row {
     fn is_inflow(&self) -> bool {
-        matches!(self.kind, PURCHASE | SWITCH_IN | REINVESTMENT | MERGER_IN)
+        matches!(
+            self.kind,
+            PURCHASE | SWITCH_IN | REINVESTMENT | MERGER_IN | SEGREGATION_IN
+        )
+    }
+
+    fn is_segregation(&self) -> bool {
+        matches!(self.kind, SEGREGATION_OUT | SEGREGATION_IN)
     }
 
     fn cells(&self) -> Vec<String> {
@@ -151,7 +180,8 @@ impl Row {
         } else {
             self.amount + self.tax + self.fee
         };
-        let price = if self.units.is_zero() {
+        let price = if self.is_segregation() || self.units.is_zero() {
+            // A segregation leg's NAV column is the share of cost that moves.
             self.nav
         } else {
             (gross / self.units).round_dp(8)
@@ -223,6 +253,13 @@ enum Event {
         date: String,
         desc: String,
         amount: Decimal,
+    },
+    /// Units allotted with no amount (a segregated portfolio's creation).
+    Allotment {
+        date: String,
+        desc: String,
+        units: Decimal,
+        balance: String,
     },
 }
 
@@ -296,6 +333,18 @@ pub fn parse_cams_kfin_cas(text: &str) -> (Vec<String>, Vec<Vec<String>>) {
                         date: caps[1].to_string(),
                         desc: caps[2].trim().to_string(),
                         amount: amount.abs(),
+                    },
+                ));
+            }
+        } else if let Some(caps) = ALLOTMENT.captures(segment) {
+            if let Some(units) = number(&caps[3]) {
+                events.push((
+                    start,
+                    Event::Allotment {
+                        date: caps[1].to_string(),
+                        desc: caps[2].trim().to_string(),
+                        units,
+                        balance: caps[4].to_string(),
                     },
                 ));
             }
@@ -443,10 +492,137 @@ pub fn parse_cams_kfin_cas(text: &str) -> (Vec<String>, Vec<Vec<String>>) {
                     comment: format!("CAS: {desc}"),
                 });
             }
+            Event::Allotment {
+                date,
+                desc,
+                units,
+                balance,
+            } => {
+                // Only a segregated portfolio's units are read: other units
+                // allotted with no amount have no known cost.
+                if isin.is_empty() || units <= Decimal::ZERO {
+                    continue;
+                }
+                if !desc.to_lowercase().contains("segregat")
+                    && !scheme.to_lowercase().contains("segregat")
+                {
+                    continue;
+                }
+                rows.push(Row {
+                    date,
+                    kind: SEGREGATION_IN,
+                    scheme: scheme.clone(),
+                    isin: isin.clone(),
+                    units,
+                    nav: Decimal::ZERO,
+                    amount: Decimal::ZERO,
+                    folio: folio.clone(),
+                    fee: Decimal::ZERO,
+                    tax: Decimal::ZERO,
+                    comment: format!("CAS: {desc} (balance {balance})"),
+                });
+            }
         }
     }
 
+    let rows = pair_segregations(rows);
     (headers, rows.iter().map(Row::cells).collect())
+}
+
+fn statement_date(date: &str) -> Option<chrono::NaiveDate> {
+    chrono::NaiveDate::parse_from_str(date, "%d-%b-%Y").ok()
+}
+
+/// Joins each segregated portfolio's creation rows (one per lot) into one
+/// SEGREGATION CREDIT, and puts before it a SEGREGATION DEBIT of the main
+/// scheme it was carved out of: the scheme of the same fund house, in the
+/// same folio, whose units held that day equal the segregated units (one
+/// segregated unit per main unit). The debit's NAV column is the share of
+/// cost that moves (Section 49(2AG): segregated NAV over the scheme's NAV
+/// just before segregation). The statement doesn't print it; a segregated
+/// portfolio is usually created after the defaulted bond is written down to
+/// nil, so the share is 0, with a note to check it. With no such scheme the
+/// credit stays alone, and the import takes the units in at no cost.
+fn pair_segregations(rows: Vec<Row>) -> Vec<Row> {
+    if !rows.iter().any(|r| r.kind == SEGREGATION_IN) {
+        return rows;
+    }
+    // Merge the creation rows of one portfolio, folio and day.
+    let mut merged: Vec<Row> = Vec::with_capacity(rows.len());
+    for row in rows {
+        if row.kind == SEGREGATION_IN {
+            if let Some(existing) = merged.iter_mut().find(|r| {
+                r.kind == SEGREGATION_IN
+                    && r.isin == row.isin
+                    && r.folio == row.folio
+                    && r.date == row.date
+            }) {
+                existing.units += row.units;
+                existing.comment = row.comment;
+                continue;
+            }
+        }
+        merged.push(row);
+    }
+
+    let tolerance = Decimal::new(1, 3);
+    let mut out: Vec<Row> = Vec::with_capacity(merged.len() + 1);
+    for row in &merged {
+        if row.kind != SEGREGATION_IN {
+            out.push(row.clone());
+            continue;
+        }
+        let Some(day) = statement_date(&row.date) else {
+            out.push(row.clone());
+            continue;
+        };
+        let issuer = row.isin.get(..7).unwrap_or_default();
+        // Units of each other scheme of the fund house in the folio, held at
+        // the end of the segregation day.
+        let mut held: Vec<(String, String, Decimal)> = Vec::new();
+        for other in &merged {
+            if other.folio != row.folio
+                || other.isin == row.isin
+                || other.isin.get(..7) != Some(issuer)
+                || other.kind == DIVIDEND
+                || other.is_segregation()
+                || statement_date(&other.date).is_none_or(|d| d > day)
+            {
+                continue;
+            }
+            let signed = if other.is_inflow() {
+                other.units
+            } else {
+                -other.units
+            };
+            match held.iter_mut().find(|(isin, _, _)| *isin == other.isin) {
+                Some(entry) => entry.2 += signed,
+                None => held.push((other.isin.clone(), other.scheme.clone(), signed)),
+            }
+        }
+        let parents: Vec<&(String, String, Decimal)> = held
+            .iter()
+            .filter(|(_, _, units)| (*units - row.units).abs() <= tolerance)
+            .collect();
+        if let [(parent_isin, parent_scheme, parent_units)] = parents.as_slice() {
+            let note = "cost share taken as 0, as a segregated portfolio is usually valued nil when created; check the fund house's notice (Section 49(2AG))";
+            out.push(Row {
+                date: row.date.clone(),
+                kind: SEGREGATION_OUT,
+                scheme: parent_scheme.clone(),
+                isin: parent_isin.clone(),
+                units: *parent_units,
+                nav: Decimal::ZERO,
+                amount: Decimal::ZERO,
+                folio: row.folio.clone(),
+                fee: Decimal::ZERO,
+                tax: Decimal::ZERO,
+                comment: format!("CAS: segregated portfolio {} created; {note}", row.scheme),
+            });
+        }
+        out.push(row.clone());
+    }
+    out
 }
 
 /// Whether the text is a CAMS / KFintech CAS: only these list each scheme's
@@ -611,5 +787,70 @@ Closing Unit Balance: 10.000
         assert!(!is_cams_kfin_cas(
             "Central Depository Services BO ID 1234 Opening Unit Balance CAMS"
         ));
+    }
+
+    // Synthetic statement with a segregated portfolio: made-up folios, ISINs
+    // and amounts. Two lots are left when the portfolio is carved out.
+    const SEGREGATED: &str = r#"
+Example Mutual Fund
+Folio No: 1111111 / 0 PAN: XXXXX0000X KYC: OK PAN: OK
+TEST INVESTOR
+EX1-Example Ultra Short Bond Fund - Direct Plan - Growth (Non-Demat) - ISIN: INF000X01CC3(Advisor: 0000000000) Registrar : CAMS
+Opening Unit Balance: 0.000
+10-Feb-2018 Purchase 0/ 1,000.00 100.000 10.0000 100.000
+12-Mar-2018 Purchase 0/ 2,000.00 190.000 10.5263 290.000
+10-Apr-2018 Purchase 0/ 1,500.00 140.000 10.7143 430.000
+18-Sep-2019 Redemption Of Units (1,320.00) (120.000) 11.0000 310.000
+19-Mar-2020 Redemption Of Units (3,410.00) (310.000) 11.0000 0.000
+Closing Unit Balance: 0.000
+EX2-Example Liquid Fund - Direct Plan - Growth (Non-Demat) - ISIN: INF000X01DD4(Advisor: 0000000000) Registrar : CAMS
+Opening Unit Balance: 0.000
+10-Feb-2018 Purchase 0/ 3,000.00 300.000 10.0000 300.000
+Closing Unit Balance: 300.000
+EX3-Example Ultra Short Bond Fund-Direct-Segregated Portfolio1 (8.25% Example Telecom Ltd-10JUL20) (Non-Demat) -
+ISIN: INF000X01EE5(Advisor: 0000000000) Registrar : CAMS
+Opening Unit Balance: 0.000
+24-Jan-2020 Creation of units - Segregated Portfolio 170.000 170.000
+24-Jan-2020 Creation of units - Segregated Portfolio 140.000 310.000
+15-Jun-2020 Payment - Units Extinguished (31.00) (31.000) 1.0000 279.000
+10-Jul-2020 Payment - Units Extinguished (279.00) (279.000) 1.0000 0.000
+Closing Unit Balance: 0.000
+The cost of acquisition of units allotted in the segregated portfolio is proportionate to the net assets of the scheme prior to segregation.
+"#;
+
+    #[test]
+    fn pairs_a_segregated_portfolio_with_the_scheme_it_came_from() {
+        let (_, rows) = parse_cams_kfin_cas(SEGREGATED);
+        let rows = by_header(&rows);
+        let legs: Vec<_> = rows
+            .iter()
+            .filter(|r| r["Transaction Description"].starts_with("SEGREGATION"))
+            .collect();
+        assert_eq!(legs.len(), 2, "{rows:#?}");
+
+        // The scheme of the fund house that held exactly the segregated
+        // units that day: the ultra short fund, not the liquid fund.
+        let debit = legs[0];
+        assert_eq!(debit["ISIN"], "INF000X01CC3");
+        assert_eq!(debit["Transaction Description"], SEGREGATION_OUT);
+        assert_eq!(debit["Date"], "24-Jan-2020");
+        assert_eq!(debit["Units"], "310");
+        assert_eq!(debit["NAV"], "0");
+        assert_eq!(debit["Amount"], "0");
+        assert!(debit["Comment"].contains("check"), "{}", debit["Comment"]);
+
+        let credit = legs[1];
+        assert_eq!(credit["Transaction Description"], SEGREGATION_IN);
+        assert_eq!(credit["ISIN"], "INF000X01EE5");
+        assert_eq!(credit["Units"], "310");
+        assert_eq!(credit["NAV"], "0");
+        assert_eq!(credit["Folio No"], "1111111/0");
+
+        // The payouts are redemptions of the segregated units.
+        let payouts: Vec<_> = rows
+            .iter()
+            .filter(|r| r["ISIN"] == "INF000X01EE5" && r["Transaction Description"] == REDEMPTION)
+            .collect();
+        assert_eq!(payouts.len(), 2);
     }
 }

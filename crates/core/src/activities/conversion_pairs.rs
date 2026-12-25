@@ -228,9 +228,11 @@ fn build_conversion_pair(
         return Err("a conversion must not have a fee or tax".into());
     }
     if let Some(share) = spin_off_cost_share(leaving) {
-        if share <= Decimal::ZERO || share >= Decimal::ONE {
+        // 0 is a share (a segregated portfolio valued nil when created), but
+        // it must be given: a missing price is no share at all.
+        if leaving.unit_price.is_none() || share >= Decimal::ONE {
             return Err(
-                "a spin-off's SPIN_OFF_OUT row must give the share of cost that moves, between 0 and 1, as its unit price".into(),
+                "a spin-off's SPIN_OFF_OUT row must give the share of cost that moves, from 0 up to but not including 1, as its unit price".into(),
             );
         }
     }
@@ -562,8 +564,11 @@ mod tests {
                     let spin_off = out_subtype != "CONVERSION_OUT" && in_subtype != "CONVERSION_IN";
                     let conversion =
                         out_subtype == "CONVERSION_OUT" && in_subtype == "CONVERSION_IN";
-                    let valid_share =
-                        share == Some(Decimal::new(3, 1)) || share == Some(Decimal::new(-3, 1));
+                    // 0 is a share (a segregated portfolio valued nil); a
+                    // missing price is not.
+                    let valid_share = share == Some(Decimal::ZERO)
+                        || share == Some(Decimal::new(3, 1))
+                        || share == Some(Decimal::new(-3, 1));
                     assert_eq!(
                         core,
                         conversion || (spin_off && valid_share),

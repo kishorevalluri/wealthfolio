@@ -695,10 +695,11 @@ export const ACTIVITY_FORM_CONFIG: Record<
       };
       const leaving = isLeavingConversionRow(activity);
       const [from, to] = leaving ? [own, other] : [other, own];
-      // A demerger's parent row holds the share of cost that moves (0 to 1).
+      // A demerger's parent row holds the share of cost that moves (0 to 1);
+      // 0 is a share too (a fund's segregated portfolio valued nil).
       const share = Number(leaving ? activity.unitPrice : activity.counterpartUnitPrice);
       const costMovedPercent =
-        isSpinOffRow(activity) && Number.isFinite(share) && share > 0
+        isSpinOffRow(activity) && Number.isFinite(share) && share >= 0
           ? Number((share * 100).toFixed(4))
           : undefined;
       // The form shows when the pair folds: at its first row.

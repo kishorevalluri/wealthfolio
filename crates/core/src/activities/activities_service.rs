@@ -3658,6 +3658,76 @@ impl ActivityService {
         }
     }
 
+    /// The ISIN of an import row that names an Indian mutual fund (`INF…`)
+    /// with no exchange: a fund held with the fund house, not a listed ETF.
+    fn closed_fund_isin(candidate: &ImportAssetCandidate) -> Option<String> {
+        let has_exchange = candidate
+            .exchange_mic
+            .as_deref()
+            .is_some_and(|mic| !mic.trim().is_empty());
+        if has_exchange {
+            return None;
+        }
+        candidate
+            .isin
+            .as_deref()
+            .map(|isin| isin.trim().to_uppercase())
+            .filter(|isin| isin.starts_with("INF") && crate::utils::isin::looks_like_isin(isin))
+    }
+
+    /// A closed or merged Indian fund that no price source lists any more (AMFI
+    /// lists only live schemes): a rupee fund with no exchange, named as on the
+    /// statement and keyed by its ISIN. AMFI prices it from its NAV history
+    /// where AMFI still has it, which also gives its 31 Jan 2018 NAV. Its tax
+    /// type is guessed from its name, as for any fund.
+    fn closed_fund_preview(
+        candidate: ImportAssetCandidate,
+        isin: String,
+    ) -> ImportAssetPreviewItem {
+        let source = candidate
+            .symbol
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        let name = if source.is_empty() || source.eq_ignore_ascii_case(&isin) {
+            isin.clone()
+        } else {
+            source
+        };
+        let message = format!(
+            "{name} is closed or merged, so no price source lists it. It was added as a fund with its ISIN {isin}; past prices come from AMFI's NAV history where AMFI still has them."
+        );
+        let draft = crate::assets::NewAsset {
+            id: None,
+            kind: AssetKind::Investment,
+            name: Some(name),
+            display_code: Some(isin.clone()),
+            is_active: true,
+            quote_mode: QuoteMode::Market,
+            quote_ccy: "INR".to_string(),
+            instrument_type: Some(InstrumentType::Equity),
+            instrument_symbol: Some(isin.clone()),
+            instrument_exchange_mic: None,
+            provider_config: Some(serde_json::json!({
+                "preferred_provider": crate::quotes::constants::DATA_SOURCE_AMFI
+            })),
+            provider_id: None,
+            provider_symbol: None,
+            notes: None,
+            metadata: Some(serde_json::json!({"identifiers": {"isin": isin}})),
+        };
+        ImportAssetPreviewItem {
+            key: candidate.key,
+            status: ImportAssetPreviewStatus::AutoResolvedNewAsset,
+            resolution_source: "closed_fund".to_string(),
+            review_symbol: Some(isin),
+            asset_id: None,
+            draft: Some(draft),
+            errors: None,
+            warnings: Some(HashMap::from([("symbol".to_string(), vec![message])])),
+        }
+    }
+
     fn asset_to_new_asset_draft(asset: &crate::assets::Asset) -> crate::assets::NewAsset {
         crate::assets::NewAsset {
             id: Some(asset.id.clone()),
@@ -7781,6 +7851,12 @@ impl ActivityServiceTrait for ActivityService {
                     .map(|m| m.eq_ignore_ascii_case("MANUAL"))
                     .unwrap_or(false);
                 if is_equity && resolved.exchange_mic.is_none() && !is_manual {
+                    // A closed or merged Indian fund: no provider lists it any
+                    // more, but its ISIN is valid. Keep it as a fund named as
+                    // on the statement instead of asking for a ticker.
+                    if let Some(isin) = Self::closed_fund_isin(&candidate) {
+                        return Self::closed_fund_preview(candidate, isin);
+                    }
                     let mut errors = HashMap::new();
                     errors.insert(
                         "symbol".to_string(),

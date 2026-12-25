@@ -10583,6 +10583,61 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
+    async fn test_preview_import_assets_keeps_a_closed_fund_by_its_isin() {
+        // A merged or wound-up fund: no provider lists its ISIN any more.
+        let asset_service = Arc::new(MockAssetService::new());
+        let activity_service = indian_activity_service(asset_service);
+        let preview = activity_service
+            .preview_import_assets(vec![
+                indian_candidate(
+                    "closed",
+                    "Example Balanced  Fund - Direct Plan - Growth Option",
+                    Some(" inf000x01ab2 "),
+                ),
+                indian_candidate("share", "NOSUCHSHARE", Some("INE000X01AB2")),
+            ])
+            .await
+            .expect("preview should succeed");
+
+        let fund = &preview[0];
+        assert_eq!(fund.status, ImportAssetPreviewStatus::AutoResolvedNewAsset);
+        assert_eq!(fund.resolution_source, "closed_fund");
+        assert_eq!(fund.review_symbol.as_deref(), Some("INF000X01AB2"));
+        let draft = fund.draft.as_ref().expect("closed fund draft");
+        assert_eq!(
+            draft.name.as_deref(),
+            Some("Example Balanced Fund - Direct Plan - Growth Option")
+        );
+        assert_eq!(draft.instrument_symbol.as_deref(), Some("INF000X01AB2"));
+        assert_eq!(draft.instrument_exchange_mic, None);
+        assert_eq!(draft.quote_mode, QuoteMode::Market);
+        assert_eq!(draft.quote_ccy, "INR");
+        assert_eq!(
+            draft.provider_config.as_ref().unwrap()["preferred_provider"],
+            "AMFI"
+        );
+        assert_eq!(
+            draft.metadata.as_ref().unwrap()["identifiers"]["isin"],
+            "INF000X01AB2"
+        );
+        // A share is not a fund: it still asks for a ticker.
+        assert_eq!(preview[1].status, ImportAssetPreviewStatus::NeedsFixing);
+    }
+
+    #[tokio::test]
+    async fn test_preview_import_assets_does_not_treat_a_listed_fund_as_closed() {
+        let asset_service = Arc::new(MockAssetService::new());
+        let activity_service = indian_activity_service(asset_service);
+        let mut listed = indian_candidate("etf", "NOSUCHETF", Some("INF000X01AB2"));
+        listed.exchange_mic = Some("XNSE".to_string());
+        let preview = activity_service
+            .preview_import_assets(vec![listed])
+            .await
+            .expect("preview should succeed");
+        assert_ne!(preview[0].resolution_source, "closed_fund");
+    }
+
+    #[tokio::test]
     async fn test_check_import_uses_mic_currency_as_quote_ccy_fallback() {
         let account_service = Arc::new(MockAccountService::new());
         let asset_service = Arc::new(MockAssetService::new());

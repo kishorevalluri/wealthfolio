@@ -461,12 +461,13 @@ holders of a parent asset, which keeps its units, and moves a share of the
 parent's cost to the new units, by the ratio the company announces. It is
 recorded as two ADJUSTMENT rows sharing a source group id, like a conversion
 (R7.5): subtype `SPIN_OFF_OUT` names the parent and the units the spin-off
-covers, with the share of cost that moves, between 0 and 1, as its unit price;
-`SPIN_OFF_IN` names the new asset and its units.
+covers, with the share of cost that moves, from 0 up to but not including 1, as
+its unit price (0 for a mutual fund's segregated portfolio valued nil when
+created, Section 49(2AG)); `SPIN_OFF_IN` names the new asset and its units.
 
 - The rows pair, and are rejected, as a conversion's do (R7.5), with one rule
-  more: the `SPIN_OFF_OUT` row's unit price must lie strictly between 0 and 1. A
-  group that mixes a conversion subtype and a spin-off subtype is no pair.
+  more: the `SPIN_OFF_OUT` row must give a unit price of at least 0 and below 1.
+  A group that mixes a conversion subtype and a spin-off subtype is no pair.
 - The pair applies as a conversion does, and each relieved lot of the parent
   opens a lot of the new asset as R7.5 opens it, with r = units in ÷ units out,
   but with the share s of the lot's cost, price per unit, charges and book

@@ -220,7 +220,9 @@ function AutoResolvedRow({
   const metaPills = [asset?.instrumentType, asset?.quoteCcy, exchangeDisplay].filter(Boolean);
   // A delisted Indian share (priced from NSE history): the backend says why.
   const isDelisted = item.resolutionSource === "delisted_manual";
-  const delistedNote = isDelisted ? item.warnings?.symbol?.[0] : undefined;
+  // A closed or merged Indian fund, kept by its ISIN: the backend says why.
+  const isClosedFund = item.resolutionSource === "closed_fund";
+  const delistedNote = isDelisted || isClosedFund ? item.warnings?.symbol?.[0] : undefined;
 
   return (
     <div
@@ -265,6 +267,15 @@ function AutoResolvedRow({
             >
               <Icons.Tag className="h-3 w-3 shrink-0" />
               {t("activity:import.assets.delisted")}
+            </span>
+          )}
+          {isClosedFund && (
+            <span
+              className="text-2xs border-warning-subtle-border bg-warning-subtle text-warning-subtle-foreground inline-flex items-center gap-1 rounded border px-1.5 py-0.5 font-semibold tracking-wide uppercase"
+              title={delistedNote}
+            >
+              <Icons.Tag className="h-3 w-3 shrink-0" />
+              {t("activity:import.assets.closedFund")}
             </span>
           )}
           {item.resolutionSource === "mark_custom" && (

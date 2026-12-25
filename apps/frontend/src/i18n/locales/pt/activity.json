@@ -1281,7 +1281,8 @@
       "createAsset": "Criar ativo",
       "skip": "Pular",
       "skipAsset": "Pular o ativo e suas linhas na importação",
-      "delisted": "Deslistada"
+      "delisted": "Deslistada",
+      "closedFund": "Fundo encerrado"
     },
     "holdings": {
       "columns": "Colunas",

@@ -1281,7 +1281,8 @@
       "createAsset": "Crear activo",
       "skip": "Omitir",
       "skipAsset": "Omitir el activo y sus filas en la importación",
-      "delisted": "Excluida de cotización"
+      "delisted": "Excluida de cotización",
+      "closedFund": "Fondo cerrado"
     },
     "holdings": {
       "columns": "Columnas",
