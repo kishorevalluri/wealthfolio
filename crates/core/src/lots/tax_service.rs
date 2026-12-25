@@ -12,8 +12,8 @@ use super::{
 };
 use crate::activities::{
     is_conversion_row, spin_off_cost_share, Activity, ActivityServiceTrait,
-    ConversionPairResolution, ACTIVITY_SUBTYPE_BUYBACK, ACTIVITY_TYPE_SELL, ACTIVITY_TYPE_SPLIT,
-    ACTIVITY_TYPE_TRANSFER_IN, ACTIVITY_TYPE_TRANSFER_OUT,
+    ConversionPairResolution, ACTIVITY_SUBTYPE_BUYBACK, ACTIVITY_SUBTYPE_POSITION_OPEN,
+    ACTIVITY_TYPE_SELL, ACTIVITY_TYPE_SPLIT, ACTIVITY_TYPE_TRANSFER_IN, ACTIVITY_TYPE_TRANSFER_OUT,
 };
 use crate::assets::{Asset, AssetServiceTrait, InstrumentType};
 use crate::errors::{Result, ValidationError};
@@ -547,10 +547,15 @@ fn carry_losses_forward(losses: &mut Vec<LossYear>, summary: &IndianTaxYearSumma
 /// Those units are in no capital gains row, so each share is named with the
 /// units missing: a purchase, an ESOP allotment or a transfer in was never
 /// recorded.
+///
+/// Only accounts the lot engine tracks count (`lot_accounts`): a holdings-mode
+/// account has no lots at all and its own warning. A sale that opens a
+/// position (writing an option) has no purchase by design.
 fn sales_without_purchases(
     activities: &[Activity],
     disposals: &[LotDisposal],
     fy_start_year: i32,
+    lot_accounts: &std::collections::HashSet<&str>,
     skip_assets: &std::collections::HashSet<&str>,
     asset_info: &HashMap<String, IndianTaxAssetInfo>,
 ) -> Vec<String> {
@@ -562,7 +567,8 @@ fn sales_without_purchases(
     };
     let mut relieved: HashMap<&str, Decimal> = HashMap::new();
     for d in disposals {
-        let quantity = Decimal::from_str(&d.quantity).unwrap_or_default();
+        // Short lots record signed quantities; only the size counts here.
+        let quantity = Decimal::from_str(&d.quantity).unwrap_or_default().abs();
         *relieved.entry(d.disposal_activity_id.as_str()).or_default() += quantity;
     }
     // Asset -> (units missing, sales with units missing), in first-seen order.
@@ -571,9 +577,16 @@ fn sales_without_purchases(
         let Some(asset_id) = a.asset_id.as_deref() else {
             continue;
         };
-        let date = a.activity_date.date_naive();
+        // Indian financial years run on Indian time; times are stored in UTC.
+        let date = (a.activity_date + chrono::Duration::minutes(330)).date_naive();
+        let opens_position = a.subtype.as_deref().is_some_and(|s| {
+            s.trim()
+                .eq_ignore_ascii_case(ACTIVITY_SUBTYPE_POSITION_OPEN)
+        });
         if !a.is_posted()
             || a.effective_type().trim() != ACTIVITY_TYPE_SELL
+            || opens_position
+            || !lot_accounts.contains(a.account_id.as_str())
             || date < first_day
             || date > last_day
             || skip_assets.contains(asset_id)
@@ -843,11 +856,21 @@ pub async fn compute_indian_tax_summary(
         }
         _ => Vec::new(),
     };
+    let lot_accounts: std::collections::HashSet<&str> =
+        all_lots.iter().map(|lot| lot.account_id.as_str()).collect();
+    let mut unmatched_skip = nps_assets.clone();
+    unmatched_skip.extend(
+        assets
+            .iter()
+            .filter(|a| a.instrument_type == Some(InstrumentType::Option))
+            .map(|a| a.id.as_str()),
+    );
     let unmatched = sales_without_purchases(
         &activities,
         &relieved_disposals,
         fy_start_year,
-        &nps_assets,
+        &lot_accounts,
+        &unmatched_skip,
         &asset_info_map,
     );
     let unmatched_warning = (!unmatched.is_empty()).then(|| {
@@ -1200,10 +1223,10 @@ mod tests {
 
     #[test]
     fn sales_with_units_no_purchase_covered_are_named() {
-        let sell = |id: &str, asset: &str, date: &str, quantity: &str| -> Activity {
-            serde_json::from_value(serde_json::json!({
+        let sell_in = |account: &str, id: &str, asset: &str, date: &str, quantity: &str| {
+            let a: Activity = serde_json::from_value(serde_json::json!({
                 "id": id,
-                "accountId": "acc",
+                "accountId": account,
                 "assetId": asset,
                 "activityType": "SELL",
                 "status": "POSTED",
@@ -1215,7 +1238,11 @@ mod tests {
                 "createdAt": "2025-01-01T00:00:00Z",
                 "updatedAt": "2025-01-01T00:00:00Z",
             }))
-            .expect("test activity")
+            .expect("test activity");
+            a
+        };
+        let sell = |id: &str, asset: &str, date: &str, quantity: &str| {
+            sell_in("acc", id, asset, date, quantity)
         };
         let relieved = |activity_id: &str, quantity: &str| -> LotDisposal {
             let mut d = sale("lot", "2025-06-02", "FIFO");
@@ -1234,11 +1261,27 @@ mod tests {
             sell("s5", "qa-fund", "2025-08-01", "10.2345"),
             sell("s6", "qa-esop", "2025-03-20", "3"),
             sell("s7", "qa-nps", "2025-08-01", "6"),
+            // A holdings-mode account: no lots by design.
+            sell_in("holdings", "s8", "qa-esop", "2025-08-01", "9"),
+            // Writing an option opens a position.
+            {
+                let mut a = sell("s9", "qa-share", "2025-08-01", "1");
+                a.subtype = Some("POSITION_OPEN".to_string());
+                a
+            },
+            // 00:30 in India on 1 Apr 2026 is 31 Mar in UTC: next year's sale.
+            {
+                let mut a = sell("s10", "qa-share", "2026-03-31", "2");
+                a.activity_date = "2026-03-31T19:00:00Z".parse().expect("time");
+                a
+            },
         ];
         let disposals = vec![
             relieved("s3", "9"),
             relieved("s4", "5"),
             relieved("s5", "10.2340"),
+            // A short lot's disposal is signed; 4 of 4 units still covered.
+            relieved("s11", "-4"),
         ];
         let skip: std::collections::HashSet<&str> = ["qa-nps"].into_iter().collect();
         let mut info = HashMap::new();
@@ -1250,7 +1293,11 @@ mod tests {
                 isin: None,
             },
         );
-        let lines = sales_without_purchases(&activities, &disposals, 2025, &skip, &info);
+        let mut activities = activities;
+        activities.push(sell("s11", "qa-share", "2025-08-02", "4"));
+        let lot_accounts: std::collections::HashSet<&str> = ["acc"].into_iter().collect();
+        let lines =
+            sales_without_purchases(&activities, &disposals, 2025, &lot_accounts, &skip, &info);
         assert_eq!(
             lines,
             vec![
