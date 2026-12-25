@@ -51,6 +51,7 @@ import type { Account, HealthIssue } from "@/lib/types";
 import {
   isPossibleOwnTransfer,
   MarkTransferDialog,
+  markTransferPayload,
 } from "../health/components/mark-transfer-dialog";
 import { AisReconciliationCard } from "./components/ais-reconciliation-card";
 import { DualRegimeOptimizer } from "./components/dual-regime-optimizer";
@@ -410,7 +411,10 @@ function NeedsAttentionCard({ summary }: { summary: IndianTaxYearSummary }) {
     (i) => i.severity !== "INFO" && TAX_HEALTH_CATEGORIES.includes(i.category),
   );
   // Possible moves between own accounts are listed one by one, to mark here.
-  const transfers = relevant.filter(isPossibleOwnTransfer);
+  // A sale flag belongs to the year of its sale; statement flags always show.
+  const transfers = relevant.filter(
+    (i) => isPossibleOwnTransfer(i) && inFinancialYear(i, summary.fyStartYear),
+  );
   const issues = relevant.filter((i) => !isPossibleOwnTransfer(i));
   const missingFmv = summary.calculations.some(needsFmv2018);
   if (summary.warnings.length === 0 && issues.length === 0 && transfers.length === 0 && !missingFmv)
@@ -461,6 +465,12 @@ function NeedsAttentionCard({ summary }: { summary: IndianTaxYearSummary }) {
       </CardContent>
     </Card>
   );
+}
+
+function inFinancialYear(issue: HealthIssue, fyStartYear: number): boolean {
+  const saleDate = markTransferPayload(issue)?.saleDate;
+  if (!saleDate) return true;
+  return saleDate >= `${fyStartYear}-04-01` && saleDate <= `${fyStartYear + 1}-03-31`;
 }
 
 /**
