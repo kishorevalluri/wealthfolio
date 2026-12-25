@@ -300,7 +300,7 @@ function ReportWorkings({ report, hidden }: { report: IndianReport; hidden: bool
           {(t.taxWalk ?? []).map((row) => (
             <div key={walkRowKey(row)} className="break-inside-avoid space-y-1">
               <h3 className="font-semibold">{walkRowTitle(row, fy)}</h3>
-              {walkRowLines(row, fy, limit).map((line) => (
+              {walkRowLines(row, fy, limit, t.taxWalk ?? []).map((line) => (
                 <div
                   key={line.label}
                   className={`flex justify-between gap-4 ${line.sign === "=" ? "font-semibold" : ""}`}
@@ -327,7 +327,7 @@ function ReportWorkings({ report, hidden }: { report: IndianReport; hidden: bool
             </div>
           ))}
           <div className="flex justify-between gap-4 border-t pt-1 font-semibold">
-            <span>Estimated tax on capital gains, with 4% cess</span>
+            <span>Estimated tax on capital gains, with 4% cess, before surcharge and rebates</span>
             <span className="tabular-nums">{inr(parseFloat(t.estimatedTotalTax) || 0)}</span>
           </div>
         </section>
