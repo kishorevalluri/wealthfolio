@@ -33,6 +33,10 @@ pub const POSSIBLE_OWN_TRANSFER_CODE: &str = "possible_own_transfer";
 /// Fix action that opens the "Mark as transfer" form. The frontend handles
 /// it; the backend has nothing to run for it.
 pub const MARK_OWN_TRANSFER_ACTION: &str = "mark_own_transfer";
+/// Health issue code of a sale with no purchase behind it.
+pub const MISSING_PURCHASE_CODE: &str = "missing_purchase";
+/// Fix action that opens the "Add the purchase" form (UI only).
+pub const ADD_MISSING_PURCHASE_ACTION: &str = "add_missing_purchase";
 /// Settings key that holds the latest statement balances of each account.
 pub const STATEMENT_BALANCES_SETTING_KEY: &str = "statement_balances";
 
@@ -157,6 +161,8 @@ pub struct OversoldSale {
     pub shortfall: Decimal,
     /// Units the activity sold or moved.
     pub quantity: Decimal,
+    /// A sale (not a transfer out): only a sale can be missing a purchase.
+    pub is_sale: bool,
 }
 
 /// Units the engine found for a reduction, from its diagnostic ("… with only
@@ -580,6 +586,106 @@ fn describe(
     }
 }
 
+/// Sales that sold more than their account held when no other account could
+/// have supplied the shares: the purchase (or the ESOP allotment, gift or
+/// inheritance the shares came from) is missing. Sales already flagged as a
+/// possible move are left out.
+pub fn missing_purchase_sales<'a>(
+    sales: &'a [OversoldSale],
+    moves: &[PossibleTransfer],
+) -> Vec<&'a OversoldSale> {
+    sales
+        .iter()
+        .filter(|sale| sale.is_sale && sale.shortfall > tolerance())
+        .filter(|sale| {
+            !moves
+                .iter()
+                .any(|m| m.activity_id.as_deref() == Some(sale.activity_id.as_str()))
+        })
+        .collect()
+}
+
+/// One health issue per sale with a missing purchase, with "Add the
+/// purchase", which opens a prefilled form. Nothing is added by itself.
+pub fn build_missing_purchase_issues(
+    sales: &[&OversoldSale],
+    accounts: &[TransferAccount],
+    assets: &HashMap<String, TransferAsset>,
+    isin_of: &dyn Fn(&str) -> Option<String>,
+) -> Vec<HealthIssue> {
+    sales
+        .iter()
+        .map(|sale| {
+            let account = accounts
+                .iter()
+                .find(|a| a.id == sale.account_id)
+                .map(|a| a.name.clone())
+                .unwrap_or_else(|| sale.account_id.clone());
+            let asset = assets
+                .get(&sale.asset_id)
+                .map(|a| a.label.clone())
+                .unwrap_or_else(|| sale.asset_id.clone());
+            let missing = sale.shortfall.normalize();
+            let sold = sale.quantity.normalize();
+            let held = (sale.quantity - sale.shortfall)
+                .max(Decimal::ZERO)
+                .normalize();
+            let held_text = if held.is_zero() {
+                "held none".to_string()
+            } else {
+                format!("held only {held}")
+            };
+            let identity = hash_of(&["missing_purchase", &sale.activity_id]);
+            let data_hash = hash_of(&[&identity, &missing.to_string()]);
+            let day_before = sale.date.pred_opt().unwrap_or(sale.date);
+            let payload = json!({
+                "accountId": sale.account_id,
+                "assetId": sale.asset_id,
+                "assetLabel": asset,
+                "isin": isin_of(&sale.asset_id),
+                "quantity": missing.to_string(),
+                "saleQuantity": sold.to_string(),
+                "saleDate": sale.date.format("%Y-%m-%d").to_string(),
+                "date": day_before.format("%Y-%m-%d").to_string(),
+                "activityId": sale.activity_id,
+            });
+            HealthIssue::builder()
+                .id(format!("{MISSING_PURCHASE_CODE}:{identity}"))
+                .severity(Severity::Warning)
+                .category(HealthCategory::DataConsistency)
+                .code(MISSING_PURCHASE_CODE)
+                .title(format!(
+                    "No purchase for {missing} {asset} sold in {account} on {}",
+                    display_date(sale.date)
+                ))
+                .message(format!(
+                    "{account} sold {sold} {asset} on {} but {held_text}, and none of your other \
+                     accounts held them. Add the purchase (or the ESOP allotment, gift or \
+                     inheritance the shares came from) so the sale has a cost and purchase date \
+                     for tax.",
+                    display_date(sale.date)
+                ))
+                .affected_count(0)
+                .affected_items(vec![AffectedItem::activity(
+                    sale.activity_id.clone(),
+                    format!("{account} sale on {}", display_date(sale.date)),
+                )])
+                .data_hash(data_hash)
+                .fix_action(FixAction {
+                    id: ADD_MISSING_PURCHASE_ACTION.to_string(),
+                    label: "Add the purchase".to_string(),
+                    payload,
+                })
+                .navigate_action(NavigateAction {
+                    route: "/activities".to_string(),
+                    query: Some(json!({ "activity": sale.activity_id })),
+                    label: "View the sale".to_string(),
+                })
+                .build()
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -607,6 +713,7 @@ mod tests {
             date: day(2025, 3, 12),
             shortfall,
             quantity,
+            is_sale: true,
         }
     }
 
@@ -762,6 +869,54 @@ mod tests {
         assert_eq!(found[0].from_account_id.as_deref(), Some("broker-a"));
         assert_eq!(found[0].to_account_id.as_deref(), Some("broker-c"));
         assert_eq!(found[0].quantity, dec!(5));
+    }
+
+    #[test]
+    fn a_sale_no_account_could_supply_is_missing_its_purchase() {
+        let supplied = sale("broker-b", dec!(15), dec!(15));
+        let mut unsupplied = sale("broker-c", dec!(10), dec!(6));
+        unsupplied.activity_id = "sell-c".to_string();
+        let mut transfer_out = sale("broker-c", dec!(3), dec!(3));
+        transfer_out.activity_id = "out-c".to_string();
+        transfer_out.is_sale = false;
+        let sales = vec![supplied, unsupplied, transfer_out];
+        let mut held = |account: &str, _: &str, _: NaiveDate| {
+            (account == "broker-a").then_some(HeldPosition {
+                quantity: dec!(20),
+                average_cost: dec!(1),
+            })
+        };
+        // broker-a can supply anyone but itself: make broker-c's sale
+        // unsupplied by asking only about broker-b's.
+        let moves = suggest_from_oversold_sales(&sales[..1], &accounts(), &mut held);
+        let missing = missing_purchase_sales(&sales, &moves);
+        assert_eq!(missing.len(), 1);
+        assert_eq!(missing[0].activity_id, "sell-c");
+
+        let mut assets = HashMap::new();
+        assets.insert(
+            "SHARE-X".to_string(),
+            TransferAsset {
+                id: "SHARE-X".to_string(),
+                label: "EXAMPLE".to_string(),
+            },
+        );
+        let isin = |_: &str| Some("INE000A01020".to_string());
+        let issues = build_missing_purchase_issues(&missing, &accounts(), &assets, &isin);
+        assert_eq!(issues.len(), 1);
+        let issue = &issues[0];
+        assert_eq!(issue.code.as_deref(), Some(MISSING_PURCHASE_CODE));
+        assert_eq!(
+            issue.title,
+            "No purchase for 6 EXAMPLE sold in BROKER-C on 12 Mar 2025"
+        );
+        assert!(issue.message.contains("held only 4"));
+        let action = issue.fix_action.as_ref().expect("add the purchase");
+        assert_eq!(action.id, ADD_MISSING_PURCHASE_ACTION);
+        assert_eq!(action.payload["quantity"], "6");
+        assert_eq!(action.payload["saleDate"], "2025-03-12");
+        assert_eq!(action.payload["date"], "2025-03-11");
+        assert_eq!(action.payload["isin"], "INE000A01020");
     }
 
     #[test]

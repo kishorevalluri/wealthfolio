@@ -2369,6 +2369,23 @@ export interface AccountStatementBalances {
   balances: { isin: string; name: string; quantity: string }[];
 }
 
+/** Payload of the "Add the purchase" action on a sale with no purchase. */
+export interface MissingPurchasePayload {
+  accountId: string;
+  assetId: string;
+  assetLabel: string;
+  isin: string | null;
+  /** Units with no purchase. */
+  quantity: string;
+  /** Units the sale sold. */
+  saleQuantity: string;
+  /** YYYY-MM-DD */
+  saleDate: string;
+  /** YYYY-MM-DD, the day before the sale. */
+  date: string;
+  activityId: string;
+}
+
 /** Payload of the "Mark as transfer" action on a possible own-account move. */
 export interface MarkOwnTransferPayload {
   kind: "sale" | "statement";

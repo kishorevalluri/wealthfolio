@@ -4,6 +4,11 @@ import {
   MarkTransferDialog,
 } from "./components/mark-transfer-dialog";
 import {
+  ADD_MISSING_PURCHASE_ACTION,
+  AddPurchaseDialog,
+  isMissingPurchase,
+} from "./components/add-purchase-dialog";
+import {
   useDismissHealthIssue,
   useExecuteHealthFix,
   useHealthStatus,
@@ -118,7 +123,9 @@ function HealthIssueRow({
   const hasDiagnosticActions =
     issue.diagnostics?.some((diagnostic) => diagnostic.actions.length > 0) ?? false;
   const ownTransfer = isPossibleOwnTransfer(issue);
-  const showQuickFix = Boolean(issue.fixAction && !hasDiagnosticActions && !ownTransfer);
+  const missingPurchase = isMissingPurchase(issue);
+  const formFlag = ownTransfer || missingPurchase;
+  const showQuickFix = Boolean(issue.fixAction && !hasDiagnosticActions && !formFlag);
 
   return (
     <div
@@ -160,6 +167,19 @@ function HealthIssueRow({
           <TooltipContent side="top">{categoryLabel}</TooltipContent>
         </Tooltip>
 
+        {missingPurchase && (
+          <Button
+            size="sm"
+            variant="secondary"
+            className="h-7 px-2.5 text-xs"
+            onClick={(e: React.MouseEvent) => {
+              e.stopPropagation();
+              onFix();
+            }}
+          >
+            Add the purchase
+          </Button>
+        )}
         {ownTransfer && (
           <>
             <Button
@@ -318,11 +338,17 @@ export default function HealthPage() {
   const fixMutation = useExecuteHealthFix();
   // "Mark as transfer" opens a form; nothing runs on the backend.
   const [markIssue, setMarkIssue] = useState<HealthIssue | null>(null);
+  const [purchaseIssue, setPurchaseIssue] = useState<HealthIssue | null>(null);
   const runFix = (issue: HealthIssue) => {
     if (!issue.fixAction) return;
     if (issue.fixAction.id === MARK_OWN_TRANSFER_ACTION) {
       setSelectedIssue(null);
       setMarkIssue(issue);
+      return;
+    }
+    if (issue.fixAction.id === ADD_MISSING_PURCHASE_ACTION) {
+      setSelectedIssue(null);
+      setPurchaseIssue(issue);
       return;
     }
     fixMutation.mutate(issue.fixAction);
@@ -479,6 +505,12 @@ export default function HealthPage() {
         issue={markIssue}
         onOpenChange={(open) => {
           if (!open) setMarkIssue(null);
+        }}
+      />
+      <AddPurchaseDialog
+        issue={purchaseIssue}
+        onOpenChange={(open) => {
+          if (!open) setPurchaseIssue(null);
         }}
       />
     </Page>

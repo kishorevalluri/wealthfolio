@@ -53,6 +53,11 @@ import {
   MarkTransferDialog,
   markTransferPayload,
 } from "../health/components/mark-transfer-dialog";
+import {
+  AddPurchaseDialog,
+  isMissingPurchase,
+  missingPurchasePayload,
+} from "../health/components/add-purchase-dialog";
 import { AisReconciliationCard } from "./components/ais-reconciliation-card";
 import { DualRegimeOptimizer } from "./components/dual-regime-optimizer";
 import { HarvestCard } from "./components/harvest-card";
@@ -415,9 +420,18 @@ function NeedsAttentionCard({ summary }: { summary: IndianTaxYearSummary }) {
   const transfers = relevant.filter(
     (i) => isPossibleOwnTransfer(i) && inFinancialYear(i, summary.fyStartYear),
   );
-  const issues = relevant.filter((i) => !isPossibleOwnTransfer(i));
+  const missingPurchases = relevant.filter(
+    (i) => isMissingPurchase(i) && inFinancialYear(i, summary.fyStartYear),
+  );
+  const issues = relevant.filter((i) => !isPossibleOwnTransfer(i) && !isMissingPurchase(i));
   const missingFmv = summary.calculations.some(needsFmv2018);
-  if (summary.warnings.length === 0 && issues.length === 0 && transfers.length === 0 && !missingFmv)
+  if (
+    summary.warnings.length === 0 &&
+    issues.length === 0 &&
+    transfers.length === 0 &&
+    missingPurchases.length === 0 &&
+    !missingFmv
+  )
     return null;
   return (
     <Card className="border-warning-subtle-border bg-warning-subtle">
@@ -444,6 +458,7 @@ function NeedsAttentionCard({ summary }: { summary: IndianTaxYearSummary }) {
             </p>
           </div>
         )}
+        {missingPurchases.length > 0 && <MissingPurchasesList issues={missingPurchases} />}
         {transfers.length > 0 && <PossibleTransfersList issues={transfers} />}
         {issues.length > 0 && (
           <p className="text-sm">
@@ -468,9 +483,49 @@ function NeedsAttentionCard({ summary }: { summary: IndianTaxYearSummary }) {
 }
 
 function inFinancialYear(issue: HealthIssue, fyStartYear: number): boolean {
-  const saleDate = markTransferPayload(issue)?.saleDate;
+  const saleDate = markTransferPayload(issue)?.saleDate ?? missingPurchasePayload(issue)?.saleDate;
   if (!saleDate) return true;
   return saleDate >= `${fyStartYear}-04-01` && saleDate <= `${fyStartYear + 1}-03-31`;
+}
+
+/**
+ * Sales this year with no purchase behind them: they are left out of the
+ * gains until the purchase is added. Each opens a prefilled form.
+ */
+function MissingPurchasesList({ issues }: { issues: HealthIssue[] }) {
+  const { t } = useTranslation();
+  const [purchaseIssue, setPurchaseIssue] = useState<HealthIssue | null>(null);
+  return (
+    <div className="space-y-2" data-testid="missing-purchases">
+      <p className="text-sm font-medium">
+        {issues.length === 1 ? "1 sale has no purchase" : `${issues.length} sales have no purchase`}
+      </p>
+      <ul className="space-y-2">
+        {issues.map((issue) => (
+          <li key={issue.id} className="bg-background/60 rounded-md border p-2.5 text-sm">
+            <p className="font-medium">{translateIssueText(t, issue, "title")}</p>
+            <p className="text-muted-foreground mt-0.5 text-xs">
+              {translateIssueText(t, issue, "message")}
+            </p>
+            <Button
+              size="sm"
+              variant="secondary"
+              className="mt-2"
+              onClick={() => setPurchaseIssue(issue)}
+            >
+              Add the purchase
+            </Button>
+          </li>
+        ))}
+      </ul>
+      <AddPurchaseDialog
+        issue={purchaseIssue}
+        onOpenChange={(open) => {
+          if (!open) setPurchaseIssue(null);
+        }}
+      />
+    </div>
+  );
 }
 
 /**
