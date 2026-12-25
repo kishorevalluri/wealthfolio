@@ -233,27 +233,65 @@ fn subtype(activity: &Activity) -> &str {
 /// Quantity held at the end of `before` (exclusive) from the activities of
 /// one account and asset, in date order.
 fn held_before(activities: &[&Activity], before: NaiveDate) -> Decimal {
+    held_before_with(activities, &[], before)
+}
+
+/// A bonus or split proposed earlier in the same check, not yet recorded.
+#[derive(Debug, Clone, Copy)]
+enum PendingChange {
+    Bonus(Decimal),
+    Split(Decimal),
+}
+
+/// The quantity after one activity.
+fn holding_after(mut held: Decimal, activity: &Activity) -> Decimal {
+    let qty = activity.quantity.unwrap_or_default().abs();
+    match effective_activity_type(
+        &activity.activity_type,
+        activity.activity_type_override.as_deref(),
+    ) {
+        ACTIVITY_TYPE_BUY | ACTIVITY_TYPE_TRANSFER_IN => held += qty,
+        ACTIVITY_TYPE_SELL | ACTIVITY_TYPE_TRANSFER_OUT => held -= qty,
+        ACTIVITY_TYPE_ADJUSTMENT => match subtype(activity) {
+            ACTIVITY_SUBTYPE_CONVERSION_IN | ACTIVITY_SUBTYPE_SPIN_OFF_IN => held += qty,
+            ACTIVITY_SUBTYPE_CONVERSION_OUT | ACTIVITY_SUBTYPE_SPIN_OFF_OUT => held -= qty,
+            _ => {}
+        },
+        ACTIVITY_TYPE_SPLIT => {
+            if let Some(ratio) = activity.amount.filter(|r| *r > Decimal::ZERO) {
+                held *= ratio;
+            }
+        }
+        _ => {}
+    }
+    held
+}
+
+fn apply_pending(held: Decimal, change: PendingChange) -> Decimal {
+    match change {
+        PendingChange::Bonus(shares) => held + shares,
+        PendingChange::Split(ratio) => held * ratio,
+    }
+}
+
+/// Like `held_before`, counting bonuses and splits proposed for earlier
+/// ex-dates as if recorded: a split after an unrecorded bonus applies to the
+/// bonus shares too. A change takes effect at the start of its ex-date.
+fn held_before_with(
+    activities: &[&Activity],
+    pending: &[(NaiveDate, PendingChange)],
+    before: NaiveDate,
+) -> Decimal {
+    let mut changes = pending.iter().filter(|(d, _)| *d < before).peekable();
     let mut held = Decimal::ZERO;
     for activity in activities.iter().filter(|a| day(a) < before) {
-        let qty = activity.quantity.unwrap_or_default().abs();
-        match effective_activity_type(
-            &activity.activity_type,
-            activity.activity_type_override.as_deref(),
-        ) {
-            ACTIVITY_TYPE_BUY | ACTIVITY_TYPE_TRANSFER_IN => held += qty,
-            ACTIVITY_TYPE_SELL | ACTIVITY_TYPE_TRANSFER_OUT => held -= qty,
-            ACTIVITY_TYPE_ADJUSTMENT => match subtype(activity) {
-                ACTIVITY_SUBTYPE_CONVERSION_IN | ACTIVITY_SUBTYPE_SPIN_OFF_IN => held += qty,
-                ACTIVITY_SUBTYPE_CONVERSION_OUT | ACTIVITY_SUBTYPE_SPIN_OFF_OUT => held -= qty,
-                _ => {}
-            },
-            ACTIVITY_TYPE_SPLIT => {
-                if let Some(ratio) = activity.amount.filter(|r| *r > Decimal::ZERO) {
-                    held *= ratio;
-                }
-            }
-            _ => {}
+        while let Some((_, change)) = changes.next_if(|(d, _)| *d <= day(activity)) {
+            held = apply_pending(held, *change);
         }
+        held = holding_after(held, activity);
+    }
+    for (_, change) in changes {
+        held = apply_pending(held, *change);
     }
     held.max(Decimal::ZERO)
 }
@@ -407,7 +445,11 @@ pub fn propose_corporate_actions(
             let Some(announced) = actions.get(&symbol) else {
                 continue;
             };
-            for action in announced.iter().filter(|a| a.ex_date <= today) {
+            let mut announced: Vec<&ExchangeAction> =
+                announced.iter().filter(|a| a.ex_date <= today).collect();
+            announced.sort_by_key(|a| a.ex_date);
+            let mut pending: Vec<(NaiveDate, PendingChange)> = Vec::new();
+            for action in announced {
                 let kind = parse_subject(&action.subject);
                 if kind == ActionKind::Ignored {
                     continue;
@@ -417,7 +459,7 @@ pub fn propose_corporate_actions(
                 {
                     continue;
                 }
-                let held = held_before(list, action.ex_date);
+                let held = held_before_with(list, &pending, action.ex_date);
                 if held <= Decimal::ZERO {
                     continue;
                 }
@@ -442,9 +484,13 @@ pub fn propose_corporate_actions(
                         if shares <= Decimal::ZERO {
                             continue;
                         }
+                        pending.push((action.ex_date, PendingChange::Bonus(shares)));
                         (ProposalKind::Bonus, Some(shares), None)
                     }
-                    ActionKind::Split { ratio } => (ProposalKind::Split, None, Some(ratio)),
+                    ActionKind::Split { ratio } => {
+                        pending.push((action.ex_date, PendingChange::Split(ratio)));
+                        (ProposalKind::Split, None, Some(ratio))
+                    }
                     ActionKind::Dividend { per_share } => {
                         dividend = Some((per_share, (held * per_share).round_dp(2)));
                         (ProposalKind::Dividend, None, None)

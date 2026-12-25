@@ -598,3 +598,47 @@ fn under_t_plus_two_a_buy_on_the_ex_date_does_not_count() {
     assert_eq!(proposals[0].to_quantity, Some(dec!(8)));
     assert_eq!(proposals[0].cash_fraction, Some(dec!(0.78)));
 }
+
+#[test]
+fn later_actions_count_the_shares_from_earlier_unrecorded_ones() {
+    let accounts = vec![account("z")];
+    let assets = vec![asset("chn", "CHN")];
+    let activities = vec![
+        act("z", "chn", "BUY", "2019-03-11", "13", "410"),
+        // Bought after the split: already in post-split shares.
+        act("z", "chn", "BUY", "2021-02-03", "4", "95"),
+    ];
+    let actions = HashMap::from([(
+        "CHN".to_string(),
+        // NSE lists newest first.
+        vec![
+            action("CHN", "Final Dividend - Rs 3", "2022-07-14"),
+            action("CHN", "Bonus 1:1", "2021-08-19"),
+            action(
+                "CHN",
+                "Face Value Split (Sub-Division) - From Rs 10/- Per Share To Rs 2/- Per Share",
+                "2020-11-05",
+            ),
+        ],
+    )]);
+    let (proposals, _) = propose_corporate_actions(
+        &accounts,
+        &assets,
+        &activities,
+        &actions,
+        d("2026-11-23"),
+        Some(d("2022-04-01")),
+    );
+    assert_eq!(proposals.len(), 3, "{proposals:#?}");
+    // 13 shares split 5 for 1.
+    assert_eq!(proposals[0].kind, ProposalKind::Split);
+    assert_eq!(proposals[0].held_quantity, dec!(13));
+    // 65 from the split plus 4 bought after it.
+    assert_eq!(proposals[1].kind, ProposalKind::Bonus);
+    assert_eq!(proposals[1].held_quantity, dec!(69));
+    assert_eq!(proposals[1].bonus_quantity, Some(dec!(69)));
+    // The bonus shares earn the dividend too.
+    assert_eq!(proposals[2].kind, ProposalKind::Dividend);
+    assert_eq!(proposals[2].held_quantity, dec!(138));
+    assert_eq!(proposals[2].dividend_amount, Some(dec!(414)));
+}
