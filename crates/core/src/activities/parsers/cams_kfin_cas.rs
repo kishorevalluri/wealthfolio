@@ -71,10 +71,11 @@ static FOLIO: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 /// The end of a scheme's heading: "(Non-Demat) (Advisor:DIRECT) - ISIN:INF...".
-/// The heading can run over lines and the name can hold brackets.
+/// The heading can run over lines and the name can hold brackets. A PDF that
+/// draws the heading in pieces can read "Non - Demat" and "INF 209 K 01 UN 8".
 static SCHEME_TAIL: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r"\(\s*(?:[Nn]on[- ]?)?[Dd]emat\s*\)\s*(?:Registrar\s*:\s*\w+\s*)?(?:\(\s*Advisor\s*:[^)]*\)\s*)?-?\s*(?:Registrar\s*:\s*\w+\s*)?ISIN\s*:\s*(IN[FE][A-Z0-9]{9})",
+        r"\(\s*(?:[Nn]on\s*-?\s*)?[Dd]emat\s*\)\s*(?:Registrar\s*:\s*\w+\s*)?(?:\(\s*Advisor\s*:[^)]*\)\s*)?-?\s*(?:Registrar\s*:\s*\w+\s*)?ISIN\s*:\s*(I ?N ?[FE](?: ?[A-Z0-9]){9})",
     )
     .expect("hard-coded regex is valid")
 });
@@ -83,7 +84,7 @@ static SCHEME_TAIL: LazyLock<Regex> = LazyLock::new(|| {
 /// its name can start.
 static SCHEME_BOUNDARY: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r"(?i)Closing Unit\s+Balance|Nominee\s*\d\s*:|Balance\s*\(INR\)|Mutual Fund\b|KYC\s*:\s*\w+\s*PAN\s*:\s*\w+",
+        r"(?i)Closing Unit\s+Balance|Nominee\s*\d\s*:|Balance\s*\(INR\)|Mutual Fund\b(\s*-)?|KYC\s*:\s*\w+\s*PAN\s*:\s*\w+",
     )
     .expect("hard-coded regex is valid")
 });
@@ -236,9 +237,12 @@ pub fn parse_cams_kfin_cas(text: &str) -> (Vec<String>, Vec<Vec<String>>) {
         let folio: String = caps[1].chars().filter(|c| !c.is_whitespace()).collect();
         events.push((m.start(), Event::Folio(folio)));
     }
+    // "Mutual Fund -" inside a scheme's name ("(formerly Example
+    // Mutual Fund - Flexible Income Plan)") is not the fund house's heading.
     let boundaries: Vec<usize> = SCHEME_BOUNDARY
-        .find_iter(&stream)
-        .map(|m| m.end())
+        .captures_iter(&stream)
+        .filter(|caps| caps.get(1).is_none())
+        .map(|caps| caps.get(0).expect("match").end())
         .collect();
     let mut previous_tail = 0usize;
     for caps in SCHEME_TAIL.captures_iter(&stream) {
@@ -259,7 +263,7 @@ pub fn parse_cams_kfin_cas(text: &str) -> (Vec<String>, Vec<Vec<String>>) {
         };
         events.push((
             start,
-            Event::Scheme(clean_scheme(name), caps[1].to_uppercase()),
+            Event::Scheme(clean_scheme(name), caps[1].replace(' ', "").to_uppercase()),
         ));
     }
     // Each transaction starts with its date and ends before the next date,
@@ -570,6 +574,35 @@ Closing Unit Balance: 0.000
         assert_eq!(rows[4]["Amount"], "50");
         assert_eq!(rows[5]["Units"], "4.545");
         assert_eq!(rows[6]["Units"], "45.454");
+    }
+
+    #[test]
+    fn reads_headings_drawn_in_pieces() {
+        // How a statement re-saved by macOS Preview can read, plus a scheme
+        // whose name holds "Mutual Fund -".
+        let text = "Example Mutual Fund
+Folio No: 1234567 PAN: XXXXX0000X KYC: OK PAN: OK
+X 01 GZ - Example Tax Saver Fund - Growth - Direct Plan ( Non - Demat ) - ISIN : INF 000 X 01 CC 3 ( Advisor : Registrar : CAMS
+DIRECT )
+Opening Unit Balance: 0.000
+11-Jul-2017 Purchase 3,500.00 121.275 28.86 121.275
+Closing Unit Balance: 121.275
+Folio No: 7654321 PAN: XXXXX0000X KYC: OK PAN: OK
+P0001-Example Short Term Fund - Direct Plan - Growth (formerly Example Mutual Fund - Flexible Income Plan) Registrar : CAMS
+(Non-Demat) - ISIN: INF000X01DD4(Advisor: DIRECT)
+Opening Unit Balance: 0.000
+12-Jul-2017 Purchase 1,000.00 10.000 100.00 10.000
+Closing Unit Balance: 10.000
+";
+        let rows = by_header(&parse_cams_kfin_cas(text).1);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0]["ISIN"], "INF000X01CC3");
+        assert_eq!(rows[0]["Units"], "121.275");
+        assert_eq!(rows[1]["ISIN"], "INF000X01DD4");
+        assert_eq!(
+            rows[1]["Scheme Name"],
+            "Example Short Term Fund - Direct Plan - Growth (formerly Example Mutual Fund - Flexible Income Plan)"
+        );
     }
 
     #[test]
