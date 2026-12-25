@@ -2393,6 +2393,7 @@ export interface MarkOwnTransferPayload {
   toAccountId: string | null;
   assetId: string;
   assetLabel: string;
+  isin?: string | null;
   quantity: string;
   /** YYYY-MM-DD */
   date: string;

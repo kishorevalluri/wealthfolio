@@ -263,10 +263,14 @@ function SaleActions({
   onAction,
 }: {
   row: SaleRow;
-  flags: SaleFlag[];
+  /** Undefined while Health is loading: no "Add this sale" until its flags are known. */
+  flags: SaleFlag[] | undefined;
   onAction: OnSaleAction;
 }) {
-  const { action, keepApp } = saleAdvice(row, flags);
+  const advice = saleAdvice(row, flags ?? []);
+  const keepApp = advice.keepApp;
+  const action: SaleAction =
+    !flags && advice.action.kind === "add-sale" ? { kind: "none" } : advice.action;
   if (action.kind === "none" && !keepApp) return null;
   return (
     <div className="flex flex-wrap items-center gap-2 pt-1" data-testid="ais-sale-actions">
@@ -307,7 +311,7 @@ function SaleDetail({
   onAction,
 }: {
   row: SaleRow;
-  flags: SaleFlag[];
+  flags: SaleFlag[] | undefined;
   onAction: OnSaleAction;
 }) {
   return (
@@ -377,7 +381,7 @@ function SalesTable({
   onAction,
 }: {
   scrips: ScripTotals[];
-  flags: SaleFlag[];
+  flags: SaleFlag[] | undefined;
   onAction: OnSaleAction;
 }) {
   const [open, setOpen] = useState<Record<string, boolean>>({});
@@ -486,7 +490,7 @@ export function AisReconciliationCard({ summary }: { summary: IndianTaxYearSumma
   // Each sale action opens a form; nothing changes until the user saves it.
   const { data: health } = useHealthStatus();
   const issues = useMemo(() => health?.issues ?? [], [health]);
-  const flags = useMemo(() => saleFlagsFromIssues(issues), [issues]);
+  const flags = useMemo(() => (health ? saleFlagsFromIssues(issues) : undefined), [health, issues]);
   const [pending, setPending] = useState<{ row: SaleRow; action: SaleAction } | null>(null);
   const pendingFlag = pending?.action.kind === "flag" ? pending.action.flag : null;
   const flagIssue: HealthIssue | null = pendingFlag

@@ -4,6 +4,7 @@ import {
   addSaleActivities,
   addSaleFormError,
   aisValuesUpdate,
+  possiblySameSales,
   saleFlagsFromIssues,
 } from "./ais-sale-actions";
 
@@ -76,7 +77,7 @@ describe("AIS sale actions", () => {
         code: "possible_own_transfer",
         fixAction: {
           id: "mark_own_transfer",
-          payload: { kind: "sale", assetId: "C", saleDate: "2025-11-03" },
+          payload: { kind: "sale", assetId: "C", isin: "INE000T01015", saleDate: "2025-11-03" },
         },
       },
     ] as unknown as HealthIssue[];
@@ -88,7 +89,28 @@ describe("AIS sale actions", () => {
         isin: "INE000S01017",
         saleDate: "2025-10-08",
       },
-      { kind: "transfer", issueId: "i3", assetId: "C", saleDate: "2025-11-03" },
+      {
+        kind: "transfer",
+        issueId: "i3",
+        assetId: "C",
+        isin: "INE000T01015",
+        saleDate: "2025-11-03",
+      },
     ]);
+  });
+
+  it("finds sells already in the app that may be the AIS sale", () => {
+    const sells = [
+      { id: "s1", assetId: "SEC:SMPL:XNSE", assetName: "Sample Pumps Ltd", assetSymbol: "SMPL" },
+      { id: "s2", assetId: "SEC:OTHR:XNSE", assetName: "Other Gears Ltd", assetSymbol: "OTHR" },
+    ] as unknown as ActivityDetails[];
+    expect(
+      possiblySameSales(sells, { name: "SAMPLE PUMPS LIMITED", assetId: undefined }).map(
+        (a) => a.id,
+      ),
+    ).toEqual(["s1"]);
+    expect(
+      possiblySameSales(sells, { name: "anything", assetId: "SEC:OTHR:XNSE" }).map((a) => a.id),
+    ).toEqual(["s2"]);
   });
 });

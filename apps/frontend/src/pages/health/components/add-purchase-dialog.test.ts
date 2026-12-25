@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { purchaseActivities, purchaseFormError } from "./add-purchase-dialog";
+import { purchaseActivities, purchaseFormError, purchaseFormWarning } from "./add-purchase-dialog";
 
 const payload = { accountId: "broker-a", assetId: "SHARE-X" };
 const values = {
@@ -42,5 +42,15 @@ describe("add the purchase", () => {
     expect(purchaseFormError({ ...values, price: "" }, "2025-03-12")).not.toBeNull();
     expect(purchaseFormError({ ...values, quantity: "0" }, "2025-03-12")).not.toBeNull();
     expect(purchaseFormError({ ...values, date: "2025-03-13" }, "2025-03-12")).not.toBeNull();
+  });
+
+  it("warns that a purchase on the sale day counts as intraday", () => {
+    expect(purchaseFormWarning(values, "2025-03-12")).toBeNull();
+    expect(purchaseFormWarning({ ...values, date: "2025-03-12" }, "2025-03-12")).toMatch(
+      /intraday/,
+    );
+    expect(
+      purchaseFormWarning({ ...values, source: "outside", date: "2025-03-12" }, "2025-03-12"),
+    ).toMatch(/allotment/);
   });
 });

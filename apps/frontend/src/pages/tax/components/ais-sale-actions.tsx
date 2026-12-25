@@ -40,8 +40,9 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@wealthfolio/ui/components/ui/select";
+import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import type { SaleAction, SaleFigures, SaleFlag } from "../ais/ais-reconcile";
+import { nameScore, type SaleAction, type SaleFigures, type SaleFlag } from "../ais/ais-reconcile";
 
 /** The Health flags the AIS check can point a sale row to. */
 export function saleFlagsFromIssues(issues: HealthIssue[]): SaleFlag[] {
@@ -64,6 +65,7 @@ export function saleFlagsFromIssues(issues: HealthIssue[]): SaleFlag[] {
           kind: "transfer",
           issueId: issue.id,
           assetId: p.assetId,
+          isin: p.isin ?? undefined,
           saleDate: p.saleDate,
         });
     }
@@ -148,8 +150,9 @@ export function UseAisValuesDialog({
           <DialogTitle>Use AIS values: {name}</DialogTitle>
           <DialogDescription>
             Changes this sale in the app to what AIS reports. Only do this if AIS is right, for
-            example when the contract note shows AIS's figures. The sale date, charges and the
-            purchases it is matched to stay as they are.
+            example when the contract note shows AIS's figures. The sale date and charges stay as
+            they are; the cash from the sale moves by the change in sale value, and the matched
+            purchases are worked out again.
           </DialogDescription>
         </DialogHeader>
         {action && (
@@ -253,6 +256,28 @@ export function addSaleActivities(
   ];
 }
 
+const shiftDays = (day: string, days: number) => {
+  const d = new Date(`${day}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
+};
+
+/**
+ * Sells already in the app that may be the sale AIS lists: same share (by id,
+ * or by a close name when the app's share isn't known), from a week before
+ * the AIS date to the day after.
+ */
+export function possiblySameSales(
+  activities: ActivityDetails[],
+  action: Pick<Action<"add-sale">, "assetId" | "name">,
+): ActivityDetails[] {
+  return activities.filter((a) =>
+    action.assetId
+      ? a.assetId === action.assetId
+      : nameScore(action.name, a.assetName || a.assetSymbol || "") >= 0.6,
+  );
+}
+
 /** The asset a picked search result resolves to, as the activity form does it. */
 export function assetFromSearch(
   symbol: string,
@@ -308,6 +333,26 @@ export function AddAisSaleDialog({
   }
 
   const asset: AssetResolutionInput | null = action?.assetId ? { id: action.assetId } : picked;
+  // A sale the app already has (left out of the gains, so not on the AIS
+  // card) must not be added twice: show any sell of the share near the date.
+  const { data: nearby = [] } = useQuery({
+    queryKey: ["ais-add-sale-nearby", action],
+    enabled: !!action,
+    queryFn: async () => {
+      if (!action) return [];
+      const found = await searchActivities(
+        0,
+        250,
+        {
+          activityTypes: [ActivityType.SELL],
+          dateFrom: shiftDays(action.date, -7),
+          dateTo: shiftDays(action.date, 1),
+        },
+        "",
+      );
+      return possiblySameSales(found.data, action);
+    },
+  });
   const error = action ? addSaleFormError(values, asset) : null;
   const set = (patch: Partial<AddSaleFormValues>) => setValues((v) => ({ ...v, ...patch }));
   const account = accounts.find((a) => a.id === values.accountId);
@@ -413,6 +458,21 @@ export function AddAisSaleDialog({
               />
             </div>
           </div>
+          {nearby.length > 0 && (
+            <div className="text-warning space-y-1 text-sm" data-testid="ais-sale-nearby">
+              <p>
+                The app already has {nearby.length === 1 ? "a sale" : `${nearby.length} sales`} of
+                this share near this date. If it is the same sale, don't add it again: fix the
+                existing sale (or add its purchase) instead.
+              </p>
+              {nearby.map((a) => (
+                <p key={a.id} className="text-muted-foreground text-xs">
+                  {new Date(a.date).toISOString().slice(0, 10)}: {a.quantity} shares in{" "}
+                  {a.accountName}
+                </p>
+              ))}
+            </div>
+          )}
           <p className="text-muted-foreground text-xs">
             AIS usually gives the settlement date, one working day after the trade. Use the trade
             date from the contract note if you have it.
@@ -425,11 +485,11 @@ export function AddAisSaleDialog({
           </Button>
           <Button
             onClick={save}
-            disabled={!!error || saveActivitiesMutation.isPending}
+            disabled={!!error || !account || saveActivitiesMutation.isPending}
             data-testid="add-ais-sale-save"
           >
             {saveActivitiesMutation.isPending && <Spinner className="mr-2" />}
-            Add the sale
+            {nearby.length > 0 ? "Add it anyway" : "Add the sale"}
           </Button>
         </DialogFooter>
       </DialogContent>

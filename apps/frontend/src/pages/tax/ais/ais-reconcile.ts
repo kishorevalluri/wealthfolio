@@ -368,7 +368,11 @@ function saleHints(row: SaleRow): string[] {
       !sameQuantity(ais.quantity, app.quantity, ais.entries.length)
     ) {
       hints.push(
-        `Quantities differ: AIS ${units(ais.quantity)}, app ${units(app.quantity)}. Check for a split, bonus or partial import.`,
+        `Quantities differ: AIS ${units(ais.quantity)}, app ${units(app.quantity)}. Check for a split, bonus or partial import.${
+          row.aisDate && row.aisDate !== row.date
+            ? " AIS dates it a day later, so it may also be another sale the app doesn't have: check the contract notes."
+            : ""
+        }`,
       );
     } else if (!sameAmount(ais.consideration, app.consideration)) {
       const qty = app.quantity || 1;
@@ -554,16 +558,36 @@ export interface SaleAdvice {
 
 const roundPrice = (n: number) => Math.round(n * 10_000) / 10_000;
 
-/** One AIS entry for the whole sale, plus the same sale again lot by lot. */
-export function listedWholeAndPerLot(entries: AisSale[]): boolean {
-  if (entries.length < 3) return false;
-  return entries.some((whole, i) => {
-    const rest = entries.filter((_, j) => j !== i);
-    if (whole.quantity === undefined || rest.some((e) => e.quantity === undefined)) return false;
-    const qty = rest.reduce((s, e) => s + (e.quantity ?? 0), 0);
-    const value = rest.reduce((s, e) => s + e.consideration, 0);
-    return Math.abs(qty - whole.quantity) < 0.01 && sameAmount(value, whole.consideration);
-  });
+/**
+ * One AIS entry for the whole sale, plus the same sale again lot by lot: the
+ * largest entry equals all the others put together, and the app sold exactly
+ * that largest entry's quantity. Without the app agreeing, lots of 100, 40
+ * and 60 units could just as well be a 200-unit redemption.
+ */
+export function listedWholeAndPerLot(entries: AisSale[], appQuantity: number): boolean {
+  if (entries.length < 3 || entries.some((e) => e.quantity === undefined)) return false;
+  const sorted = [...entries].sort((a, b) => (b.quantity ?? 0) - (a.quantity ?? 0));
+  const [whole, ...rest] = sorted;
+  const wholeQty = whole.quantity ?? 0;
+  if (rest.some((e) => (e.quantity ?? 0) >= wholeQty)) return false;
+  const qty = rest.reduce((s, e) => s + (e.quantity ?? 0), 0);
+  const value = rest.reduce((s, e) => s + e.consideration, 0);
+  return (
+    Math.abs(qty - wholeQty) < 0.01 &&
+    sameAmount(value, whole.consideration) &&
+    Math.abs(appQuantity - wholeQty) < 0.01
+  );
+}
+
+/** Every AIS entry appears an even number of times: the sale reported twice. */
+function reportedInIdenticalPairs(entries: AisSale[]): boolean {
+  if (entries.length < 2 || entries.length % 2 !== 0) return false;
+  const counts = new Map<string, number>();
+  for (const e of entries) {
+    const key = `${e.quantity ?? ""}|${Math.round(e.consideration)}`;
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  return [...counts.values()].every((n) => n % 2 === 0);
 }
 
 function matchingFlag(row: SaleRow, flags: SaleFlag[]): SaleFlag | undefined {
@@ -588,7 +612,7 @@ export function saleAdvice(row: SaleRow, flags: SaleFlag[] = []): SaleAdvice {
   const { ais, app } = row;
   if (!ais || row.status === "match" || row.status === "app-only") return { action: none };
 
-  if (listedWholeAndPerLot(ais.entries)) {
+  if (app && listedWholeAndPerLot(ais.entries, app.quantity)) {
     return {
       action: none,
       keepApp:
@@ -600,7 +624,8 @@ export function saleAdvice(row: SaleRow, flags: SaleFlag[] = []): SaleAdvice {
     ais.quantity !== undefined &&
     app.quantity > 0 &&
     Math.abs(ais.quantity - 2 * app.quantity) < 0.01 &&
-    sameAmount(ais.consideration, 2 * app.consideration)
+    sameAmount(ais.consideration, 2 * app.consideration) &&
+    reportedInIdenticalPairs(ais.entries)
   ) {
     return {
       action: none,
@@ -653,6 +678,14 @@ export function saleAdvice(row: SaleRow, flags: SaleFlag[] = []): SaleAdvice {
   ) {
     return { action: none };
   }
+  const sameQty = sameQuantity(ais.quantity, app.quantity, ais.entries.length);
+  // A different quantity on the next day may be another sale AIS has and
+  // the app doesn't: changing this sale to it would be wrong.
+  if (!sameQty && row.aisDate && row.aisDate !== row.date) {
+    return { action: none };
+  }
+  // Within AIS's rounding, the app's exact quantity stays; only the price moves.
+  const afterQuantity = sameQty ? app.quantity : ais.quantity;
   return {
     action: {
       kind: "use-ais",
@@ -663,8 +696,8 @@ export function saleAdvice(row: SaleRow, flags: SaleFlag[] = []): SaleAdvice {
         unitPrice: roundPrice(app.consideration / app.quantity),
       },
       after: {
-        quantity: ais.quantity,
-        unitPrice: roundPrice(ais.consideration / ais.quantity),
+        quantity: afterQuantity,
+        unitPrice: roundPrice(ais.consideration / afterQuantity),
       },
     },
   };

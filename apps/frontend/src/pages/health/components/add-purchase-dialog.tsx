@@ -60,6 +60,18 @@ export function purchaseFormError(values: PurchaseFormValues, saleDate: string):
 }
 
 /**
+ * A note when the purchase is dated on the sale day: the tax page counts a
+ * share bought and sold on one day as an intraday trade (speculative
+ * business income), not a capital gain.
+ */
+export function purchaseFormWarning(values: PurchaseFormValues, saleDate: string): string | null {
+  if (values.date !== saleDate) return null;
+  return values.source === "outside"
+    ? "Shares allotted and sold on the same day are a short-term capital gain, but the tax page counts any shares that arrive and are sold on one day as an intraday trade. If the allotment was on an earlier day, use that date."
+    : "A purchase on the sale day makes this an intraday trade, which is taxed as business income, not as a capital gain. Use the real purchase date if it was earlier.";
+}
+
+/**
  * The rows that record the missing shares. Bought on the market: a purchase,
  * plus the money that paid for it, so the account's cash doesn't go below
  * zero. From outside (ESOP allotment, gift, inheritance): the shares arrive
@@ -142,6 +154,7 @@ export function AddPurchaseDialog({
 
   const set = (patch: Partial<PurchaseFormValues>) => setValues((v) => ({ ...v, ...patch }));
   const error = payload ? purchaseFormError(values, payload.saleDate) : null;
+  const warning = payload && !error ? purchaseFormWarning(values, payload.saleDate) : null;
   const account = accounts.find((a) => a.id === payload?.accountId);
 
   const save = () => {
@@ -243,6 +256,11 @@ export function AddPurchaseDialog({
               " The money that paid for it is added as money in, so the account's cash stays right."}
           </p>
           {error && <p className="text-destructive text-xs">{error}</p>}
+          {warning && (
+            <p className="text-warning text-xs" data-testid="add-purchase-warning">
+              {warning}
+            </p>
+          )}
         </div>
         <DialogFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)}>
@@ -250,7 +268,7 @@ export function AddPurchaseDialog({
           </Button>
           <Button
             onClick={save}
-            disabled={!!error || saveActivitiesMutation.isPending}
+            disabled={!!error || !account || saveActivitiesMutation.isPending}
             data-testid="save-purchase"
           >
             {saveActivitiesMutation.isPending && <Spinner className="me-2 h-4 w-4" />}

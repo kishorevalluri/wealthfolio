@@ -324,6 +324,9 @@ impl HealthService {
 
         // Filter out dismissed issues (unless data has changed)
         let filtered_issues = self.filter_dismissed_issues(all_issues).await?;
+        // After dismissals: "Not a transfer" on a possible move brings back
+        // the sale's missing-purchase flag.
+        let filtered_issues = own_transfers::hide_missing_purchases_behind_moves(filtered_issues);
 
         // Build status
         let status = HealthStatus::from_issues(filtered_issues);
@@ -818,10 +821,13 @@ impl HealthService {
                 effective_timezone,
             );
 
-            // A sale with its own flag (a possible move or a missing purchase)
-            // is not listed again in the general "sells more than was held".
+            // A sale with its own missing-purchase flag is not listed again in
+            // the general "sells more than was held". Every oversold sale has
+            // one; it is shown once the sale's possible-move flag, if any, is
+            // gone (see hide_missing_purchases_behind_moves).
             let flagged: HashSet<String> = own_transfer_issues
                 .iter()
+                .filter(|issue| issue.code.as_deref() == Some(own_transfers::MISSING_PURCHASE_CODE))
                 .filter_map(|issue| issue.fix_action.as_ref())
                 .filter_map(|action| action.payload.get("activityId"))
                 .filter_map(|id| id.as_str().map(str::to_owned))
@@ -1127,11 +1133,12 @@ fn gather_possible_transfer_issues(
                 TransferAsset {
                     id: a.id.clone(),
                     label,
+                    isin: isin_by_asset.get(a.id.as_str()).cloned(),
                 },
             )
         })
         .collect();
-    let missing = own_transfers::missing_purchase_sales(&sales, &sale_suggestions);
+    let missing = own_transfers::missing_purchase_sales(&sales);
     let isin_lookup = |asset_id: &str| isin_by_asset.get(asset_id).cloned();
     let mut issues = own_transfers::build_missing_purchase_issues(
         &missing,

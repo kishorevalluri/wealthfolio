@@ -14,7 +14,7 @@
 //!   holds on the statement date.
 
 use std::collections::hash_map::DefaultHasher;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 
 use chrono::NaiveDate;
@@ -147,6 +147,8 @@ pub struct TransferAccount {
 pub struct TransferAsset {
     pub id: String,
     pub label: String,
+    /// So the Tax page can match the flag to an AIS sale.
+    pub isin: Option<String>,
 }
 
 /// A sale (or transfer out) that disposed of more units than its account
@@ -445,8 +447,8 @@ pub fn build_possible_transfer_issues(
     suggestions
         .iter()
         .map(|s| {
-            let asset_label = assets
-                .get(&s.asset_id)
+            let asset = assets.get(&s.asset_id);
+            let asset_label = asset
                 .map(|a| a.label.clone())
                 .unwrap_or_else(|| s.asset_id.clone());
             let from = name(&s.from_account_id);
@@ -495,6 +497,7 @@ pub fn build_possible_transfer_issues(
                 "toAccountId": s.to_account_id,
                 "assetId": s.asset_id,
                 "assetLabel": asset_label,
+                "isin": asset.and_then(|a| a.isin.clone()),
                 "quantity": quantity,
                 "date": date,
                 "activityId": s.activity_id,
@@ -586,21 +589,41 @@ fn describe(
     }
 }
 
-/// Sales that sold more than their account held when no other account could
-/// have supplied the shares: the purchase (or the ESOP allotment, gift or
-/// inheritance the shares came from) is missing. Sales already flagged as a
-/// possible move are left out.
-pub fn missing_purchase_sales<'a>(
-    sales: &'a [OversoldSale],
-    moves: &[PossibleTransfer],
-) -> Vec<&'a OversoldSale> {
+/// Sales that sold more than their account held: the purchase (or the ESOP
+/// allotment, gift or inheritance the shares came from) is missing. Sales
+/// with a possible-move flag are included too: their flag is shown only once
+/// the move flag is gone ("Not a transfer"), see
+/// [`hide_missing_purchases_behind_moves`].
+pub fn missing_purchase_sales(sales: &[OversoldSale]) -> Vec<&OversoldSale> {
     sales
         .iter()
         .filter(|sale| sale.is_sale && sale.shortfall > tolerance())
-        .filter(|sale| {
-            !moves
-                .iter()
-                .any(|m| m.activity_id.as_deref() == Some(sale.activity_id.as_str()))
+        .collect()
+}
+
+fn payload_activity_id(issue: &HealthIssue) -> Option<&str> {
+    issue
+        .fix_action
+        .as_ref()
+        .and_then(|action| action.payload.get("activityId"))
+        .and_then(|id| id.as_str())
+}
+
+/// Drops a sale's missing-purchase flag while its possible-move flag is still
+/// shown, so the user first decides whether the shares were moved. Run after
+/// dismissed issues are filtered out: dismissing the move ("Not a transfer")
+/// brings the missing-purchase flag back.
+pub fn hide_missing_purchases_behind_moves(issues: Vec<HealthIssue>) -> Vec<HealthIssue> {
+    let moved: HashSet<String> = issues
+        .iter()
+        .filter(|issue| issue.code.as_deref() == Some(POSSIBLE_OWN_TRANSFER_CODE))
+        .filter_map(|issue| payload_activity_id(issue).map(str::to_owned))
+        .collect();
+    issues
+        .into_iter()
+        .filter(|issue| {
+            issue.code.as_deref() != Some(MISSING_PURCHASE_CODE)
+                || payload_activity_id(issue).is_none_or(|id| !moved.contains(id))
         })
         .collect()
 }
@@ -659,10 +682,11 @@ pub fn build_missing_purchase_issues(
                     display_date(sale.date)
                 ))
                 .message(format!(
-                    "{account} sold {sold} {asset} on {} but {held_text}, and none of your other \
-                     accounts held them. Add the purchase (or the ESOP allotment, gift or \
-                     inheritance the shares came from) so the sale has a cost and purchase date \
-                     for tax.",
+                    "{account} sold {sold} {asset} on {} but {held_text}. Add the purchase (or \
+                     the ESOP allotment, gift or inheritance the shares came from) so the sale \
+                     has a cost and purchase date for tax. If the shares came from another demat \
+                     account of yours, such as an old or closed one, record a transfer from it \
+                     instead.",
                     display_date(sale.date)
                 ))
                 .affected_count(0)
@@ -889,9 +913,10 @@ mod tests {
         // broker-a can supply anyone but itself: make broker-c's sale
         // unsupplied by asking only about broker-b's.
         let moves = suggest_from_oversold_sales(&sales[..1], &accounts(), &mut held);
-        let missing = missing_purchase_sales(&sales, &moves);
-        assert_eq!(missing.len(), 1);
-        assert_eq!(missing[0].activity_id, "sell-c");
+        assert_eq!(moves.len(), 1);
+        // Every oversold sale gets a missing-purchase flag, the moved one too.
+        let missing = missing_purchase_sales(&sales);
+        assert_eq!(missing.len(), 2);
 
         let mut assets = HashMap::new();
         assets.insert(
@@ -899,12 +924,27 @@ mod tests {
             TransferAsset {
                 id: "SHARE-X".to_string(),
                 label: "EXAMPLE".to_string(),
+                isin: None,
             },
         );
         let isin = |_: &str| Some("INE000A01020".to_string());
-        let issues = build_missing_purchase_issues(&missing, &accounts(), &assets, &isin);
-        assert_eq!(issues.len(), 1);
-        let issue = &issues[0];
+        let missing_issues = build_missing_purchase_issues(&missing, &accounts(), &assets, &isin);
+        let move_issues = build_possible_transfer_issues(&moves, &accounts(), &assets);
+        let mut all = missing_issues.clone();
+        all.extend(move_issues.clone());
+        // While the move flag shows, the moved sale's missing-purchase flag
+        // waits behind it.
+        let shown = hide_missing_purchases_behind_moves(all);
+        let shown_missing: Vec<&HealthIssue> = shown
+            .iter()
+            .filter(|i| i.code.as_deref() == Some(MISSING_PURCHASE_CODE))
+            .collect();
+        assert_eq!(shown_missing.len(), 1);
+        // "Not a transfer" dismisses the move flag: the sale's flag returns.
+        let after_dismiss = hide_missing_purchases_behind_moves(missing_issues.clone());
+        assert_eq!(after_dismiss.len(), 2);
+
+        let issue = shown_missing[0];
         assert_eq!(issue.code.as_deref(), Some(MISSING_PURCHASE_CODE));
         assert_eq!(
             issue.title,
@@ -972,6 +1012,7 @@ mod tests {
             TransferAsset {
                 id: "SHARE-X".to_string(),
                 label: "EXAMPLE".to_string(),
+                isin: None,
             },
         );
         let issues = build_possible_transfer_issues(&found, &accounts(), &assets);

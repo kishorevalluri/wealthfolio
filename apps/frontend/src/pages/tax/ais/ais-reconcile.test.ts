@@ -527,7 +527,9 @@ describe("AIS sale actions", () => {
       aisSale({ quantity: 8, consideration: 1690.4 }),
       aisSale({ quantity: 5, consideration: 1056.5 }),
     ];
-    expect(listedWholeAndPerLot(entries)).toBe(true);
+    expect(listedWholeAndPerLot(entries, 13)).toBe(true);
+    // Without the app selling the largest entry, it is just a multi-lot sale.
+    expect(listedWholeAndPerLot(entries, 26)).toBe(false);
     const rows = rowsOf(entries, [sampleCalc()]);
     expect(rows).toHaveLength(1);
     const advice = saleAdvice(rows[0]);
@@ -540,5 +542,44 @@ describe("AIS sale actions", () => {
     const advice = saleAdvice(row);
     expect(advice.action.kind).toBe("add-sale");
     expect(advice.keepApp).toMatch(/previous year/);
+  });
+
+  it("keeps the app's exact quantity when only the price differs", () => {
+    const [row] = rowsOf(
+      [aisSale({ date: "2025-09-17", quantity: 120.46, consideration: 25493.2 })],
+      [sampleCalc({ quantity: "120.456", proceeds: "25453.2", salePricePerUnit: "211.3" })],
+    );
+    expect(row.status).toBe("different");
+    const { action } = saleAdvice(row);
+    expect(action.kind).toBe("use-ais");
+    if (action.kind !== "use-ais") return;
+    expect(action.after.quantity).toBe(120.456);
+    expect(action.after.unitPrice).toBeCloseTo(25493.2 / 120.456, 3);
+  });
+
+  it("offers no edit when a different quantity is dated a day later", () => {
+    const [row] = rowsOf([aisSale({ quantity: 7, consideration: 1479.1 })], [sampleCalc()]);
+    expect(row.status).toBe("different");
+    expect(saleAdvice(row).action.kind).toBe("none");
+    expect(row.hints.join(" ")).toMatch(/another sale/);
+  });
+
+  it("calls AIS double only when its entries come in identical pairs", () => {
+    const twice = rowsOf(
+      [aisSale({ date: "2025-09-17" }), aisSale({ date: "2025-09-17" })],
+      [sampleCalc()],
+    )[0];
+    expect(saleAdvice(twice).keepApp).toMatch(/twice/);
+    // 13 + 13 from two different lines of 9 and 17: half the sale is missing.
+    const halfImported = rowsOf(
+      [
+        aisSale({ date: "2025-09-17", quantity: 9, consideration: 1901.7 }),
+        aisSale({ date: "2025-09-17", quantity: 17, consideration: 3592.1 }),
+      ],
+      [sampleCalc()],
+    )[0];
+    const advice = saleAdvice(halfImported);
+    expect(advice.keepApp).toBeUndefined();
+    expect(advice.action.kind).toBe("use-ais");
   });
 });
