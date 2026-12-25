@@ -1146,6 +1146,7 @@
       "statusSkipped": "Ignoradas",
       "statusValid": "Válidas",
       "skipReason": "Ignorada",
+      "split_already_held": "Já é uma única ação na sua carteira. Se o desdobramento estiver faltando, adicione-o em “Eventos corporativos da NSE”.",
       "willBeImportedTitle_one": "{{count}} de {{all}} atividade será importada",
       "willBeImportedTitle_other": "{{count}} de {{all}} atividades serão importadas",
       "willBeImportedTitle_many": "{{count}} de {{all}} atividades serão importadas",

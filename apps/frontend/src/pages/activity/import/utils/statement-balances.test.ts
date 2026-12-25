@@ -215,6 +215,21 @@ describe("findBalanceMismatches", () => {
     { isin: "INE000000BB2", name: "XYZ", account: "", quantity: 10, date: "2026-08-31" },
   ];
 
+  it("counts a share's ISINs from before and after a split together", () => {
+    const result = findBalanceMismatches({
+      balances: [
+        { isin: "INE000X01020", name: "ACME", account: "", quantity: 10, date: "2026-08-31" },
+      ],
+      holdings: [],
+      laterActivities: [],
+      drafts: [
+        draft({ isin: "INE000X01012", quantity: "2" }),
+        draft({ isin: "INE000X01020", quantity: "8" }),
+      ],
+    });
+    expect(result).toEqual([]);
+  });
+
   it("counts holdings, later trades and the rows this import adds", () => {
     const result = findBalanceMismatches({
       balances,

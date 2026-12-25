@@ -548,7 +548,8 @@ function ImportWizardContent() {
           dispatch({ type: "SET_ASSET_PREVIEW_ITEMS", payload: [] });
           dispatch({ type: "CLEAR_PENDING_IMPORT_ASSETS" });
           dispatch(nextStep());
-          void previewAssets(drafts, { revision: state.draftRevision + 1 });
+          // One snapshot may list both ISINs of a share: keep them apart, not summed.
+          void previewAssets(drafts, { revision: state.draftRevision + 1, alignIsins: false });
           return;
         }
 

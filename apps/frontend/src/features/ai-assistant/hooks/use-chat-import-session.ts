@@ -25,9 +25,11 @@ import type {
 import type { DraftActivity, DraftActivityStatus } from "@/pages/activity/import/context";
 import {
   applyAssetResolution,
-  buildImportAssetCandidateFromDraft,
+  buildImportAssetCandidates,
   buildNewAssetFromDraft,
 } from "@/pages/activity/import/utils/asset-review-utils";
+import { accountIsins, existingAssetIsins } from "@/pages/activity/import/utils/existing-asset-isins";
+import { skipRecordedSplits } from "@/pages/activity/import/utils/isin-serials";
 import { createDraftActivities, validateDraft } from "@/pages/activity/import/utils/draft-utils";
 import { computeFieldMappings } from "@/pages/activity/import/hooks/use-import-mapping";
 import {
@@ -727,15 +729,20 @@ export function useChatImportSession({
         const hasAccounts = drafts.every(
           (draft) => draft.status === "skipped" || !!draft.accountId,
         );
+        const existingIsins = await existingAssetIsins();
+        if (cancelled) return;
+        const checked = skipRecordedSplits(
+          drafts,
+          existingIsins,
+          "Split already held",
+          await accountIsins(drafts),
+        );
         const activitiesToValidate = hasAccounts
-          ? buildActivitiesToValidate(drafts, parseConfig.defaultCurrency ?? "USD")
+          ? buildActivitiesToValidate(checked, parseConfig.defaultCurrency ?? "USD")
           : [];
         const candidates = hasAccounts
           ? importProfile.assetResolutionEnabled
-            ? drafts
-                .map(buildImportAssetCandidateFromDraft)
-                .filter((c): c is NonNullable<typeof c> => c !== null)
-                .filter((c, i, arr) => arr.findIndex((x) => x.key === c.key) === i)
+            ? buildImportAssetCandidates(checked, existingIsins)
             : []
           : [];
 
@@ -761,7 +768,7 @@ export function useChatImportSession({
         }
         if (cancelled) return;
 
-        let nextDrafts = drafts;
+        let nextDrafts = checked;
         if (validated.length > 0) {
           nextDrafts = applyBackendValidation(nextDrafts, validated, accountTypeById);
         }
