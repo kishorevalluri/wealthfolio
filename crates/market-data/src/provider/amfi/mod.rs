@@ -68,6 +68,22 @@ const BLOCKED_PAUSE: Duration = Duration::from_secs(90);
 /// Times a request refused with HTTP 429 is tried again, each after
 /// [`BLOCKED_PAUSE`], before the call fails as rate limited.
 const BLOCKED_RETRIES: usize = 2;
+/// What [`AmfiProvider::send`] does when AMFI refuses a request with HTTP 429.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum OnRefusal {
+    /// Wait out the pause and try again: history and report downloads, which
+    /// a quote sync runs in the background.
+    PauseAndRetry,
+    /// Fail as rate limited at once: lookups a person may be waiting on.
+    FailFast,
+}
+
+fn rate_limited() -> MarketDataError {
+    MarketDataError::RateLimited {
+        provider: PROVIDER_ID.to_string(),
+    }
+}
+
 /// Maximum report days per ISIN lookup, at about 1 MB a day. Quote sync
 /// requests a new fund's history from 45 days before its first activity;
 /// nine lookups reach about two months into the range.
@@ -334,13 +350,24 @@ impl AmfiProvider {
     }
 
     /// Send a request, spaced out by the rate limiter. A request refused with
-    /// HTTP 429 pauses every request and is tried again up to
-    /// [`BLOCKED_RETRIES`] times.
-    async fn send(&self, request: RequestBuilder) -> Result<(StatusCode, String), MarketDataError> {
+    /// HTTP 429 pauses every request; with [`OnRefusal::PauseAndRetry`] it is
+    /// tried again up to [`BLOCKED_RETRIES`] times, otherwise it fails as rate
+    /// limited at once, and also without being sent while a pause is in force.
+    async fn send(
+        &self,
+        request: RequestBuilder,
+        on_refusal: OnRefusal,
+    ) -> Result<(StatusCode, String), MarketDataError> {
         let provider_id: ProviderId = Cow::Borrowed(PROVIDER_ID);
         let mut retries = 0;
         loop {
-            self.wait_while_blocked().await;
+            if on_refusal == OnRefusal::FailFast {
+                if self.is_blocked() {
+                    return Err(rate_limited());
+                }
+            } else {
+                self.wait_while_blocked().await;
+            }
             self.request_limiter.acquire(&provider_id).await;
             let attempt = request
                 .try_clone()
@@ -352,10 +379,8 @@ impl AmfiProvider {
                 return Ok((status, body));
             }
             self.block();
-            if retries == BLOCKED_RETRIES {
-                return Err(MarketDataError::RateLimited {
-                    provider: PROVIDER_ID.to_string(),
-                });
+            if on_refusal == OnRefusal::FailFast || retries == BLOCKED_RETRIES {
+                return Err(rate_limited());
             }
             retries += 1;
             debug!("AMFI: HTTP 429, trying again after a pause ({retries}/{BLOCKED_RETRIES})");
@@ -366,6 +391,11 @@ impl AmfiProvider {
         self.blocked_until
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    fn is_blocked(&self) -> bool {
+        self.lock_blocked()
+            .is_some_and(|until| until > Instant::now())
     }
 
     /// Pause every request for [`Self::blocked_pause`] from now.
@@ -400,7 +430,12 @@ impl AmfiProvider {
 
         debug!("AMFI: downloading NAVAll.txt");
         let (status, body) = self
-            .send(self.client.get(self.urls.nav_all.as_ref()))
+            // Behind every search and latest price: a refusal fails at once
+            // rather than holding every lookup for minutes.
+            .send(
+                self.client.get(self.urls.nav_all.as_ref()),
+                OnRefusal::FailFast,
+            )
             .await?;
         if !status.is_success() {
             return Err(provider_error(format!("NAVAll.txt returned HTTP {status}")));
@@ -463,7 +498,7 @@ impl AmfiProvider {
                 .client
                 .get(self.urls.report.as_ref())
                 .query(&[("frmdt", day.as_str()), ("todt", day.as_str())]);
-            let (status, body) = self.send(request).await?;
+            let (status, body) = self.send(request, OnRefusal::PauseAndRetry).await?;
             reports.add(date, report_text(status, &body)?.unwrap_or_default());
         }
         reports
@@ -488,7 +523,7 @@ impl AmfiProvider {
             ("to_date", to_date.as_str()),
             ("sd_id", code),
         ]);
-        let (status, body) = self.send(request).await?;
+        let (status, body) = self.send(request, OnRefusal::PauseAndRetry).await?;
         parse_history(status, &body)
     }
 }
@@ -721,8 +756,11 @@ impl MarketDataProvider for AmfiProvider {
     }
 
     fn rate_limit(&self) -> RateLimit {
+        // Latest prices come from the cached NAVAll.txt with no request, so
+        // the registry's limit stays loose; real requests are spaced by
+        // `request_limiter` in `send`.
         RateLimit {
-            requests_per_minute: REQUESTS_PER_MINUTE,
+            requests_per_minute: 30,
             max_concurrency: 2,
             min_delay: Duration::from_millis(500),
         }
@@ -1485,6 +1523,28 @@ Tata Mutual Fund\r
             requested(&requests, "/history", "sd_id").len(),
             BLOCKED_RETRIES + 1
         );
+    }
+
+    #[tokio::test]
+    async fn a_refused_scheme_list_fails_at_once_and_holds_no_lookup() {
+        let (mut provider, requests) =
+            local_provider(|_| (429, "Too Many Requests".to_string())).await;
+        provider.blocked_pause = Duration::from_secs(60);
+
+        let started = Instant::now();
+        let first = provider.search("INF000Z01AA4").await;
+        assert!(matches!(first, Err(MarketDataError::RateLimited { .. })));
+        // While the pause is in force, the next lookup isn't sent at all.
+        let second = provider.search("INF000Z01AA4").await;
+        assert!(matches!(second, Err(MarketDataError::RateLimited { .. })));
+        assert!(started.elapsed() < Duration::from_secs(5));
+        let sent = requests
+            .lock()
+            .expect("request log")
+            .iter()
+            .filter(|target| target.starts_with("/NAVAll.txt"))
+            .count();
+        assert_eq!(sent, 1);
     }
 
     /// A local provider that serves `NAV_ALL` and nothing else.
