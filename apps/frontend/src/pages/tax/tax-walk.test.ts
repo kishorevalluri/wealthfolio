@@ -52,6 +52,22 @@ describe("tax walk", () => {
       125_000,
     );
     expect(lines.at(-1)).toMatchObject({ sign: "→", amount: 30000, section: "Sec 108 (was 70)" });
+    // Alone, nothing takes the loss: it is carried forward.
+    expect(lines.at(-1)?.label).toContain("No other gains to set it against");
+    const lossRow = row({
+      section: "sec111a",
+      longTerm: false,
+      gains: "50000",
+      losses: "80000",
+      lossPassedOn: "30000",
+      stLossSetOff: "0",
+    });
+    const used = walkRowLines(lossRow, 2025, 125_000, [lossRow, row({ stLossSetOff: "30000" })]);
+    expect(used.at(-1)?.label).toBe(
+      "Loss left over, set off against other short-term gains, then long-term gains",
+    );
+    const part = walkRowLines(lossRow, 2025, 125_000, [lossRow, row({ stLossSetOff: "10000" })]);
+    expect(part.at(-1)?.label).toContain("the rest is carried forward (Sec 74)");
   });
 
   it("titles rows with plain words, rate and section", () => {
@@ -63,7 +79,9 @@ describe("tax walk", () => {
     );
     expect(
       walkRowTitle(row({ section: "sec112", rate: "0.2", beforeBudget2024: true }), 2024),
-    ).toBe("Long-term on other assets, 20% with indexation, sold before 23 Jul 2024, Sec 112");
+    ).toBe(
+      "Long-term on other assets, 20% on cost indexed for inflation where the index is known, sold before 23 Jul 2024, Sec 112",
+    );
   });
 
   it("matches sales to their row", () => {

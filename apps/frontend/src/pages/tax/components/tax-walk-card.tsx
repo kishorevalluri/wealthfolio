@@ -6,7 +6,7 @@ import { Icons } from "@wealthfolio/ui/components/ui/icons";
 import { AmountDisplay } from "@wealthfolio/ui";
 import { useMemo, useState } from "react";
 import { sectionRef } from "../indian-income-tax";
-import { formatDate } from "../sale-workings";
+import { formatDate, groupSales, type SaleGroup } from "../sale-workings";
 import {
   calcWalkKey,
   exemptionLimitFor,
@@ -52,17 +52,18 @@ function Line({ line }: { line: WalkLine }) {
   );
 }
 
-function SalesBehind({ sales }: { sales: IndianCapitalGainCalculation[] }) {
+function SalesBehind({ sales }: { sales: SaleGroup[] }) {
   return (
     <ul className="space-y-1 ps-6 text-xs">
-      {sales.map((calc) => (
-        <li key={`${calc.disposalId}-${calc.lotId}`} className="flex justify-between gap-4">
+      {sales.map((sale) => (
+        <li key={sale.key} className="flex justify-between gap-4">
           <span className="text-muted-foreground">
-            {calc.assetName || calc.assetSymbol || calc.assetId}: sold{" "}
-            {formatDate(calc.disposalDate)}, bought {formatDate(calc.acquisitionDate)}
+            {sale.assetName}: {sale.quantity.toLocaleString("en-IN", { maximumFractionDigits: 4 })}{" "}
+            sold {formatDate(sale.saleDate)}
+            {sale.lots.length > 1 ? ` (${sale.lots.length} purchases)` : ""}
           </span>
-          <span className={num(calc.grossGain) < 0 ? "text-loss" : "text-gain"}>
-            <Money value={num(calc.grossGain)} />
+          <span className={sale.gain < 0 ? "text-loss" : "text-gain"}>
+            <Money value={sale.gain} />
           </span>
         </li>
       ))}
@@ -79,24 +80,26 @@ export function TaxWalkCard({ summary }: { summary: IndianTaxYearSummary }) {
   const fy = summary.fyStartYear;
   const rows = summary.taxWalk ?? [];
   const [open, setOpen] = useState<Set<string>>(new Set());
+  // The parts of each sale taxed in a block, grouped back into sales.
   const salesByKey = useMemo(() => {
-    const map = new Map<string, IndianCapitalGainCalculation[]>();
+    const byKey = new Map<string, IndianCapitalGainCalculation[]>();
     for (const calc of summary.calculations) {
       const k = calcWalkKey(calc);
       if (!k) continue;
-      map.set(k, [...(map.get(k) ?? []), calc]);
+      byKey.set(k, [...(byKey.get(k) ?? []), calc]);
     }
-    return map;
+    return new Map([...byKey].map(([k, calcs]) => [k, groupSales(calcs)]));
   }, [summary.calculations]);
 
-  if (rows.length === 0) return null;
+  const exempt1038Amount = num(summary.exemptLtcgSec1038);
+  if (rows.length === 0 && exempt1038Amount === 0) return null;
 
   const ref = (s: string) => sectionRef(s, fy);
   const limit = exemptionLimitFor(fy);
   const specialTax = num(summary.estimatedStcgTax) + num(summary.estimatedLtcgTax);
   const cess = num(summary.healthEducationCess);
   const slabTaxable = num(summary.stcgSlabNet);
-  const exempt1038 = num(summary.exemptLtcgSec1038);
+  const exempt1038 = exempt1038Amount;
   const stcf = num(summary.stclCarriedForward);
   const ltcf = num(summary.ltclCarriedForward);
   const toggle = (k: string) =>
@@ -126,7 +129,7 @@ export function TaxWalkCard({ summary }: { summary: IndianTaxYearSummary }) {
           return (
             <div key={k} className="space-y-2">
               <h4 className="text-sm font-semibold">{walkRowTitle(row, fy)}</h4>
-              {walkRowLines(row, fy, limit).map((line) => (
+              {walkRowLines(row, fy, limit, rows).map((line) => (
                 <Line key={line.label} line={line} />
               ))}
               {num(row.lossPassedOn) === 0 && (
@@ -188,16 +191,20 @@ export function TaxWalkCard({ summary }: { summary: IndianTaxYearSummary }) {
             <Money value={cess} />
           </div>
           <div className="flex justify-between gap-4 text-sm font-semibold">
-            <span>= Estimated tax on capital gains</span>
+            <span>= Estimated tax on capital gains, before surcharge and rebates</span>
             <Money value={num(summary.estimatedTotalTax)} />
           </div>
-          {slabTaxable > 0 && (
-            <p className="text-muted-foreground text-xs">
-              Plus <Money value={slabTaxable} /> of short-term gains added to your income at slab
-              rates. Surcharge, if any, depends on your total income; both are in the regime
-              comparison.
-            </p>
-          )}
+          <p className="text-muted-foreground text-xs">
+            {slabTaxable > 0 && (
+              <>
+                Plus <Money value={slabTaxable} /> of short-term gains added to your income at slab
+                rates.{" "}
+              </>
+            )}
+            The final tax depends on your other income: if it is below the basic exemption limit,
+            the unused limit reduces these gains, a rebate ({ref("87A")}) may apply, and surcharge
+            applies on high incomes. The regime comparison works this out.
+          </p>
           {(stcf > 0 || ltcf > 0) && (
             <p className="text-muted-foreground text-xs">
               Losses carried forward to next year ({ref("74")}): short-term <Money value={stcf} />,

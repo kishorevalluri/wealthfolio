@@ -48,7 +48,7 @@ export function walkRowTitle(row: IndianTaxWalkRow, fyStartYear: number): string
       return `Long-term on shares and equity funds, ${percent(rate)}${when}, ${ref("112A")}`;
     case "sec112":
       if (rate === 0.2) {
-        return `Long-term on other assets, 20% with indexation${when}, ${ref("112")}`;
+        return `Long-term on other assets, 20% on cost indexed for inflation where the index is known${when}, ${ref("112")}`;
       }
       if (rate === 0.1) {
         return `Long-term on other assets, 10% without indexation${when}, ${ref("112")}`;
@@ -68,11 +68,15 @@ export interface WalkLine {
   sign: "+" | "−" | "=" | "→";
 }
 
-/** The lines of one walk row, leaving out steps that took nothing. */
+/**
+ * The lines of one walk row, leaving out steps that took nothing. `allRows`
+ * tells how much of a loss passed on was used by other gains.
+ */
 export function walkRowLines(
   row: IndianTaxWalkRow,
   fyStartYear: number,
   exemptionLimit: number,
+  allRows: IndianTaxWalkRow[] = [row],
 ): WalkLine[] {
   const ref = (s: string) => sectionRef(s, fyStartYear);
   const lines: WalkLine[] = [];
@@ -84,14 +88,25 @@ export function walkRowLines(
   add("−", "Losses of this type, netted first", num(row.losses), ref("70"));
   const passed = num(row.lossPassedOn);
   if (passed > 0) {
-    add(
-      "→",
-      row.longTerm
-        ? "Loss left over, set off against other long-term gains"
-        : "Loss left over, set off against other short-term gains, then long-term gains",
-      passed,
-      ref("70"),
+    // This year's losses of the same term passed on, and how much other gains took.
+    const sameTerm = allRows.filter((r) => r.longTerm === row.longTerm);
+    const passedTotal = sameTerm.reduce((sum, r) => sum + num(r.lossPassedOn), 0);
+    const used = allRows.reduce(
+      (sum, r) => sum + num(row.longTerm ? r.ltLossSetOff : r.stLossSetOff),
+      0,
     );
+    const against = row.longTerm
+      ? "other long-term gains"
+      : "other short-term gains, then long-term gains";
+    let label: string;
+    if (used <= 0) {
+      label = `Loss left over. No other gains to set it against, so it is carried forward (${ref("74")})`;
+    } else if (used + 0.005 < passedTotal) {
+      label = `Loss left over, set off against ${against}; the rest is carried forward (${ref("74")})`;
+    } else {
+      label = `Loss left over, set off against ${against}`;
+    }
+    add("→", label, passed, ref("70"));
     return lines;
   }
   add("−", "This year's short-term losses of other types", num(row.stLossSetOff), ref("70"));
