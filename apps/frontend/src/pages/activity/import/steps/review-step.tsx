@@ -525,6 +525,7 @@ export function ReviewStep() {
           balances={state.statementBalances}
           drafts={draftActivities}
           accountColumn={statementAccountColumn}
+          accountMappings={state.mapping?.accountMappings}
         />
       )}
 

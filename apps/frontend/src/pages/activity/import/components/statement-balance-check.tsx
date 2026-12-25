@@ -20,6 +20,8 @@ interface StatementBalanceCheckProps {
   drafts: DraftActivity[];
   /** Index of the account column in the raw rows, or -1 without one. */
   accountColumn: number;
+  /** Saved statement account -> account mappings. */
+  accountMappings?: Record<string, string>;
 }
 
 /**
@@ -33,6 +35,7 @@ export function StatementBalanceCheck({
   balances,
   drafts,
   accountColumn,
+  accountMappings,
 }: StatementBalanceCheckProps) {
   const { accounts } = useAccounts({ filterActive: false, includeArchived: true });
   const groups = useMemo(() => {
@@ -41,13 +44,14 @@ export function StatementBalanceCheck({
       drafts,
       accountColumn,
       defaultAccountId: accountId,
+      accountMappings,
     });
     return [...byAccount.entries()].map(([groupAccountId, groupBalances]) => ({
       accountId: groupAccountId,
       balances: groupBalances,
       drafts: drafts.filter((d) => d.accountId === groupAccountId),
     }));
-  }, [accountColumn, accountId, balances, drafts]);
+  }, [accountColumn, accountId, accountMappings, balances, drafts]);
   const showNames = groups.length > 1;
 
   return (

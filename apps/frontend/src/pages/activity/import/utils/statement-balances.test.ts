@@ -163,6 +163,23 @@ describe("balancesByAccount", () => {
     ]);
   });
 
+  it("keeps a joint folio section mapped to its own account there", () => {
+    const groups = balancesByAccount({
+      balances: [
+        b("MF FOLIOS", "INF000000CC1", 10),
+        b("MF FOLIOS (JOINT: SAMPLE HOLDER)", "INF000000CC1", 7.25),
+      ],
+      drafts: [{ rawRow: row("MF FOLIOS"), accountId: "mf" }],
+      accountColumn: 7,
+      defaultAccountId: "zerodha",
+      accountMappings: { "MF FOLIOS (JOINT: SAMPLE HOLDER)": "mf-joint" },
+    });
+    expect(groups.get("mf")?.map((x) => [x.isin, x.quantity])).toEqual([["INF000000CC1", 10]]);
+    expect(groups.get("mf-joint")?.map((x) => [x.isin, x.quantity])).toEqual([
+      ["INF000000CC1", 7.25],
+    ]);
+  });
+
   it("checks everything against the selected account without an account column", () => {
     const groups = balancesByAccount({
       balances: [balances[0]],

@@ -138,12 +138,15 @@ export function balancesByAccount({
   drafts,
   accountColumn,
   defaultAccountId,
+  accountMappings,
 }: {
   balances: StatementBalance[];
   drafts: Pick<DraftActivity, "rawRow" | "accountId">[];
   /** Index of the account column in the raw rows, or -1 without one. */
   accountColumn: number;
   defaultAccountId: string;
+  /** Saved statement account -> account mappings (the import mapping). */
+  accountMappings?: Record<string, string>;
 }): Map<string, StatementBalance[]> {
   // Statement account -> the account most of its rows go to.
   const counts = new Map<string, Map<string, number>>();
@@ -172,7 +175,10 @@ export function balancesByAccount({
     .find((id) => id !== undefined);
   const accountFor = (key: string): string | undefined => {
     if (accountColumn < 0) return defaultAccountId || undefined;
-    return mostRowsGoTo(key) ?? (isMfFolioKey(key) ? mfAccount : undefined);
+    const withRows = mostRowsGoTo(key);
+    if (withRows || !isMfFolioKey(key)) return withRows;
+    // A folio section mapped to its own account stays there.
+    return accountMappings?.[key] || mfAccount;
   };
 
   const groups = new Map<string, StatementBalance[]>();
@@ -203,6 +209,7 @@ export function statementsToSave(args: {
   drafts: Pick<DraftActivity, "rawRow" | "accountId">[];
   accountColumn: number;
   defaultAccountId: string;
+  accountMappings?: Record<string, string>;
 }): AccountStatementBalances[] {
   return [...balancesByAccount(args).entries()]
     .map(([accountId, list]) => ({
