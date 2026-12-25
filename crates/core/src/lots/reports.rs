@@ -830,7 +830,16 @@ fn write_workings(ws: &mut Worksheet, r: &IndianReport, f: &Formats) -> Result<(
             .map_err(xlsx_err)?;
         ws.write_number_with_format(row, 11, num(w.purchase_stt), &f.money)
             .map_err(xlsx_err)?;
-        money_or_blank(ws, row, 12, c.fmv_per_unit_2018, f)?;
+        // The 31 Jan 2018 value only matters for units held on that day.
+        let grandfathered =
+            c.acquisition_date <= NaiveDate::from_ymd_opt(2018, 1, 31).expect("valid date");
+        money_or_blank(
+            ws,
+            row,
+            12,
+            c.fmv_per_unit_2018.filter(|_| grandfathered),
+            f,
+        )?;
         ws.write_string_with_format(row, 13, cost_rule_text(c, fy), &wrap)
             .map_err(xlsx_err)?;
         if let Some(v) = w.cii_purchase {
@@ -985,8 +994,12 @@ fn write_workings(ws: &mut Worksheet, r: &IndianReport, f: &Formats) -> Result<(
     )
     .map_err(xlsx_err)?;
     row += 1;
-    ws.write_string(row, 0, "Estimated tax on capital gains")
-        .map_err(xlsx_err)?;
+    ws.write_string(
+        row,
+        0,
+        "Estimated tax on capital gains, before surcharge and rebates",
+    )
+    .map_err(xlsx_err)?;
     ws.write_formula_with_format(
         row,
         11,
