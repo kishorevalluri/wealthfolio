@@ -237,7 +237,7 @@ pub fn parse_cams_kfin_cas(text: &str) -> (Vec<String>, Vec<Vec<String>>) {
         let folio: String = caps[1].chars().filter(|c| !c.is_whitespace()).collect();
         events.push((m.start(), Event::Folio(folio)));
     }
-    // "Mutual Fund -" inside a scheme's name ("(formerly ICICI Prudential
+    // "Mutual Fund -" inside a scheme's name ("(formerly Example
     // Mutual Fund - Flexible Income Plan)") is not the fund house's heading.
     let boundaries: Vec<usize> = SCHEME_BOUNDARY
         .captures_iter(&stream)

@@ -201,6 +201,9 @@ struct FontWidths {
     default_width: f64,
 }
 
+/// A space's width when a font gives none, in thousandths of the font size.
+const DEFAULT_SPACE_WIDTH: f64 = 250.0;
+
 impl FontWidths {
     fn of(doc: &Document, font: &lopdf::Dictionary) -> Option<FontWidths> {
         let number = |o: &lopdf::Object| match doc.dereference(o).map(|(_, o)| o) {
@@ -212,9 +215,18 @@ impl FontWidths {
             let o = d.get(key).ok()?;
             doc.dereference(o).ok()?.1.as_array().ok().cloned()
         };
-        let is_type0 =
-            font.get(b"Subtype").and_then(|o| o.as_name()).ok() == Some(b"Type0".as_slice());
-        if is_type0 {
+        let subtype = font.get(b"Subtype").and_then(|o| o.as_name()).ok();
+        // Type3 widths are in glyph space, not thousandths: ends stay unknown.
+        if subtype == Some(b"Type3".as_slice()) {
+            return None;
+        }
+        if subtype == Some(b"Type0".as_slice()) {
+            // Only Identity-H maps each two-byte code straight to its CID.
+            let identity = font.get(b"Encoding").and_then(|o| o.as_name()).ok()
+                == Some(b"Identity-H".as_slice());
+            if !identity {
+                return None;
+            }
             let descendant = array(font, b"DescendantFonts")?
                 .first()
                 .and_then(|o| doc.dereference(o).ok())
@@ -227,14 +239,19 @@ impl FontWidths {
             let mut cid_widths = std::collections::HashMap::new();
             let w = array(&descendant, b"W").unwrap_or_default();
             let mut i = 0;
+            // CIDs run to 0xFFFF; anything past that is a broken /W.
+            const MAX_CID: u32 = 0xFFFF;
             while i < w.len() {
                 let Some(first) = number(&w[i]) else { break };
+                if !(0.0..=f64::from(MAX_CID)).contains(&first) {
+                    break;
+                }
                 let first = first as u32;
                 match w.get(i + 1).map(|o| doc.dereference(o).map(|(_, o)| o)) {
                     Some(Ok(lopdf::Object::Array(list))) => {
-                        for (k, width) in list.iter().enumerate() {
+                        for (cid, width) in (first..=MAX_CID).zip(list.iter()) {
                             if let Some(width) = number(width) {
-                                cid_widths.insert(first + k as u32, width);
+                                cid_widths.insert(cid, width);
                             }
                         }
                         i += 2;
@@ -245,7 +262,8 @@ impl FontWidths {
                         else {
                             break;
                         };
-                        for cid in first..=(last as u32).min(first + 0xFFFF) {
+                        let last = last.clamp(0.0, f64::from(MAX_CID)) as u32;
+                        for cid in first..=last {
                             cid_widths.insert(cid, width);
                         }
                         i += 3;
@@ -284,6 +302,16 @@ impl FontWidths {
         })
     }
 
+    /// The width of a space in this font, in thousandths of the font size.
+    fn space(&self) -> f64 {
+        let width = if self.two_byte { 0.0 } else { self.width(32) };
+        if width > 0.0 {
+            width
+        } else {
+            DEFAULT_SPACE_WIDTH
+        }
+    }
+
     fn width(&self, code: u32) -> f64 {
         if self.two_byte {
             return self
@@ -300,6 +328,7 @@ impl FontWidths {
 }
 
 /// Text state that decides how far shown text moves along its line.
+#[derive(Clone)]
 struct TextSpacing {
     size: f64,
     char_spacing: f64,
@@ -354,6 +383,8 @@ struct Piece {
     end: Option<f64>,
     /// The font's height on the page.
     height: f64,
+    /// A space's width on the page, when the font's widths are known.
+    space: f64,
     text: String,
 }
 
@@ -364,28 +395,32 @@ struct Piece {
 fn join_line(mut cells: Vec<Piece>) -> String {
     cells.sort_by(|a, b| a.x.total_cmp(&b.x));
     let mut line = String::new();
-    let mut previous: Option<(Option<f64>, f64, bool)> = None;
-    for cell in cells {
+    let mut previous: Option<&Piece> = None;
+    // A piece that is only a space (Tj(" ")) still separates its neighbours.
+    let mut pending_space = false;
+    for cell in &cells {
         let text = cell.text.trim();
         if text.is_empty() {
+            pending_space = true;
             continue;
         }
-        if let Some((end, height, ended_with_space)) = previous {
-            let touching = end.is_some_and(|end| {
+        if let Some(prev) = previous {
+            let touching = prev.end.is_some_and(|end| {
                 let gap = cell.x - end;
-                gap <= 0.2 * height.max(cell.height) && gap >= -0.5 * height.max(cell.height)
+                // Under half a space apart, and not drawn over the last piece
+                // (a fake-bold copy drawn slightly to the right).
+                gap < 0.5 * prev.space.min(cell.space) && gap >= -0.1 * prev.height.max(cell.height)
             });
-            let spaced = ended_with_space || cell.text.starts_with(char::is_whitespace);
+            let spaced = pending_space
+                || prev.text.ends_with(char::is_whitespace)
+                || cell.text.starts_with(char::is_whitespace);
             if !touching || spaced {
                 line.push(' ');
             }
         }
         line.push_str(text);
-        previous = Some((
-            cell.end,
-            cell.height,
-            cell.text.ends_with(char::is_whitespace),
-        ));
+        previous = Some(cell);
+        pending_space = false;
     }
     line
 }
@@ -412,7 +447,7 @@ fn extract_positioned_text(doc: &Document) -> String {
         };
         let mut pieces: Vec<Piece> = Vec::new();
         let mut ctm = IDENTITY;
-        let mut stack: Vec<Matrix> = Vec::new();
+        let mut stack: Vec<(Matrix, Option<Vec<u8>>, TextSpacing)> = Vec::new();
         let mut tm = IDENTITY;
         let mut tlm = IDENTITY;
         let mut leading = 0.0;
@@ -426,8 +461,16 @@ fn extract_positioned_text(doc: &Document) -> String {
         for op in &content.operations {
             let ops = &op.operands;
             match op.operator.as_str() {
-                "q" => stack.push(ctm),
-                "Q" => ctm = stack.pop().unwrap_or(IDENTITY),
+                "q" => stack.push((ctm, font.clone(), spacing.clone())),
+                "Q" => {
+                    if let Some((saved_ctm, saved_font, saved_spacing)) = stack.pop() {
+                        ctm = saved_ctm;
+                        font = saved_font;
+                        spacing = saved_spacing;
+                    } else {
+                        ctm = IDENTITY;
+                    }
+                }
                 "cm" => {
                     let m = [
                         operand_f64(ops, 0),
@@ -496,10 +539,8 @@ fn extract_positioned_text(doc: &Document) -> String {
                     } else {
                         ops.as_slice()
                     };
-                    let advance = font
-                        .as_ref()
-                        .and_then(|f| font_widths.get(f))
-                        .map(|w| shown_advance(w, &spacing, shown));
+                    let widths = font.as_ref().and_then(|f| font_widths.get(f));
+                    let advance = widths.map(|w| shown_advance(w, &spacing, shown));
                     let mut text = String::new();
                     shown_text(encoding, shown, &mut text);
                     let at = multiply(&tm, &ctm);
@@ -507,16 +548,22 @@ fn extract_positioned_text(doc: &Document) -> String {
                         // Later text in the same block starts where this ends.
                         tm = multiply(&[1.0, 0.0, 0.0, 1.0, advance, 0.0], &tm);
                     }
-                    if text.trim().is_empty() {
+                    // A piece that is only a space is kept: it separates words.
+                    if text.is_empty() {
                         continue;
                     }
                     let end = advance.map(|a| at[4] + a * at[0]);
                     let height = (spacing.size * at[2].hypot(at[3])).abs();
+                    let space_width = widths.map_or(DEFAULT_SPACE_WIDTH, FontWidths::space);
+                    let space =
+                        (space_width / 1000.0 * spacing.size * spacing.scale * at[0].hypot(at[1]))
+                            .abs();
                     pieces.push(Piece {
                         y: at[5],
                         x: at[4],
                         end,
                         height,
+                        space,
                         text,
                     });
                 }
@@ -1118,6 +1165,68 @@ Depository Participant of CDSL.: IN-DP-289-2016";
                 text.contains("11-Jul-2017 Purchase 3,500.00 121.275 28.86 121.275"),
                 "{text}"
             );
+        }
+
+        #[test]
+        fn keeps_spaces_between_words() {
+            let mut doc = document(true);
+            let page_id = *doc.get_pages().get(&1).unwrap();
+            let mut content = String::new();
+            // Words most of a space apart (4 points here), and words split by a
+            // piece that is only a space.
+            content.push_str(&block(40.0, 600.0, "Opening"));
+            content.push_str(&block(40.0 + 7.0 * GLYPH + 3.0, 600.0, "Balance"));
+            content.push_str(&touching(40.0, 580.0, &["Unit", " ", "Price"]));
+            // Spacing set inside q ... Q does not leak out of it.
+            content.push_str(&format!(
+                "q BT 2 Tc {SIZE} 0 0 {SIZE} 40 560 Tm /F1 1 Tf (AB) Tj ET Q\n"
+            ));
+            content.push_str(&format!(
+                "BT {SIZE} 0 0 {SIZE} 40 540 Tm /F1 1 Tf (CD) Tj (EF) Tj ET\n"
+            ));
+            let content_id = doc.add_object(Stream::new(dictionary! {}, content.into_bytes()));
+            doc.get_dictionary_mut(page_id)
+                .unwrap()
+                .set("Contents", Object::Reference(content_id));
+            let text = extract_positioned_text(&doc);
+            assert!(text.contains("Opening Balance"), "{text}");
+            assert!(text.contains("Unit Price"), "{text}");
+            assert!(text.contains("CDEF"), "{text}");
+        }
+
+        #[test]
+        fn survives_a_broken_width_table() {
+            let mut doc = Document::with_version("1.4");
+            let descendant = doc.add_object(dictionary! {
+                "Type" => "Font",
+                "Subtype" => "CIDFontType2",
+                "W" => vec![
+                    Object::Integer(-5), Object::Integer(10), Object::Integer(500),
+                    Object::Integer(10), Object::Integer(4_000_000_000), Object::Integer(500),
+                ],
+            });
+            let font = dictionary! {
+                "Type" => "Font",
+                "Subtype" => "Type0",
+                "Encoding" => "Identity-H",
+                "DescendantFonts" => vec![Object::Reference(descendant)],
+            };
+            // A negative first CID stops the read; nothing panics or grows.
+            assert!(FontWidths::of(&doc, &font).is_some());
+
+            let mut font = font;
+            font.set("Encoding", "UniJIS-UCS2-H");
+            assert!(FontWidths::of(&doc, &font).is_none());
+
+            let huge = doc.add_object(dictionary! {
+                "Type" => "Font",
+                "Subtype" => "CIDFontType2",
+                "W" => vec![Object::Integer(10), Object::Integer(4_000_000_000), Object::Integer(500)],
+            });
+            font.set("Encoding", "Identity-H");
+            font.set("DescendantFonts", vec![Object::Reference(huge)]);
+            let widths = FontWidths::of(&doc, &font).unwrap();
+            assert!(widths.cid_widths.len() <= 0x10000);
         }
 
         #[test]
