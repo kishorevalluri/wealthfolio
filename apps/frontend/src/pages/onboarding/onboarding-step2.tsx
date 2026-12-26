@@ -479,6 +479,7 @@ export const OnboardingStep2 = forwardRef<OnboardingStep2Handle, OnboardingStep2
                             ))}
                             <button
                               type="button"
+                              data-testid="currency-other-button"
                               onClick={() => setShowCurrencySearch(true)}
                               className="border-border bg-background hover:border-primary/50 hover:bg-accent ring-offset-background focus-visible:ring-ring inline-flex min-h-10 cursor-pointer items-center justify-center gap-1.5 rounded-md border px-3 py-2 text-sm font-medium whitespace-nowrap transition-colors focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-none"
                             >
@@ -640,6 +641,7 @@ export const OnboardingStep2 = forwardRef<OnboardingStep2Handle, OnboardingStep2
                   {filteredCurrencies.map((curr) => (
                     <button
                       key={curr.value}
+                      data-testid={`currency-option-${curr.value.toLowerCase()}`}
                       onClick={() => handleCurrencySelect(curr.value)}
                       className={`flex w-full items-center justify-between rounded-lg p-3 transition-all ${
                         currentCurrency === curr.value ? "bg-primary/10" : "hover:bg-accent"

@@ -445,19 +445,24 @@ export async function completeOnboardingIfNeeded(page: Page) {
   await continueButton.click();
 
   // Step 2: Preferences — keep e2e assertions deterministic and pick CAD.
+  // CAD isn't a quick pick (the default is INR), so choose it from the full list.
   await expect(page.getByTestId("language-en-button")).toBeVisible({ timeout: 5000 });
   await page.getByTestId("language-en-button").click();
+  await page.getByTestId("currency-other-button").click();
+  await page.getByTestId("currency-option-cad").click();
   await expect(page.getByTestId("currency-cad-button")).toBeVisible({ timeout: 5000 });
-  await page.getByTestId("currency-cad-button").click();
   await page.getByTestId("onboarding-continue-button").click();
 
-  // Step 3: Appearance — pick Light theme and continue
+  // Step 3: Appearance — pick Light theme. It saves as it changes.
   await expect(page.getByTestId("theme-light-button")).toBeVisible({ timeout: 5000 });
   await page.getByTestId("theme-light-button").click();
-  await page.getByTestId("onboarding-continue-button").click();
 
-  // Step 4: Finish onboarding
-  await expect(page.getByTestId("onboarding-finish-button")).toBeVisible({ timeout: 15000 });
+  // Builds without Connect end here; builds with it add a Connect step first.
+  const finishButton = page.getByTestId("onboarding-finish-button");
+  if (!(await finishButton.isVisible())) {
+    await page.getByTestId("onboarding-continue-button").click();
+  }
+  await expect(finishButton).toBeVisible({ timeout: 15000 });
   await page.getByTestId("onboarding-finish-button").click();
 
   await page.waitForURL(new RegExp(`${BASE_URL}/settings/accounts`), { timeout: 15000 });
