@@ -553,7 +553,14 @@ interface ImportContextValue {
 
 const ImportContext = createContext<ImportContextValue | null>(null);
 
-/** Removes one message from a field's issues (and its local-message record). */
+/**
+ * Whether "Import anyway" applies: a duplicate with no errors. A priceless
+ * duplicate (see statusAfterCheck) can't be imported as it is.
+ */
+export function canForceImport(draft: Pick<DraftActivity, "status" | "errors">): boolean {
+  return draft.status === "duplicate" && Object.keys(draft.errors ?? {}).length === 0;
+}
+
 /**
  * A row's status after the backend check. A duplicate whose only error is a
  * missing unit price (a depository statement's credit of shares already
@@ -578,6 +585,7 @@ export function statusAfterCheck({
   return hasWarnings ? "warning" : "valid";
 }
 
+/** Removes one message from a field's issues (and its local-message record). */
 export function dropIssue(
   errors: Record<string, string[]>,
   localMessages: LocalDraftErrorMessages | undefined,

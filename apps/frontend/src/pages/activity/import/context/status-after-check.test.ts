@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { statusAfterCheck } from "./import-context";
+import { canForceImport, statusAfterCheck } from "./import-context";
 
 const missingPrice = { unitPrice: ["Unit price must be greater than 0"] };
 
@@ -55,5 +55,13 @@ describe("statusAfterCheck", () => {
     expect(
       statusAfterCheck({ errors: {}, isDuplicate: true, hasWarnings: false, forceImport: false }),
     ).toBe("duplicate");
+  });
+});
+
+describe("canForceImport", () => {
+  it("allows a clean duplicate only", () => {
+    expect(canForceImport({ status: "duplicate", errors: {} })).toBe(true);
+    expect(canForceImport({ status: "duplicate", errors: missingPrice })).toBe(false);
+    expect(canForceImport({ status: "valid", errors: {} })).toBe(false);
   });
 });
