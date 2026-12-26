@@ -92,7 +92,7 @@ describe("NPS closing balances", () => {
 });
 
 describe("combining NPS statements", () => {
-  it("keeps every transaction and only each scheme's latest closing balance", () => {
+  it("keeps every transaction and only the newest statement's closing balances", () => {
     const combined = combineContractNotes([
       statement([
         row("02-Nov-2026", "BUY", SCHEME, "5"),
@@ -101,14 +101,38 @@ describe("combining NPS statements", () => {
       statement([
         row("02-Oct-2026", "BUY", SCHEME, "4"),
         row("31-Oct-2026", "HOLDING BALANCE", SCHEME, "100"),
+        // Switched out in November, so not in the newer statement.
         row("31-Oct-2026", "HOLDING BALANCE", OTHER, "7"),
       ]),
     ]);
     expect(combined.parsed.rows.map((r) => [r[0], r[1], r[4]])).toEqual([
       ["02-Oct-2026", "BUY", "4"],
-      ["31-Oct-2026", "HOLDING BALANCE", "7"],
       ["02-Nov-2026", "BUY", "5"],
       ["30-Nov-2026", "HOLDING BALANCE", "105"],
+    ]);
+  });
+
+  it("reads overlapping statements once", () => {
+    // A yearly statement and a monthly one of the same period, worded
+    // differently, plus the monthly one fetched twice.
+    const monthly = () =>
+      statement([
+        row("03-Mar-2026", "BUY", SCHEME, "5", "By Contribution for February,2026"),
+        row("03-Mar-2026", "BUY", SCHEME, "5", "By Contribution for February,2026"),
+        row("31-Mar-2026", "HOLDING BALANCE", SCHEME, "110"),
+      ]);
+    const yearly = statement([
+      row("03-Feb-2026", "BUY", SCHEME, "4", "By Contribution for January2026"),
+      row("03-Mar-2026", "BUY", SCHEME, "5", "By Contribution for February2026"),
+      row("31-Mar-2026", "HOLDING BALANCE", SCHEME, "110"),
+    ]);
+    const combined = combineContractNotes([monthly(), yearly, monthly()]);
+    expect(combined.parsed.rows.map((r) => [r[0], r[1], r[4]])).toEqual([
+      ["03-Feb-2026", "BUY", "4"],
+      // Two contributions on one day in one statement stay two.
+      ["03-Mar-2026", "BUY", "5"],
+      ["03-Mar-2026", "BUY", "5"],
+      ["31-Mar-2026", "HOLDING BALANCE", "110"],
     ]);
   });
 

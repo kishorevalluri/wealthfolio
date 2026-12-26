@@ -121,21 +121,21 @@ pub fn is_nps_asset(asset: &Asset) -> bool {
 }
 
 /// Whether a security name is an NPS scheme's, as the statement imports
-/// write it (see `nps_scheme_name` in the CDSL parser).
+/// write it (see `nps_scheme_name` in the CDSL parser), or as a statement
+/// spells it when the reader can't normalise it ("...PENSIONFUND MANAGEMENT
+/// LIMITEDSCHEME C - TIER I POP").
 pub fn is_nps_scheme_name(name: &str) -> bool {
-    let squashed = name
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
+    let letters: String = name
+        .chars()
+        .filter(char::is_ascii_alphanumeric)
+        .collect::<String>()
         .to_uppercase();
-    let Some((_, rest)) = squashed.split_once("PENSION FUND SCHEME ") else {
+    let Some(at) = letters.find("PENSIONFUND") else {
         return false;
     };
-    // "C - TIER I", "- CENTRAL GOVT", "- CORPORATE CG".
-    rest.split_once("- ").is_some_and(|(class, kind)| {
-        class.trim().len() <= 1
-            && (kind.starts_with("TIER ") || kind.ends_with(" GOVT") || kind.ends_with(" CG"))
-    })
+    let rest = &letters[at..];
+    rest.contains("SCHEME")
+        && (rest.contains("TIER") || rest.ends_with("GOVT") || rest.ends_with("CORPORATECG"))
 }
 
 /// The ISIN stored on an asset, upper-cased.
@@ -1067,6 +1067,8 @@ mod tests {
             "LIC PENSION FUND SCHEME - STATE GOVT",
             "UTI PENSION FUND SCHEME - CORPORATE CG",
             "ICICI PENSION FUND SCHEME E - TIER II",
+            "NPS TRUST- A/C HDFC PENSIONFUND MANAGEMENT LIMITEDSCHEME C - TIER I POP",
+            "SAMPLE PENSION FUND SCHEME TTS - TIER II",
         ] {
             assert!(is_nps_scheme_name(name), "{name}");
         }

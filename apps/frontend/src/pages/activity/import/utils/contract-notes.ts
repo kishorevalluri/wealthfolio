@@ -17,24 +17,53 @@ const COMBINABLE = new Set(["CONTRACT_NOTE", "NPS_STATEMENT"]);
 const SECURITY_COLUMN = 2;
 
 /**
- * NPS statements of several months or years: every transaction row, and
- * only the latest closing balance of each scheme, so the balance check
- * compares the account with the newest statement.
+ * NPS statements of several months or years, read as one:
+ *
+ * - transactions once each, though statements overlap (the same statement
+ *   fetched twice, or a yearly CSV and the monthly PDFs of that year, which
+ *   word rows differently): a row matching one of another file by date,
+ *   type, scheme, units and amount is that row again;
+ * - the closing balances of the newest statement only, one per scheme, so
+ *   the balance check compares the account with one day's balances (a
+ *   scheme switched out earlier is left out of later statements).
  */
 function combineNpsRows(results: { result: ParsedPdfResult }[]): string[][] {
   const dated = (row: string[]) => parseStatementDate(row[0] ?? "");
-  const latest = new Map<string, string>();
-  const all = results.flatMap(({ result }) => result.parsed.rows);
-  for (const row of all) {
-    if (row[1] !== HOLDING_BALANCE_LABEL) continue;
-    const key = row[SECURITY_COLUMN] ?? "";
-    if ((latest.get(key) ?? "") < dated(row)) latest.set(key, dated(row));
+  const isHolding = (row: string[]) => row[1] === HOLDING_BALANCE_LABEL;
+  const key = (row: string[]) =>
+    [dated(row), row[1], row[SECURITY_COLUMN], Number(row[4]), Number(row[6])].join("|");
+
+  // How many times each transaction appears in the file that has it most.
+  const wanted = new Map<string, number>();
+  for (const { result } of results) {
+    const counts = new Map<string, number>();
+    for (const row of result.parsed.rows) {
+      if (isHolding(row)) continue;
+      counts.set(key(row), (counts.get(key(row)) ?? 0) + 1);
+    }
+    for (const [k, n] of counts) wanted.set(k, Math.max(wanted.get(k) ?? 0, n));
   }
+
+  const all = results.flatMap(({ result }) => result.parsed.rows);
+  const newest = all
+    .filter(isHolding)
+    .reduce((max, row) => (dated(row) > max ? dated(row) : max), "");
+  const kept = new Map<string, number>();
+  const holdingsSeen = new Set<string>();
   return all
-    .filter(
-      (row) =>
-        row[1] !== HOLDING_BALANCE_LABEL || latest.get(row[SECURITY_COLUMN] ?? "") === dated(row),
-    )
+    .filter((row) => {
+      if (isHolding(row)) {
+        const scheme = row[SECURITY_COLUMN] ?? "";
+        if (dated(row) !== newest || holdingsSeen.has(scheme)) return false;
+        holdingsSeen.add(scheme);
+        return true;
+      }
+      const k = key(row);
+      const n = kept.get(k) ?? 0;
+      if (n >= (wanted.get(k) ?? 0)) return false;
+      kept.set(k, n + 1);
+      return true;
+    })
     .map((row, index) => ({ row, index }))
     .sort((a, b) => dated(a.row).localeCompare(dated(b.row)) || a.index - b.index)
     .map(({ row }) => row);
