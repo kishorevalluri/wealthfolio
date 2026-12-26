@@ -10751,6 +10751,39 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
+    async fn test_preview_import_assets_prices_a_new_nps_scheme_from_nps_trust() {
+        let asset_service = Arc::new(MockAssetService::new());
+        let activity_service = indian_activity_service(asset_service);
+        let preview = activity_service
+            .preview_import_assets(vec![
+                indian_candidate("nps", "SAMPLE PENSION FUND SCHEME  E - TIER I", None),
+                indian_candidate("other", "SAMPLE PENSION PLAN", None),
+            ])
+            .await
+            .expect("preview should succeed");
+
+        let scheme = &preview[0];
+        assert_eq!(
+            scheme.status,
+            ImportAssetPreviewStatus::AutoResolvedNewAsset
+        );
+        assert_eq!(scheme.resolution_source, "nps_scheme");
+        let draft = scheme.draft.as_ref().expect("NPS scheme draft");
+        assert_eq!(
+            draft.instrument_symbol.as_deref(),
+            Some("SAMPLE PENSION FUND SCHEME E - TIER I")
+        );
+        assert_eq!(draft.quote_mode, QuoteMode::Market);
+        assert_eq!(draft.quote_ccy, "INR");
+        assert_eq!(draft.instrument_exchange_mic, None);
+        assert_eq!(
+            draft.provider_config.as_ref().unwrap()["preferred_provider"],
+            "NPS_TRUST"
+        );
+        assert_ne!(preview[1].resolution_source, "nps_scheme");
+    }
+
+    #[tokio::test]
     async fn test_preview_import_assets_keeps_a_live_fund_that_only_amfi_resolves() {
         let asset_service = Arc::new(MockAssetService::new());
         let activity_service = indian_activity_service(asset_service);
@@ -10870,6 +10903,26 @@ pub(crate) mod tests {
         assert_eq!(fund.exchange_mic, None);
         assert_eq!(fund.quote_mode.as_deref(), Some("MARKET"));
         assert!(!by_line(2).is_valid);
+    }
+
+    #[tokio::test]
+    async fn test_check_import_accepts_an_nps_scheme_from_the_assets_step() {
+        let asset_service = Arc::new(MockAssetService::new());
+        let activity_service = indian_activity_service(asset_service);
+        const SCHEME: &str = "SAMPLE PENSION FUND SCHEME E - TIER I";
+        let preview = activity_service
+            .preview_import_assets(vec![indian_candidate("nps", SCHEME, None)])
+            .await
+            .expect("preview should succeed");
+        let draft = preview[0].draft.as_ref().expect("NPS scheme draft");
+        let mut row = fund_row_from_draft(1, "acc-in", "INR", None, draft);
+        row.symbol = SCHEME.to_string();
+        let result = activity_service
+            .check_activities_import(vec![row])
+            .await
+            .expect("import check should succeed");
+        assert!(result[0].is_valid, "{:?}", result[0].errors);
+        assert_eq!(result[0].exchange_mic, None);
     }
 
     #[tokio::test]

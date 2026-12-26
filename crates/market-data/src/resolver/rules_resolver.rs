@@ -258,6 +258,22 @@ impl RulesResolver {
         })
     }
 
+    /// Resolve an NPS scheme for NPS Trust by its symbol: a scheme id
+    /// (`SM007001`) or the scheme's name as the statement imports write it.
+    /// Only a scheme whose preferred provider is NPS_TRUST resolves.
+    fn resolve_nps_trust(&self, context: &QuoteContext) -> Option<ProviderInstrument> {
+        if context.preferred_provider.as_deref() != Some("NPS_TRUST") {
+            return None;
+        }
+        let InstrumentId::Equity { ticker, .. } = &context.instrument else {
+            return None;
+        };
+        let ticker = ticker.trim();
+        (!ticker.is_empty()).then(|| ProviderInstrument::EquitySymbol {
+            symbol: Arc::from(ticker),
+        })
+    }
+
     /// Resolve an Indian share for the NSE bhavcopy provider as `SYMBOL|ISIN`.
     ///
     /// Only a share whose preferred provider is NSE_BHAVCOPY resolves, so NSE's
@@ -387,6 +403,20 @@ impl Resolver for RulesResolver {
                 instrument: ProviderInstrument::EquitySymbol { symbol },
                 source: ResolutionSource::Rules,
             }));
+        }
+
+        if provider.as_ref() == "NPS_TRUST" {
+            return self.resolve_nps_trust(context).map(|instrument| {
+                Ok(ResolvedInstrument {
+                    instrument,
+                    source: ResolutionSource::Rules,
+                })
+            });
+        }
+
+        // An NPS scheme is named, not listed: no other provider knows it.
+        if context.preferred_provider.as_deref() == Some("NPS_TRUST") {
+            return None;
         }
 
         if provider.as_ref() == "NSE_BHAVCOPY" {
@@ -995,6 +1025,25 @@ mod tests {
             identified.instrument.to_symbol_string(),
             "XETR:US0378331005"
         );
+    }
+
+    #[test]
+    fn test_nps_schemes_resolve_only_to_nps_trust() {
+        let resolver = RulesResolver::new();
+        let mut scheme = make_equity_context("SAMPLE PENSION FUND SCHEME E - TIER I", None);
+        assert!(resolver.resolve(&"NPS_TRUST".into(), &scheme).is_none());
+
+        scheme.preferred_provider = Some("NPS_TRUST".into());
+        let resolved = resolver
+            .resolve(&"NPS_TRUST".into(), &scheme)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            resolved.instrument.to_symbol_string(),
+            "SAMPLE PENSION FUND SCHEME E - TIER I"
+        );
+        // No other provider is asked for a scheme name.
+        assert!(resolver.resolve(&"YAHOO".into(), &scheme).is_none());
     }
 
     #[test]

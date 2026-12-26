@@ -452,9 +452,9 @@ export function mapSymbol(
 }
 
 /**
- * NPS rows from a CDSL e-CAS (account "NPS PRAN") become manually priced
- * rupee assets named after the scheme, unless the person mapped the scheme
- * themselves.
+ * NPS rows (account "NPS PRAN", from a CDSL e-CAS or an NPS statement) become
+ * rupee assets named after the scheme, priced from NPS Trust's daily NAVs,
+ * unless the person mapped the scheme themselves.
  */
 export function withNpsDefaults<T extends ReturnType<typeof mapSymbol>>(
   mapped: T,
@@ -468,7 +468,7 @@ export function withNpsDefaults<T extends ReturnType<typeof mapSymbol>>(
     ...mapped,
     symbolName: mapped.symbolName ?? trimmed,
     quoteCcy: mapped.quoteCcy ?? "INR",
-    quoteMode: mapped.quoteMode ?? "MANUAL",
+    quoteMode: mapped.quoteMode ?? "MARKET",
   };
 }
 

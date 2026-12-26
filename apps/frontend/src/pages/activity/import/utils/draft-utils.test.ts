@@ -1238,21 +1238,21 @@ describe("createDraftActivities explicit activity mapping", () => {
 describe("withNpsDefaults", () => {
   const scheme = "HDFC PENSION FUND SCHEME C - TIER I";
 
-  it("makes NPS schemes manually priced rupee assets", () => {
+  it("makes NPS schemes market-priced rupee assets (NPS Trust's NAVs)", () => {
     expect(withNpsDefaults(mapSymbol(scheme, {}), scheme, "NPS PRAN")).toMatchObject({
       symbol: scheme,
       symbolName: scheme,
       quoteCcy: "INR",
-      quoteMode: "MANUAL",
+      quoteMode: "MARKET",
     });
   });
 
   it("keeps the person's own mapping and leaves other accounts alone", () => {
-    const meta = { [scheme]: { quoteMode: "MARKET", quoteCcy: "INR" } };
+    const meta = { [scheme]: { quoteMode: "MANUAL", quoteCcy: "INR" } };
     expect(
       withNpsDefaults(mapSymbol(scheme, { [scheme]: "X" }, meta), scheme, "NPS PRAN", meta)
         .quoteMode,
-    ).toBe("MARKET");
+    ).toBe("MANUAL");
     expect(withNpsDefaults(mapSymbol("INFY", {}), "INFY", "1208160012345678").quoteMode).toBe(
       undefined,
     );

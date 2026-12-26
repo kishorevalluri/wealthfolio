@@ -30,6 +30,7 @@ pub mod fixture;
 pub mod marketdata_app;
 pub mod metal_price_api;
 pub mod moex;
+pub mod nps_trust;
 pub mod nse_bhavcopy;
 pub mod openfigi;
 pub mod us_treasury_calc;

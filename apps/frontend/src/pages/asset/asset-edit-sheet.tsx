@@ -139,6 +139,7 @@ const PROVIDER_SYMBOL_HINTS: Record<string, string> = {
   YAHOO: "e.g. AAPL, LYMS.DE",
   AMFI: "e.g. 122639, INF879O01027",
   NSE_BHAVCOPY: "e.g. RELIANCE, INE002A01018",
+  NPS_TRUST: "e.g. SM007001, ICICI PENSION FUND SCHEME E - TIER I",
   COINGECKO: "e.g. bitcoin, ethereum",
   TWELVEDATA: "e.g. AAPL, EUR/USD",
 };
