@@ -80,7 +80,9 @@ function detectDefaultCurrency(locale?: string): string | undefined {
 // what onboarding puts on screen; everything else lives behind "Other".
 const popularLanguages = ["en", "fr", "de", "es", "zh", "ja", "ko"];
 
-const popularCurrencies = ["USD", "CAD", "EUR", "GBP"];
+// This build is for Indian investors, so rupees come first and are the default.
+const DEFAULT_CURRENCY = "INR";
+const popularCurrencies = ["INR", "USD", "EUR", "GBP"];
 
 const formattingRegions = [
   ["system", "system"],
@@ -105,7 +107,7 @@ const formattingRegions = [
   ["BG", "bulgaria"],
 ] as const;
 
-const popularFormattingRegions = ["system", "US", "CA", "GB"];
+const popularFormattingRegions = ["system", "IN", "US", "GB"];
 
 const TIMEZONE_FALLBACKS = [
   "UTC",
@@ -330,7 +332,7 @@ export const OnboardingStep2 = forwardRef<OnboardingStep2Handle, OnboardingStep2
 
     useEffect(() => {
       if (!initialValuesSet) {
-        const defaultCurrency = settings?.baseCurrency || detectDefaultCurrency() || "";
+        const defaultCurrency = settings?.baseCurrency || DEFAULT_CURRENCY;
         const defaultTimezone = settings?.timezone || detectBrowserTimezone();
         form.reset(
           { baseCurrency: defaultCurrency, timezone: defaultTimezone },
@@ -477,6 +479,7 @@ export const OnboardingStep2 = forwardRef<OnboardingStep2Handle, OnboardingStep2
                             ))}
                             <button
                               type="button"
+                              data-testid="currency-other-button"
                               onClick={() => setShowCurrencySearch(true)}
                               className="border-border bg-background hover:border-primary/50 hover:bg-accent ring-offset-background focus-visible:ring-ring inline-flex min-h-10 cursor-pointer items-center justify-center gap-1.5 rounded-md border px-3 py-2 text-sm font-medium whitespace-nowrap transition-colors focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-none"
                             >
@@ -638,6 +641,7 @@ export const OnboardingStep2 = forwardRef<OnboardingStep2Handle, OnboardingStep2
                   {filteredCurrencies.map((curr) => (
                     <button
                       key={curr.value}
+                      data-testid={`currency-option-${curr.value.toLowerCase()}`}
                       onClick={() => handleCurrencySelect(curr.value)}
                       className={`flex w-full items-center justify-between rounded-lg p-3 transition-all ${
                         currentCurrency === curr.value ? "bg-primary/10" : "hover:bg-accent"

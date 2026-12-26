@@ -82,7 +82,8 @@ impl Default for Settings {
             base_currency: "".to_string(),
             timezone: "".to_string(),
             onboarding_completed: false,
-            auto_update_check_enabled: true,
+            // Off by default: upstream releases don't carry this build's India features.
+            auto_update_check_enabled: false,
             menu_bar_visible: true,
             sync_enabled: true,
             restore_reconnect_required: false,

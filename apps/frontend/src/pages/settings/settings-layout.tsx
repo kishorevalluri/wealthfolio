@@ -3,6 +3,7 @@ import { Separator } from "@wealthfolio/ui/components/ui/separator";
 import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { Outlet, useLocation, useNavigate } from "react-router-dom";
+import { useWealthfolioConnect } from "@/features/wealthfolio-connect";
 import { useIsCompactTableViewport, usePlatform } from "@/hooks/use-platform";
 import { SidebarNav } from "./sidebar-nav";
 import { cardSurfaceClassName } from "@wealthfolio/ui/components/ui/card";
@@ -15,6 +16,8 @@ export default function SettingsLayout() {
   const { isTauri, isMobile } = usePlatform();
   // The embedded MCP server only ships in the desktop build & web server, not on iOS/Android app.
   const hasMcpServer = !(isTauri && isMobile);
+  // Connect is listed only in builds that are set up for it.
+  const { isEnabled: isConnectEnabled } = useWealthfolioConnect();
 
   const sections = useMemo(
     () => [
@@ -90,12 +93,16 @@ export default function SettingsLayout() {
       {
         title: t("settings:nav.sections.connections"),
         items: [
-          {
-            title: t("settings:nav.items.connect"),
-            href: "connect",
-            subtitle: t("settings:nav.subtitles.connect"),
-            icon: <Icons.CloudSync2 className="text-info size-6" />,
-          },
+          ...(isConnectEnabled
+            ? [
+                {
+                  title: t("settings:nav.items.connect"),
+                  href: "connect",
+                  subtitle: t("settings:nav.subtitles.connect"),
+                  icon: <Icons.CloudSync2 className="text-info size-6" />,
+                },
+              ]
+            : []),
           {
             title: t("settings:nav.items.market_data"),
             href: "market-data",
@@ -143,7 +150,7 @@ export default function SettingsLayout() {
         ],
       },
     ],
-    [t, hasMcpServer],
+    [t, hasMcpServer, isConnectEnabled],
   );
 
   // Check if we're on the main settings page (mobile) or a specific setting page
