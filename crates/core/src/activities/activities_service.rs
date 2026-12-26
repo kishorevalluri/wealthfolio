@@ -3365,6 +3365,11 @@ impl ActivityService {
         claimed: &HashSet<String>,
     ) -> Result<HashMap<usize, (String, String)>> {
         let mut matches = HashMap::new();
+        // Stored dates are instants; a statement row gives the day in the
+        // user's time zone (an import stores midnight there, which can be
+        // the previous day in UTC).
+        let timezone = self.configured_timezone();
+        let local_day = |trade: &Activity| activity_date_in_tz(trade.activity_date, timezone);
         let mut stored_by_account: HashMap<String, Vec<Activity>> = HashMap::new();
         // Stored trades already backing a row, by account and position.
         let mut used: HashSet<(String, usize)> = HashSet::new();
@@ -3383,10 +3388,9 @@ impl ActivityService {
             if !is_trade {
                 continue;
             }
-            let Some(date) = Self::parse_import_date_for_idempotency(&row.date) else {
+            let Some(date) = Self::import_row_local_date(&row.date, timezone) else {
                 continue;
             };
-            let date = date.date_naive();
             let account_id = row
                 .account_id
                 .as_deref()
@@ -3415,15 +3419,12 @@ impl ActivityService {
                         && !claimed.contains(&trade.id)
                         && trade.asset_id.as_deref() == Some(asset_id)
                         && trade.effective_type() == row.activity_type
-                        && trade.activity_date.date_naive() == date
+                        && local_day(trade) == date
                         && trade.quantity.map(|q| q.abs()) == Some(quantity)
                         && trade
                             .unit_price
                             .is_some_and(|p| (p - price).abs() <= price.abs() * Decimal::new(1, 4))
-                        && matches!(
-                            (trade.amount, row.amount),
-                            (Some(a), Some(b)) if (a.abs() - b.abs()).abs() <= Decimal::new(1, 2)
-                        )
+                        && Self::same_fund_amount(trade, row)
                         && !used.contains(&(account_id.clone(), *index))
                 });
                 if let Some((index, trade)) = same {
@@ -3440,7 +3441,7 @@ impl ActivityService {
             // Priced trades of this asset and type, by trade date.
             let mut by_date: BTreeMap<NaiveDate, Vec<(usize, &Activity)>> = BTreeMap::new();
             for (index, trade) in stored.iter().enumerate() {
-                let trade_date = trade.activity_date.date_naive();
+                let trade_date = local_day(trade);
                 if trade.asset_id.as_deref() == Some(asset_id)
                     && trade.effective_type() == row.activity_type
                     && trade.unit_price.is_some_and(|p| !p.is_zero())
@@ -3474,6 +3475,32 @@ impl ActivityService {
             }
         }
         Ok(matches)
+    }
+
+    /// The day an import row is on, in the user's time zone: a plain date is
+    /// that day; a timestamp is converted.
+    fn import_row_local_date(date: &str, timezone: Tz) -> Option<NaiveDate> {
+        let date = date.trim();
+        if let Ok(day) = NaiveDate::parse_from_str(date, "%Y-%m-%d") {
+            return Some(day);
+        }
+        Self::parse_import_date_for_idempotency(date)
+            .map(|instant| activity_date_in_tz(instant, timezone))
+    }
+
+    /// Two statements give one fund purchase's amount either before or after
+    /// its stamp duty, so the amounts may differ by the fee one of them
+    /// records.
+    fn same_fund_amount(trade: &Activity, row: &ActivityImport) -> bool {
+        let (Some(a), Some(b)) = (trade.amount, row.amount) else {
+            return false;
+        };
+        let fee = trade
+            .fee
+            .unwrap_or_default()
+            .abs()
+            .max(row.fee.unwrap_or_default().abs());
+        (a.abs() - b.abs()).abs() <= fee + Decimal::new(1, 2)
     }
 
     /// A mutual fund unit row with no exchange: an INF ISIN and no MIC.
