@@ -3838,6 +3838,73 @@ impl ActivityService {
         }
     }
 
+    /// An import row naming an NPS scheme ("ICICI PENSION FUND SCHEME E -
+    /// TIER I"), with no ISIN, exchange or provider of its own, and not
+    /// mapped to manual pricing.
+    fn is_nps_scheme_candidate(candidate: &ImportAssetCandidate) -> bool {
+        let blank = |v: Option<&str>| v.is_none_or(|v| v.trim().is_empty());
+        let manual = candidate
+            .quote_mode
+            .as_deref()
+            .is_some_and(|m| m.trim().eq_ignore_ascii_case("MANUAL"));
+        !manual
+            && blank(candidate.isin.as_deref())
+            && blank(candidate.exchange_mic.as_deref())
+            && blank(candidate.provider_id.as_deref())
+            && crate::lots::tax_service::is_nps_scheme_name(&candidate.symbol)
+    }
+
+    /// A new NPS scheme, priced from NPS Trust's daily NAVs. Its name is the
+    /// statement's, as written, which NPS Trust's provider matches to its
+    /// scheme id. A name NPS Trust can't be searched by (no class or no fund
+    /// manager in it) stays manually priced, from its own transactions.
+    fn nps_scheme_preview(candidate: ImportAssetCandidate) -> ImportAssetPreviewItem {
+        let name = candidate.symbol.trim().to_string();
+        let on_nps_trust = wealthfolio_market_data::is_nps_trust_scheme_name(&name);
+        let quote_ccy = candidate
+            .quote_ccy
+            .as_deref()
+            .map(str::trim)
+            .filter(|c| !c.is_empty())
+            .unwrap_or("INR")
+            .to_uppercase();
+        let draft = crate::assets::NewAsset {
+            id: None,
+            kind: AssetKind::Investment,
+            name: Some(name.clone()),
+            display_code: Some(name.clone()),
+            is_active: true,
+            quote_mode: if on_nps_trust {
+                QuoteMode::Market
+            } else {
+                QuoteMode::Manual
+            },
+            quote_ccy,
+            instrument_type: Some(InstrumentType::Equity),
+            instrument_symbol: Some(name.clone()),
+            instrument_exchange_mic: None,
+            provider_config: on_nps_trust.then(|| {
+                serde_json::json!({
+                    "preferred_provider": crate::quotes::constants::DATA_SOURCE_NPS_TRUST
+                })
+            }),
+            provider_id: None,
+            provider_symbol: None,
+            notes: None,
+            metadata: None,
+        };
+        ImportAssetPreviewItem {
+            key: candidate.key,
+            status: ImportAssetPreviewStatus::AutoResolvedNewAsset,
+            resolution_source: "nps_scheme".to_string(),
+            review_symbol: Some(name),
+            asset_id: None,
+            draft: Some(draft),
+            errors: None,
+            warnings: None,
+        }
+    }
+
     fn asset_to_new_asset_draft(asset: &crate::assets::Asset) -> crate::assets::NewAsset {
         crate::assets::NewAsset {
             id: Some(asset.id.clone()),
@@ -6096,11 +6163,18 @@ impl ActivityService {
                     activity.exchange_mic.as_deref(),
                 )
                 .is_some();
+            // An NPS scheme has no exchange either: NPS Trust prices it by
+            // its name.
+            let is_nps_scheme = is_equity
+                && resolved_mic.is_none()
+                && activity.isin.as_deref().is_none_or(|i| i.trim().is_empty())
+                && crate::lots::tax_service::is_nps_scheme_name(&activity.symbol);
             if is_equity
                 && resolved_mic.is_none()
                 && !is_manual_quote
                 && !is_delisted_merger
                 && !is_unlisted_fund
+                && !is_nps_scheme
                 && existing_id.is_none()
             {
                 activity.is_valid = false;
@@ -7987,6 +8061,12 @@ impl ActivityServiceTrait for ActivityService {
                 let indian = self.is_indian_candidate(&candidate, &account_currency_of(&candidate));
                 if let Some(merger) = Self::known_merger(&candidate, indian) {
                     return Self::delisted_preview(candidate, merger);
+                }
+
+                // An NPS scheme has no ISIN or exchange; NPS Trust prices it
+                // by its name, unless the person picked a provider for it.
+                if Self::is_nps_scheme_candidate(&candidate) {
+                    return Self::nps_scheme_preview(candidate);
                 }
 
                 let is_equity = resolved.instrument_type.as_ref() == Some(&InstrumentType::Equity);

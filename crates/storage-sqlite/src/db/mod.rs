@@ -2013,6 +2013,8 @@ mod india_default_cost_basis_tests;
 #[cfg(test)]
 mod nps_scheme_names_tests;
 #[cfg(test)]
+mod nps_trust_provider_tests;
+#[cfg(test)]
 mod nse_bhavcopy_provider_tests;
 #[cfg(test)]
 mod signature_default_theme_tests;
