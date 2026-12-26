@@ -1,7 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { ActivityType } from "@/lib/constants";
 import type { ActivityImport } from "@/lib/types";
-import { buildFundingActivities, shouldOfferFunding, tradeCashEffect } from "./funding-activities";
+import {
+  buildFundingActivities,
+  isNpsSwitch,
+  shouldOfferFunding,
+  tradeCashEffect,
+} from "./funding-activities";
 
 const labels = { deposit: "Money in (added)", withdrawal: "Money out (added)" };
 
@@ -218,5 +223,54 @@ describe("buildFundingActivities", () => {
   it("totals in whole paise so many small rows add up exactly", () => {
     const rows = Array.from({ length: 10 }, () => row({ amount: 0.1 }));
     expect(buildFundingActivities(rows, labels, 0, "UTC")[0]?.amount).toBe(1);
+  });
+});
+
+describe("NPS scheme switches", () => {
+  const OLD = "SAMPLE PENSION FUND SCHEME - CENTRAL GOVT";
+  const NEW = "SAMPLE PENSION FUND SCHEME E - TIER I";
+  const labels = { deposit: "Money in", withdrawal: "Money out" };
+
+  it("add no money in or out, even when the legs fall on different days", () => {
+    const rows = [
+      row({
+        symbol: OLD,
+        activityType: ActivityType.SELL,
+        date: "2024-03-01",
+        quantity: 100,
+        unitPrice: 20,
+        amount: 2000,
+        comment: "To Switch Out",
+      }),
+      row({
+        symbol: NEW,
+        activityType: ActivityType.BUY,
+        date: "2024-03-04",
+        quantity: 80,
+        unitPrice: 25,
+        amount: 2000,
+        comment: "By Switch In",
+      }),
+      row({
+        symbol: NEW,
+        activityType: ActivityType.BUY,
+        date: "2024-03-10",
+        quantity: 4,
+        unitPrice: 25,
+        amount: 100,
+        comment: "By Contribution for February,2024",
+      }),
+    ];
+    const funding = buildFundingActivities(rows, labels, 10);
+    expect(funding).toHaveLength(1);
+    expect(funding[0]).toMatchObject({ activityType: ActivityType.DEPOSIT, amount: 100 });
+  });
+
+  it("treat rebalancing as a switch but not a one-way switch between tiers", () => {
+    expect(isNpsSwitch({ symbol: NEW, comment: "By Auto Rebalancing" })).toBe(true);
+    expect(isNpsSwitch({ symbol: NEW, comment: "Scheme Change" })).toBe(true);
+    expect(isNpsSwitch({ symbol: NEW, comment: "By One Way Switch from Tier II" })).toBe(false);
+    expect(isNpsSwitch({ symbol: "INF000000AA1", comment: "Switch In" })).toBe(false);
+    expect(isNpsSwitch({ symbol: NEW, comment: "By Contribution" })).toBe(false);
   });
 });

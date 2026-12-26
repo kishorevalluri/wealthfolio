@@ -1068,6 +1068,15 @@
         "mismatchDescription": "بعد هذا الاستيراد لن تطابق هذه الكميات الكشف. ابحث عن صفقات من الوسيط لم تُستورد بعد، أو صفوف عُلّمت خطأً على أنها مستوردة.",
         "statement": "الكشف",
         "account": "الحساب بعد الاستيراد"
+      },
+      "npsOpening": {
+        "title": "An NPS statement starts with units the account doesn't hold on {{date}}",
+        "description": "Import the statements before this one to bring those units in. If you don't have them, add the opening units instead, at an estimated cost (the units at the statement's first NAV).",
+        "scheme": "Scheme",
+        "statement": "Statement",
+        "account": "Account",
+        "include": "Add opening units (estimated cost)",
+        "includeHelp": "Gains and returns before this date will be approximate."
       }
     },
     "reviewToolbar": {
@@ -1269,7 +1278,10 @@
       "nothingNew": "لا توجد إشعارات تداول منذ {{date}}.",
       "filesFetched": "إشعارات تداول من Gmail: {{count}}",
       "filesFetchedMore": "إشعارات تداول من Gmail: {{count}} (اجلب مرة أخرى للباقي)",
-      "filesLoaded": "إشعارات التداول المقروءة: {{count}}"
+      "filesLoaded": "إشعارات التداول المقروءة: {{count}}",
+      "npsSearch": "NPS statement search (optional)",
+      "npsSearchHelp": "Leave blank to look for NPS transaction statement mails, or use your own label, such as label:nps. The date is added for you.",
+      "sinceHelpFirstNps": "Leave blank to fetch the last year."
     }
   },
   "import_activities": "استيراد الأنشطة",

@@ -37,7 +37,10 @@ export function StatementBalanceCheck({
   accountColumn,
   accountMappings,
 }: StatementBalanceCheckProps) {
-  const { accounts } = useAccounts({ filterActive: false, includeArchived: true });
+  const { accounts } = useAccounts({
+    filterActive: false,
+    includeArchived: true,
+  });
   const groups = useMemo(() => {
     const byAccount = balancesByAccount({
       balances,
@@ -117,6 +120,8 @@ function AccountBalanceCheck({
       holdings: holdingsQuery.data.map((h) => ({
         assetId: h.instrument?.id,
         isin: h.instrument?.isin,
+        symbol: h.instrument?.symbol,
+        name: h.instrument?.name,
         quantity: h.quantity,
       })),
       laterActivities: laterQuery.data.map((a) => ({
@@ -136,7 +141,9 @@ function AccountBalanceCheck({
       <ImportAlert
         variant="success"
         title={withName(
-          t("activity:import.review.balanceCheck.matchTitle", { date: statementDate }),
+          t("activity:import.review.balanceCheck.matchTitle", {
+            date: statementDate,
+          }),
         )}
         description={t("activity:import.review.balanceCheck.matchDescription", {
           count: balances.length,
@@ -149,7 +156,9 @@ function AccountBalanceCheck({
     <ImportAlert
       variant="warning"
       title={withName(
-        t("activity:import.review.balanceCheck.mismatchTitle", { date: statementDate }),
+        t("activity:import.review.balanceCheck.mismatchTitle", {
+          date: statementDate,
+        }),
       )}
       description={t("activity:import.review.balanceCheck.mismatchDescription")}
     >
@@ -167,7 +176,7 @@ function AccountBalanceCheck({
         </thead>
         <tbody>
           {mismatches.map((m) => (
-            <tr key={m.isin}>
+            <tr key={m.isin || m.name}>
               <td className="py-1">
                 <span className="font-mono">{m.isin}</span>
                 {m.name && <span className="text-muted-foreground ms-2">{m.name}</span>}

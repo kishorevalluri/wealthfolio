@@ -1119,6 +1119,15 @@
         "mismatchDescription": "이번 가져오기 후에도 이 수량은 명세서와 맞지 않습니다. 아직 가져오지 않은 증권사 거래나 이미 가져온 것으로 잘못 표시된 행을 확인하세요.",
         "statement": "명세서",
         "account": "가져오기 후 계좌"
+      },
+      "npsOpening": {
+        "title": "An NPS statement starts with units the account doesn't hold on {{date}}",
+        "description": "Import the statements before this one to bring those units in. If you don't have them, add the opening units instead, at an estimated cost (the units at the statement's first NAV).",
+        "scheme": "Scheme",
+        "statement": "Statement",
+        "account": "Account",
+        "include": "Add opening units (estimated cost)",
+        "includeHelp": "Gains and returns before this date will be approximate."
       }
     },
     "status": {
@@ -1438,7 +1447,10 @@
       "nothingNew": "{{date}} 이후 거래 확인서가 없습니다.",
       "filesFetched": "Gmail 거래 확인서: {{count}}개",
       "filesFetchedMore": "Gmail 거래 확인서: {{count}}개(나머지는 다시 가져오세요)",
-      "filesLoaded": "읽은 거래 확인서: {{count}}개"
+      "filesLoaded": "읽은 거래 확인서: {{count}}개",
+      "npsSearch": "NPS statement search (optional)",
+      "npsSearchHelp": "Leave blank to look for NPS transaction statement mails, or use your own label, such as label:nps. The date is added for you.",
+      "sinceHelpFirstNps": "Leave blank to fetch the last year."
     }
   },
   "validation": {

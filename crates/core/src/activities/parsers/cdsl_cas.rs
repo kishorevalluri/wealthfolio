@@ -347,11 +347,11 @@ fn number_cell(text: &str) -> Option<Option<Decimal>> {
     Some(Some(if negative { -value } else { value }))
 }
 
-fn number(text: &str) -> Option<Decimal> {
+pub(crate) fn number(text: &str) -> Option<Decimal> {
     number_cell(text).flatten()
 }
 
-fn fmt(d: Decimal) -> String {
+pub(crate) fn fmt(d: Decimal) -> String {
     d.normalize().to_string()
 }
 
@@ -485,9 +485,18 @@ pub fn nps_scheme_name(text: &str) -> String {
         .ok()
         .and_then(|re| re.captures(&squashed))
         .map(|c| c[1].to_string());
-    match (manager, class, tier) {
-        (Some(manager), Some(class), Some(tier)) => {
+    // Government and corporate default schemes have no asset class or tier
+    // in their names ("SBI PENSION FUND SCHEME - CENTRAL GOVT").
+    let sector = ["CENTRAL GOVT", "STATE GOVT", "CORPORATE CG", "CORPORATE-CG"]
+        .iter()
+        .find(|s| squashed.contains(*s))
+        .map(|s| s.replace('-', " "));
+    match (manager, class, tier, sector) {
+        (Some(manager), Some(class), Some(tier), _) => {
             format!("{manager} PENSION FUND SCHEME {class} - TIER {tier}")
+        }
+        (Some(manager), None, _, Some(sector)) => {
+            format!("{manager} PENSION FUND SCHEME - {sector}")
         }
         _ => squashed,
     }
@@ -1457,6 +1466,26 @@ Closing Balance
         assert_eq!(sell[4], "27.624");
         assert_eq!(sell[6], "1000");
         assert_eq!(sell[8], "");
+    }
+
+    #[test]
+    fn nps_government_scheme_names_are_stable() {
+        assert_eq!(
+            nps_scheme_name("NPS TRUST- A/C - UTI PENSION FUND SCHEME - CENTRAL GOVT"),
+            "UTI PENSION FUND SCHEME - CENTRAL GOVT"
+        );
+        assert_eq!(
+            nps_scheme_name("SBI PENSION FUND SCHEME - CENTRAL GOVT"),
+            "SBI PENSION FUND SCHEME - CENTRAL GOVT"
+        );
+        assert_eq!(
+            nps_scheme_name("LIC PENSION FUND SCHEME  - STATE GOVT"),
+            "LIC PENSION FUND SCHEME - STATE GOVT"
+        );
+        assert_eq!(
+            nps_scheme_name("SBI PENSION FUND SCHEME - CORPORATE-CG"),
+            "SBI PENSION FUND SCHEME - CORPORATE CG"
+        );
     }
 
     #[test]

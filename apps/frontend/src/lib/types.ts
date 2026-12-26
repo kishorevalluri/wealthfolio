@@ -579,6 +579,7 @@ export type StatementType =
   | "NSDL_CAS"
   | "UPSTOX_TRADEBOOK"
   | "CONTRACT_NOTE"
+  | "NPS_STATEMENT"
   | "UNKNOWN";
 
 export interface ParsedPdfResult {

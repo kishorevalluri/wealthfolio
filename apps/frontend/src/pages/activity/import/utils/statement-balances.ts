@@ -11,6 +11,7 @@ import type { AccountStatementBalances } from "@/lib/types";
 export const HOLDING_BALANCE_LABEL = "HOLDING BALANCE";
 
 export interface StatementBalance {
+  /** The security's ISIN; empty for an NPS scheme, which has none. */
   isin: string;
   name: string;
   /** The statement's account for the row: a demat BO ID or a folio group. */
@@ -33,7 +34,24 @@ export interface BalanceMismatch {
 export interface HeldPosition {
   assetId?: string;
   isin?: string | null;
+  /** Symbol and name, which identify an NPS scheme (it has no ISIN). */
+  symbol?: string | null;
+  name?: string | null;
   quantity: number;
+}
+
+/**
+ * Key of an NPS scheme from its name, as the statement imports write it
+ * ("ICICI PENSION FUND SCHEME E - TIER I"). NPS schemes have no ISIN.
+ */
+export function npsSchemeKey(text: string | null | undefined): string | undefined {
+  const squashed = (text ?? "").trim().replace(/\s+/g, " ").toUpperCase();
+  return squashed.includes("PENSION FUND SCHEME") ? `NPS:${squashed}` : undefined;
+}
+
+/** Key a statement balance is compared under: its ISIN, or its NPS scheme. */
+function balanceKey(b: Pick<StatementBalance, "isin" | "name">): string {
+  return b.isin || npsSchemeKey(b.name) || "";
 }
 
 export interface LaterActivity {
@@ -105,10 +123,13 @@ const ACCOUNT_COLUMN = 7;
 export function statementBalancesFromRows(rows: string[][]): StatementBalance[] {
   const byKey = new Map<string, StatementBalance>();
   for (const row of rows) {
-    if (row[1] !== HOLDING_BALANCE_LABEL || !row[3]?.trim()) continue;
-    const isin = row[3].trim().toUpperCase();
+    if (row[1] !== HOLDING_BALANCE_LABEL) continue;
+    const isin = row[3]?.trim().toUpperCase() ?? "";
+    // An NPS scheme has no ISIN: its name identifies it.
+    const security = isin || npsSchemeKey(row[2]);
+    if (!security) continue;
     const account = row[ACCOUNT_COLUMN]?.trim() ?? "";
-    const key = `${account}|${isin}`;
+    const key = `${account}|${security}`;
     const existing = byKey.get(key);
     if (existing) {
       existing.quantity = Number((existing.quantity + toNumber(row[4])).toFixed(10));
@@ -191,7 +212,7 @@ export function balancesByAccount({
     if (!accountId) continue;
     const list = groups.get(accountId) ?? [];
     // Two statement accounts going to one account: add up their balances.
-    const same = list.find((x) => x.isin === b.isin);
+    const same = list.find((x) => balanceKey(x) === balanceKey(b));
     if (same) {
       same.quantity = Number((same.quantity + b.quantity).toFixed(10));
     } else {
@@ -219,7 +240,14 @@ export function statementsToSave(args: {
     .map(([accountId, list]) => ({
       accountId,
       statementDate: list[0]?.date ?? "",
-      balances: list.map((b) => ({ isin: b.isin, name: b.name, quantity: String(b.quantity) })),
+      // Only balances with an ISIN: the Health Center matches by ISIN.
+      balances: list
+        .filter((b) => b.isin)
+        .map((b) => ({
+          isin: b.isin,
+          name: b.name,
+          quantity: String(b.quantity),
+        })),
     }))
     .filter((s) => /^\d{4}-\d{2}-\d{2}$/.test(s.statementDate) && s.balances.length > 0);
 }
@@ -246,16 +274,20 @@ export function findBalanceMismatches({
   laterActivities: LaterActivity[];
   drafts: DraftActivity[];
 }): BalanceMismatch[] {
+  // Securities are keyed by ISIN, or by NPS scheme name for NPS.
   const isinByAsset = new Map<string, string>();
   const held = new Map<string, number>();
+  const draftKey = (d: DraftActivity) =>
+    d.isin?.trim().toUpperCase() || npsSchemeKey(d.symbol) || npsSchemeKey(d.symbolName);
   for (const h of holdings) {
-    const isin = h.isin?.trim().toUpperCase();
+    const isin = h.isin?.trim().toUpperCase() || npsSchemeKey(h.name) || npsSchemeKey(h.symbol);
     if (!isin) continue;
     if (h.assetId) isinByAsset.set(h.assetId, isin);
     held.set(shareOf(isin), (held.get(shareOf(isin)) ?? 0) + h.quantity);
   }
   for (const d of drafts) {
-    if (d.assetId && d.isin) isinByAsset.set(d.assetId, d.isin.trim().toUpperCase());
+    const key = draftKey(d);
+    if (d.assetId && key) isinByAsset.set(d.assetId, key);
   }
   const add = (isin: string | undefined, delta: number) => {
     if (!isin || delta === 0) return;
@@ -268,16 +300,16 @@ export function findBalanceMismatches({
   }
   for (const d of drafts) {
     if (!willImport(d)) continue;
-    const isin =
-      d.isin?.trim().toUpperCase() || (d.assetId ? isinByAsset.get(d.assetId) : undefined);
+    const isin = draftKey(d) || (d.assetId ? isinByAsset.get(d.assetId) : undefined);
     add(isin, quantitySign(d.activityType, d.subtype) * Math.abs(toNumber(d.quantity)));
   }
 
   // A split renumbers the ISIN, so one share's ISINs are counted together.
   const stated = new Map<string, StatementBalance>();
   for (const b of balances) {
-    const seen = stated.get(shareOf(b.isin));
-    stated.set(shareOf(b.isin), seen ? { ...b, quantity: seen.quantity + b.quantity } : { ...b });
+    const key = shareOf(balanceKey(b));
+    const seen = stated.get(key);
+    stated.set(key, seen ? { ...b, quantity: seen.quantity + b.quantity } : { ...b });
   }
 
   return [...stated.values()]
@@ -285,7 +317,7 @@ export function findBalanceMismatches({
       isin: b.isin,
       name: b.name,
       statement: b.quantity,
-      account: held.get(shareOf(b.isin)) ?? 0,
+      account: held.get(shareOf(balanceKey(b))) ?? 0,
     }))
     .filter((m) => Math.abs(m.statement - m.account) > TOLERANCE);
 }

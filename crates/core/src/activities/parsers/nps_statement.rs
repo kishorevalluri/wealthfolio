@@ -1,0 +1,866 @@
+//! NPS transaction statements from the Central Recordkeeping Agency (CRA).
+//!
+//! The CRA gives a subscriber the same statement in two forms: a yearly CSV
+//! download ("NPS Transaction Statement for Tier I Account", one financial
+//! year) and a monthly PDF sent by email. Both list, in order:
+//!
+//! - an investment summary and a scheme-wise summary (units and NAV of each
+//!   scheme on the last day),
+//! - contribution and redemption details (money in, by month),
+//! - transaction details: for each scheme, an opening balance, the units
+//!   credited or debited with amount and NAV, and a closing balance.
+//!
+//! The reader turns the document into a flat list of cells (CSV fields, or
+//! PDF text lines) and reads the transaction details from them. Output rows
+//! use the CDSL e-CAS layout ([`CDSL_HEADERS`]) and its NPS account key
+//! ([`NPS_ACCOUNT`]), so the `system_cdsl_cas` template, the closing-balance
+//! check and the NPS defaults of the import apply unchanged, and a scheme is
+//! named the same way whichever statement brought it in.
+
+use rust_decimal::Decimal;
+
+use super::cdsl_cas::{
+    fmt, nps_scheme_name, number, CDSL_HEADERS, HOLDING_BALANCE, LABEL_BUY, LABEL_SELL, NPS_ACCOUNT,
+};
+
+/// `Particulars` of the row that stands for a statement's opening units.
+/// The import review keeps these rows out unless the account lacks the units
+/// (the earlier statements weren't imported); their cost is an estimate, the
+/// opening units at the first NAV of the statement.
+pub const NPS_OPENING_PARTICULARS: &str = "Opening balance (estimated cost)";
+
+/// Whether the text is an NPS transaction statement.
+pub fn is_nps_statement(text: &str) -> bool {
+    let head: String = text.chars().take(4000).collect::<String>().to_uppercase();
+    head.contains("NPS TRANSACTION STATEMENT") && head.contains("PRAN")
+}
+
+/// Whether the bytes are a CSV (or text) NPS transaction statement.
+pub fn looks_like_nps_csv(content: &[u8]) -> bool {
+    if content.starts_with(b"%PDF") {
+        return false;
+    }
+    let head = &content[..content.len().min(4000)];
+    let text = String::from_utf8_lossy(head);
+    is_nps_statement(text.trim_start_matches('\u{feff}'))
+}
+
+/// Fields of one CSV line. Quotes may wrap a field; a leading `'` (the CRA
+/// writes the PRAN as `'1234...`) is dropped.
+fn csv_fields(line: &str) -> Vec<String> {
+    let mut fields = Vec::new();
+    let mut current = String::new();
+    let mut quoted = false;
+    let mut chars = line.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '"' if quoted && chars.peek() == Some(&'"') => {
+                current.push('"');
+                chars.next();
+            }
+            '"' => quoted = !quoted,
+            ',' if !quoted => fields.push(std::mem::take(&mut current)),
+            _ => current.push(c),
+        }
+    }
+    fields.push(current);
+    fields
+        .into_iter()
+        .map(|f| f.trim().trim_start_matches('\'').trim().to_string())
+        .collect()
+}
+
+/// The document as a list of non-empty cells.
+fn cells(text: &str, csv: bool) -> Vec<String> {
+    let text = text.trim_start_matches('\u{feff}');
+    let mut out = Vec::new();
+    for line in text.lines() {
+        if csv {
+            out.extend(csv_fields(line).into_iter().filter(|f| !f.is_empty()));
+        } else {
+            let t = line.trim();
+            if !t.is_empty() {
+                out.push(t.to_string());
+            }
+        }
+    }
+    out
+}
+
+const MONTHS: [&str; 12] = [
+    "JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC",
+];
+
+/// A statement date (`11-May-2010`, `02-Nov-26`) as `dd-Mon-yyyy`, the form
+/// the import reads for every Indian statement.
+fn statement_date(text: &str) -> Option<String> {
+    let parts: Vec<&str> = text.trim().split(['-', '/']).collect();
+    let [day, month, year] = parts.as_slice() else {
+        return None;
+    };
+    let day: u32 = day.parse().ok().filter(|d| (1..=31).contains(d))?;
+    let month_index = MONTHS.iter().position(|m| m.eq_ignore_ascii_case(month))?;
+    let year: u32 = match year.len() {
+        2 => 2000 + year.parse::<u32>().ok()?,
+        4 => year.parse().ok()?,
+        _ => return None,
+    };
+    let month = MONTHS[month_index];
+    let month = format!("{}{}", &month[..1], month[1..].to_lowercase());
+    Some(format!("{day:02}-{month}-{year}"))
+}
+
+fn is_date(text: &str) -> bool {
+    statement_date(text).is_some()
+}
+
+/// Column headings of the transaction tables.
+fn is_table_heading(text: &str) -> bool {
+    let t = text.trim().to_uppercase();
+    matches!(
+        t.as_str(),
+        "DATE" | "DESCRIPTION" | "AMOUNT" | "NAV" | "UNITS" | "PARTICULARS"
+    ) || t.starts_with("AMOUNT (")
+}
+
+/// Headings of the scheme-wise summary.
+fn is_summary_heading(text: &str) -> bool {
+    let t = text.trim().to_uppercase();
+    t.starts_with("PARTICULARS")
+        || t.starts_with("SCHEME WISE VALUE")
+        || t.starts_with("HOLDINGS(")
+        || t.contains("( U )")
+        || t.contains("( N )")
+        || t.contains("(IN RS)")
+}
+
+/// Units and NAV of each scheme from the scheme-wise summary.
+fn scheme_summary(cells: &[String]) -> Vec<(String, Decimal, Decimal)> {
+    let Some(start) = cells
+        .iter()
+        .position(|c| c.to_uppercase().contains("SCHEME WISE SUMMARY"))
+    else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    let mut name: Vec<&str> = Vec::new();
+    let mut numbers: Vec<Decimal> = Vec::new();
+    for cell in &cells[start + 1..] {
+        let upper = cell.to_uppercase();
+        if upper.starts_with("CHANGES MADE")
+            || upper.starts_with("CONTRIBUTION/REDEMPTION")
+            || upper.starts_with("TRANSACTION DETAILS")
+        {
+            break;
+        }
+        if is_summary_heading(cell) {
+            continue;
+        }
+        if let Some(n) = number(cell) {
+            numbers.push(n);
+            if numbers.len() == 3 && !name.is_empty() {
+                // Value, units, NAV.
+                out.push((nps_scheme_name(&name.join(" ")), numbers[1], numbers[2]));
+                name.clear();
+                numbers.clear();
+            }
+        } else {
+            if !numbers.is_empty() {
+                numbers.clear();
+                name.clear();
+            }
+            name.push(cell);
+        }
+    }
+    out
+}
+
+/// One row of a scheme's transaction table.
+struct TableRow {
+    date: String,
+    description: String,
+    numbers: Vec<Decimal>,
+}
+
+/// A year on its own ("2025", "2025."), as a description split at a comma
+/// ("By Contribution for September,2025") or wrapped onto the next line
+/// leaves it.
+fn is_year(text: &str) -> bool {
+    let t = text.trim().trim_end_matches('.');
+    t.len() == 4
+        && t.chars().all(|c| c.is_ascii_digit())
+        && t.parse::<u32>().is_ok_and(|y| (1990..=2100).contains(&y))
+}
+
+/// Whether a description ends with a month name ("... for September").
+fn ends_with_month(description: &[String]) -> bool {
+    description
+        .last()
+        .and_then(|d| d.trim_end_matches([',', ' ']).rsplit([' ', ',']).next())
+        .is_some_and(|word| {
+            word.len() >= 3
+                && MONTHS.iter().any(|m| word.to_uppercase().starts_with(m))
+                && word.chars().all(|c| c.is_ascii_alphabetic())
+        })
+}
+
+/// Lines of the statement's own header, which a PDF repeats at the top of
+/// each page and which name no scheme ("NPS Transaction Statement for Tier I
+/// Account", the PRAN, the period).
+fn is_page_header(upper: &str) -> bool {
+    upper.contains("STATEMENT") || upper.contains("ACCOUNT") || upper.starts_with("PRAN")
+}
+
+/// Whether text gathered before a table's headings names a scheme: a
+/// pension fund, or one of the fund managers.
+fn names_a_scheme(name: &str) -> bool {
+    let upper = name.to_uppercase();
+    upper.contains("PENSION") || nps_scheme_name(name).contains("PENSION FUND SCHEME")
+}
+
+/// Each scheme's transaction table, in statement order.
+fn transaction_tables(cells: &[String]) -> Vec<(String, Vec<TableRow>)> {
+    let Some(start) = cells
+        .iter()
+        .position(|c| c.trim().eq_ignore_ascii_case("TRANSACTION DETAILS"))
+    else {
+        return Vec::new();
+    };
+    let mut tables: Vec<(String, Vec<TableRow>)> = Vec::new();
+    let mut pending_name: Vec<&str> = Vec::new();
+    let mut i = start + 1;
+    while i < cells.len() {
+        let cell = cells[i].as_str();
+        let upper = cell.to_uppercase();
+        if upper.starts_with("NOTE:") || upper.starts_with("NOTES") {
+            break;
+        }
+        if is_table_heading(cell) {
+            // Headings repeated on a new page, with no scheme name before
+            // them, continue the current table.
+            if upper == "DATE" && !pending_name.is_empty() {
+                let name = pending_name.join(" ");
+                if names_a_scheme(&name) {
+                    tables.push((nps_scheme_name(&name), Vec::new()));
+                }
+                pending_name.clear();
+            }
+            i += 1;
+            continue;
+        }
+        if let (Some(date), Some((_, rows))) = (statement_date(cell), tables.last_mut()) {
+            // Description lines, then up to three numbers: amount, NAV and
+            // units, or fewer when a cell is blank (the units alone for an
+            // opening or closing balance).
+            let mut description: Vec<String> = Vec::new();
+            let mut numbers = Vec::new();
+            let mut j = i + 1;
+            while j < cells.len() {
+                let next = cells[j].as_str();
+                if is_date(next) || is_table_heading(next) {
+                    break;
+                }
+                if numbers.is_empty() && is_year(next) && ends_with_month(&description) {
+                    // The year of "for September,2025", split off.
+                    if let Some(last) = description.last_mut() {
+                        *last = format!("{},{}", last.trim_end_matches(','), next.trim());
+                    }
+                } else if let Some(n) = number(next) {
+                    if description.is_empty() || numbers.len() == 3 {
+                        break;
+                    }
+                    numbers.push(n);
+                } else if numbers.is_empty() && description.len() < 4 {
+                    description.push(next.to_string());
+                } else {
+                    break;
+                }
+                j += 1;
+            }
+            rows.push(TableRow {
+                date,
+                description: description.join(" "),
+                numbers,
+            });
+            i = j;
+            continue;
+        }
+        if number(cell).is_none() {
+            // A scheme's name, possibly over two lines. Anything else here
+            // (a page header between tables) is not part of a name.
+            let name_part = !is_page_header(&upper)
+                && (["PENSION", "SCHEME", "TIER", "POP", "GOVT"]
+                    .iter()
+                    .any(|w| upper.contains(w))
+                    || upper.starts_with('-'));
+            if name_part {
+                pending_name.push(cell);
+            } else {
+                pending_name.clear();
+            }
+        }
+        i += 1;
+    }
+    tables
+}
+
+/// A scheme's name reduced to its letters and digits, to match the
+/// scheme-wise summary with a transaction table.
+fn scheme_key(name: &str) -> String {
+    name.chars()
+        .filter(char::is_ascii_alphanumeric)
+        .collect::<String>()
+        .to_uppercase()
+}
+
+/// Amount, NAV and units of a transaction row. A row with a blank cell has
+/// fewer numbers; the units are always the last. With two, the other is the
+/// NAV when it is close to the scheme's NAV around then (`nav_near`), and
+/// otherwise the amount. With the units alone, the NAV is `nav_near`.
+fn row_values(
+    numbers: &[Decimal],
+    nav_near: Option<Decimal>,
+) -> Option<(Decimal, Decimal, Decimal)> {
+    match *numbers {
+        [amount, nav, units] => Some((amount, nav, units)),
+        [other, units] if !units.is_zero() => {
+            let looks_like_nav = nav_near.is_some_and(|near| {
+                !near.is_zero() && ((other.abs() / near) - Decimal::ONE).abs() < Decimal::new(5, 1)
+            });
+            if looks_like_nav {
+                Some((
+                    (other.abs() * units).round_dp(2) * sign(units),
+                    other.abs(),
+                    units,
+                ))
+            } else {
+                Some((other, (other / units).abs().round_dp(4), units))
+            }
+        }
+        [units] if !units.is_zero() => {
+            let nav = nav_near?;
+            Some(((nav * units).round_dp(2), nav, units))
+        }
+        _ => None,
+    }
+}
+
+fn sign(d: Decimal) -> Decimal {
+    if d < Decimal::ZERO {
+        -Decimal::ONE
+    } else {
+        Decimal::ONE
+    }
+}
+
+fn row(
+    date: &str,
+    label: &str,
+    scheme: &str,
+    units: Decimal,
+    nav: Decimal,
+    amount: Decimal,
+    particulars: &str,
+) -> Vec<String> {
+    vec![
+        date.to_string(),
+        label.to_string(),
+        scheme.to_string(),
+        String::new(),
+        fmt(units),
+        fmt(nav),
+        fmt(amount),
+        NPS_ACCOUNT.to_string(),
+        String::new(),
+        String::new(),
+        particulars.to_string(),
+    ]
+}
+
+/// Read an NPS transaction statement (see the module docs). `csv` says
+/// whether the text is the yearly CSV (fields split by commas) or text read
+/// from the monthly PDF (one cell a line).
+///
+/// Rows, in the [`CDSL_HEADERS`] layout:
+/// - a credit of units is a `BUY` and a debit (charges, a correction, a
+///   withdrawal or switch) a `SELL`, with amount, NAV and units;
+/// - each scheme's opening units, when there are any, as a `BUY` dated on
+///   the opening day with [`NPS_OPENING_PARTICULARS`], priced at the
+///   scheme's first NAV in the statement;
+/// - each scheme's closing units as a `HOLDING BALANCE` row, at the NAV of
+///   the scheme-wise summary.
+pub fn parse_nps_statement(text: &str, csv: bool) -> (Vec<String>, Vec<Vec<String>>) {
+    let headers = CDSL_HEADERS.iter().map(|h| h.to_string()).collect();
+    let cells = cells(text, csv);
+    let summary = scheme_summary(&cells);
+    let mut transactions = Vec::new();
+    let mut openings = Vec::new();
+    let mut holdings = Vec::new();
+
+    for (scheme, rows) in transaction_tables(&cells) {
+        let full_rows = || {
+            rows.iter()
+                .filter(|r| r.numbers.len() == 3 && !r.numbers[1].is_zero())
+        };
+        let first_nav = full_rows().next().map(|r| r.numbers[1].abs());
+        let last_nav = full_rows().next_back().map(|r| r.numbers[1].abs());
+        // The summary and the table can spell a scheme differently where the
+        // name doesn't normalise (run-together words), so compare letters.
+        let key = scheme_key(&scheme);
+        let summary_nav = summary
+            .iter()
+            .find(|(name, _, _)| scheme_key(name) == key)
+            .map(|(_, _, nav)| *nav)
+            .filter(|nav| !nav.is_zero());
+        let mut nav_so_far = first_nav.or(summary_nav);
+        for r in &rows {
+            let lower = r.description.to_lowercase();
+            if lower.contains("opening balance") {
+                let units = r.numbers.last().copied().unwrap_or_default();
+                if units > Decimal::ZERO {
+                    if let Some(nav) = first_nav.or(summary_nav) {
+                        openings.push(row(
+                            &r.date,
+                            LABEL_BUY,
+                            &scheme,
+                            units,
+                            nav,
+                            (units * nav).round_dp(2),
+                            NPS_OPENING_PARTICULARS,
+                        ));
+                    }
+                }
+            } else if lower.contains("closing balance") {
+                let units = r.numbers.last().copied().unwrap_or_default();
+                // No NAV at all would give the holding a price of 0.
+                let Some(nav) = summary_nav.or(last_nav) else {
+                    continue;
+                };
+                holdings.push(row(
+                    &r.date,
+                    HOLDING_BALANCE,
+                    &scheme,
+                    units,
+                    nav,
+                    (units * nav).round_dp(2),
+                    "",
+                ));
+            } else if let Some((amount, nav, units)) = row_values(&r.numbers, nav_so_far) {
+                if units.is_zero() {
+                    continue;
+                }
+                if r.numbers.len() == 3 {
+                    nav_so_far = Some(nav.abs());
+                }
+                let label = if units < Decimal::ZERO || amount < Decimal::ZERO {
+                    LABEL_SELL
+                } else {
+                    LABEL_BUY
+                };
+                transactions.push(row(
+                    &r.date,
+                    label,
+                    &scheme,
+                    units.abs(),
+                    nav.abs(),
+                    amount.abs(),
+                    r.description.trim_end_matches('.'),
+                ));
+            }
+        }
+    }
+
+    let mut out = openings;
+    out.extend(transactions);
+    out.extend(holdings);
+    (headers, out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Made-up statements in the CRA layouts; no real subscriber's data.
+    const YEARLY_CSV: &str = "NPS Transaction Statement for Tier I Account\n\
+\n\
+Subscriber Details\n\
+\n\
+PRAN,'999900001111\n\
+Subscriber Name,SAMPLE SUBSCRIBER\n\
+\n\
+Investment Details - Scheme Wise Summary\n\
+Particulars,Scheme wise Value of your Holdings(Investments) (in Rs) (E = U * N),Total Units ( U ),NAV as on 31-Mar-2015 ( N ),\n\
+SBI PENSION FUND SCHEME - CENTRAL GOVT,2200.00,200.0000,11.0000,\n\
+NPS TRUST- A/C - UTI PENSION FUND SCHEME - CENTRAL GOVT,1050.00,100.0000,10.5000,\n\
+\n\
+ Contribution/Redemption Details during the selected period\n\
+\n\
+Date,Particulars,Uploaded By,Employee Contribution(Rs),Employer's Contribution(Rs),Total(Rs),\n\
+10-May-2014,For April 2014,Sample Office,500.00,500.00,1000.00,\n\
+\n\
+Transaction Details\n\
+\n\
+\n\
+SBI PENSION FUND SCHEME - CENTRAL GOVT\n\
+Date,Description,Amount (in Rs),NAV,Units\n\
+01-Apr-2014,Opening balance,,,150.0000\n\
+10-May-2014,By Contribution for April2014.,520.00,10.4000,50.0000\n\
+20-Mar-2015,Units adjusted due to review of transactions as directed by PFRDA,(104.00),10.4000,(10.0000)\n\
+25-Mar-2015,By Contribution for April2014.,108.00,10.8000,10.0000\n\
+31-Mar-2015,Closing Balance,,,200.0000\n\
+\n\
+\n\
+NPS TRUST- A/C - UTI PENSION FUND SCHEME - CENTRAL GOVT\n\
+Date,Description,Amount (in Rs),NAV,Units\n\
+01-Apr-2014,Opening balance,,,0.0000\n\
+10-May-2014,By Contribution for April2014.,1000.00,10.0000,100.0000\n\
+31-Mar-2015,Closing Balance,,,100.0000\n";
+
+    // Text as the PDF reader gives it: one cell a line, names wrapped.
+    const MONTHLY_PDF_TEXT: &str = "NPS TRANSACTION STATEMENT\n\
+Oct 01, 2025 To Oct 31, 2025\n\
+NPS Transaction Statement for Tier I Account\n\
+PRAN\n\
+999900002222\n\
+Investment Details - Scheme Wise Summary\n\
+Particulars\n\
+Scheme wise Value of your\n\
+Holdings(Investments) (in Rs) ( E = U * N)\n\
+Total Units ( U )\n\
+NAV ( N )\n\
+ICICI PENSION FUND SCHEME E - TIER I POP\n\
+12,345.60\n\
+1,234.5600\n\
+10.0000\n\
+NPS TRUST- A/C HDFC PENSION FUND MANAGEMENT LIMITED SCHEME\n\
+C - TIER I POP\n\
+2,000.00\n\
+100.0000\n\
+20.0000\n\
+Changes made during the selected period\n\
+No change affected in this period.\n\
+Transaction Details\n\
+NPS TRUST- A/C HDFC PENSION FUND MANAGEMENT LIMITED SCHEME C\n\
+- TIER I POP\n\
+Date\n\
+ Description \n\
+Amount\n\
+NAV\n\
+Units\n\
+01-Oct-25\n\
+Opening Balance\n\
+90.0000\n\
+03-Oct-25\n\
+By Contribution for September,2025\n\
+200.00\n\
+20.0000\n\
+10.0000\n\
+31-Oct-25\n\
+Closing Balance\n\
+100.0000\n\
+ICICI PENSION FUND SCHEME E - TIER I POP\n\
+Date\n\
+ Description \n\
+Amount\n\
+NAV\n\
+Units\n\
+01-Oct-25\n\
+Opening Balance\n\
+1,134.5600\n\
+03-Oct-25\n\
+By Contribution for September,2025\n\
+1,000.00\n\
+10.0000\n\
+100.0000\n\
+15-Oct-25\n\
+Billing for Q2 2025-2026\n\
+(1.00)\n\
+10.0000\n\
+(0.1000)\n\
+31-Oct-25\n\
+Closing Balance\n\
+1,234.4600\n\
+Note:\n\
+1\n\
+The 'Investment Details' section gives an overall status\n";
+
+    fn col(rows: &[Vec<String>], label: &str) -> Vec<Vec<String>> {
+        rows.iter().filter(|r| r[1] == label).cloned().collect()
+    }
+
+    #[test]
+    fn recognises_statements() {
+        assert!(is_nps_statement(YEARLY_CSV));
+        assert!(is_nps_statement(MONTHLY_PDF_TEXT));
+        assert!(looks_like_nps_csv(YEARLY_CSV.as_bytes()));
+        assert!(!looks_like_nps_csv(
+            b"%PDF-1.4 NPS Transaction Statement PRAN"
+        ));
+        assert!(!is_nps_statement("Date,Symbol,Quantity\n2024-01-01,ABC,1"));
+    }
+
+    #[test]
+    fn reads_the_yearly_csv() {
+        let (headers, rows) = parse_nps_statement(YEARLY_CSV, true);
+        assert_eq!(headers.len(), CDSL_HEADERS.len());
+
+        let buys = col(&rows, LABEL_BUY);
+        let sells = col(&rows, LABEL_SELL);
+        let holdings = col(&rows, HOLDING_BALANCE);
+
+        // SBI: opening 150 units, contributions of 50 and 10; UTI: one of 100.
+        assert_eq!(buys.len(), 4);
+        let opening = &buys[0];
+        assert_eq!(opening[0], "01-Apr-2014");
+        assert_eq!(opening[2], "SBI PENSION FUND SCHEME - CENTRAL GOVT");
+        assert_eq!(opening[4], "150");
+        assert_eq!(opening[5], "10.4");
+        assert_eq!(opening[6], "1560");
+        assert_eq!(opening[10], NPS_OPENING_PARTICULARS);
+
+        let contribution = &buys[1];
+        assert_eq!(contribution[0], "10-May-2014");
+        assert_eq!(contribution[4], "50");
+        assert_eq!(contribution[5], "10.4");
+        assert_eq!(contribution[6], "520");
+        assert_eq!(contribution[7], NPS_ACCOUNT);
+        assert_eq!(contribution[10], "By Contribution for April2014");
+
+        assert_eq!(sells.len(), 1);
+        assert_eq!(sells[0][0], "20-Mar-2015");
+        assert_eq!(sells[0][4], "10");
+        assert_eq!(sells[0][6], "104");
+
+        assert_eq!(holdings.len(), 2);
+        assert_eq!(holdings[0][0], "31-Mar-2015");
+        assert_eq!(holdings[0][4], "200");
+        assert_eq!(holdings[0][5], "11");
+        assert_eq!(holdings[1][2], "UTI PENSION FUND SCHEME - CENTRAL GOVT");
+        assert_eq!(holdings[1][4], "100");
+        assert_eq!(holdings[1][5], "10.5");
+    }
+
+    #[test]
+    fn units_add_up_to_the_closing_balance() {
+        for (text, csv) in [(YEARLY_CSV, true), (MONTHLY_PDF_TEXT, false)] {
+            let (_, rows) = parse_nps_statement(text, csv);
+            for holding in col(&rows, HOLDING_BALANCE) {
+                let units = |label: &str| -> Decimal {
+                    rows.iter()
+                        .filter(|r| r[1] == label && r[2] == holding[2])
+                        .map(|r| r[4].parse::<Decimal>().unwrap())
+                        .sum()
+                };
+                let net = units(LABEL_BUY) - units(LABEL_SELL);
+                assert_eq!(
+                    net,
+                    holding[4].parse::<Decimal>().unwrap(),
+                    "{}",
+                    holding[2]
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn reads_the_monthly_pdf_text() {
+        let (_, rows) = parse_nps_statement(MONTHLY_PDF_TEXT, false);
+        let buys = col(&rows, LABEL_BUY);
+        let sells = col(&rows, LABEL_SELL);
+        let holdings = col(&rows, HOLDING_BALANCE);
+
+        // Two opening balances and two contributions.
+        assert_eq!(buys.len(), 4);
+        assert!(buys
+            .iter()
+            .any(|r| r[2] == "HDFC PENSION FUND SCHEME C - TIER I"
+                && r[0] == "03-Oct-2025"
+                && r[4] == "10"
+                && r[5] == "20"
+                && r[10] == "By Contribution for September,2025"));
+        assert!(buys
+            .iter()
+            .any(|r| r[2] == "ICICI PENSION FUND SCHEME E - TIER I"
+                && r[10] == NPS_OPENING_PARTICULARS
+                && r[4] == "1134.56"));
+
+        // CRA charges are taken as units.
+        assert_eq!(sells.len(), 1);
+        assert_eq!(sells[0][2], "ICICI PENSION FUND SCHEME E - TIER I");
+        assert_eq!(sells[0][4], "0.1");
+        assert_eq!(sells[0][6], "1");
+        assert_eq!(sells[0][10], "Billing for Q2 2025-2026");
+
+        assert_eq!(holdings.len(), 2);
+        let hdfc = holdings
+            .iter()
+            .find(|r| r[2] == "HDFC PENSION FUND SCHEME C - TIER I")
+            .unwrap();
+        assert_eq!(hdfc[0], "31-Oct-2025");
+        assert_eq!(hdfc[4], "100");
+        assert_eq!(hdfc[5], "20");
+    }
+
+    #[test]
+    fn a_scheme_switch_is_a_sale_and_a_purchase_of_the_same_value() {
+        let text = "NPS Transaction Statement for Tier I Account\n\
+PRAN,'999900003333\n\
+Transaction Details\n\
+SAMPLE OLD\n\
+LIC PENSION FUND SCHEME - CENTRAL GOVT\n\
+Date,Description,Amount (in Rs),NAV,Units\n\
+01-Apr-2020,Opening balance,,,100.0000\n\
+15-Jun-2020,To Switch Out,(2000.00),20.0000,(100.0000)\n\
+31-Mar-2021,Closing Balance,,,0.0000\n\
+ICICI PENSION FUND SCHEME E - TIER I\n\
+Date,Description,Amount (in Rs),NAV,Units\n\
+01-Apr-2020,Opening balance,,,0.0000\n\
+17-Jun-2020,By Switch In,2000.00,25.0000,80.0000\n\
+31-Mar-2021,Closing Balance,,,80.0000\n";
+        let (_, rows) = parse_nps_statement(text, true);
+        let out = col(&rows, LABEL_SELL);
+        let into: Vec<_> = col(&rows, LABEL_BUY)
+            .into_iter()
+            .filter(|r| r[10] != NPS_OPENING_PARTICULARS)
+            .collect();
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0][2], "LIC PENSION FUND SCHEME - CENTRAL GOVT");
+        assert_eq!((out[0][4].as_str(), out[0][6].as_str()), ("100", "2000"));
+        assert_eq!(out[0][10], "To Switch Out");
+        assert_eq!(into.len(), 1);
+        assert_eq!(into[0][2], "ICICI PENSION FUND SCHEME E - TIER I");
+        assert_eq!((into[0][4].as_str(), into[0][6].as_str()), ("80", "2000"));
+        assert_eq!(into[0][10], "By Switch In");
+        // The emptied scheme still gets its closing balance of 0.
+        let holdings = col(&rows, HOLDING_BALANCE);
+        assert!(holdings
+            .iter()
+            .any(|r| r[2].starts_with("LIC") && r[4] == "0"));
+    }
+
+    #[test]
+    fn a_year_split_from_the_description_stays_in_it() {
+        // An unquoted comma in the CSV, and a PDF description wrapped onto a
+        // second line, both leave the year on its own before the amount.
+        let csv = "NPS Transaction Statement for Tier I Account\n\
+PRAN,'999900004444\n\
+Transaction Details\n\
+SBI PENSION FUND SCHEME E - TIER I\n\
+Date,Description,Amount (in Rs),NAV,Units\n\
+01-Apr-2025,Opening balance,,,0.0000\n\
+03-Oct-2025,By Contribution for September,2025.,300.00,30.0000,10.0000\n\
+31-Mar-2026,Closing Balance,,,10.0000\n";
+        let pdf = "NPS Transaction Statement for Tier I Account\nPRAN\n999900004444\n\
+Transaction Details\nSBI PENSION FUND SCHEME E - TIER I\nDate\nDescription\nAmount\nNAV\nUnits\n\
+01-Oct-25\nOpening Balance\n0.0000\n03-Oct-25\nBy Contribution for September\n2025\n\
+300.00\n30.0000\n10.0000\n31-Oct-25\nClosing Balance\n10.0000\n";
+        for (text, is_csv) in [(csv, true), (pdf, false)] {
+            let (_, rows) = parse_nps_statement(text, is_csv);
+            let buys = col(&rows, LABEL_BUY);
+            assert_eq!(buys.len(), 1, "{is_csv}");
+            assert_eq!(buys[0][4], "10");
+            assert_eq!(buys[0][5], "30");
+            assert_eq!(buys[0][6], "300");
+            assert_eq!(buys[0][10], "By Contribution for September,2025");
+        }
+    }
+
+    #[test]
+    fn a_repeated_page_header_does_not_start_a_scheme() {
+        let pdf = "NPS Transaction Statement for Tier I Account\nPRAN\n999900005555\n\
+Transaction Details\nICICI PENSION FUND SCHEME E - TIER I POP\nDate\nDescription\nAmount\nNAV\nUnits\n\
+01-Oct-25\nOpening Balance\n10.0000\n03-Oct-25\nBy Contribution for September,2025\n\
+100.00\n10.0000\n10.0000\n\
+NPS Transaction Statement for Tier I Account\nPage 2 of 4\nDate\nDescription\nAmount\nNAV\nUnits\n\
+17-Oct-25\nBy Contribution for September,2025\n50.00\n10.0000\n5.0000\n\
+31-Oct-25\nClosing Balance\n25.0000\n";
+        let (_, rows) = parse_nps_statement(pdf, false);
+        assert!(rows
+            .iter()
+            .all(|r| r[2] == "ICICI PENSION FUND SCHEME E - TIER I"));
+        assert_eq!(col(&rows, HOLDING_BALANCE)[0][4], "25");
+        assert_eq!(col(&rows, LABEL_BUY).len(), 3);
+    }
+
+    #[test]
+    fn rows_with_a_blank_cell_keep_their_units() {
+        // A switch with no amount, and one with no NAV: the units still count.
+        let csv = "NPS Transaction Statement for Tier I Account\n\
+PRAN,'999900006666\n\
+Transaction Details\n\
+UTI PENSION FUND SCHEME - CENTRAL GOVT\n\
+Date,Description,Amount (in Rs),NAV,Units\n\
+01-Apr-2020,Opening balance,,,0.0000\n\
+10-May-2020,By Contribution for April2020.,1000.00,20.0000,50.0000\n\
+15-Jun-2020,To Switch Out,,20.0000,(20.0000)\n\
+16-Jun-2020,To Switch Out,(600.00),,(30.0000)\n\
+31-Mar-2021,Closing Balance,,,0.0000\n";
+        let (_, rows) = parse_nps_statement(csv, true);
+        let sells = col(&rows, LABEL_SELL);
+        assert_eq!(sells.len(), 2);
+        assert_eq!(
+            (
+                sells[0][4].as_str(),
+                sells[0][5].as_str(),
+                sells[0][6].as_str()
+            ),
+            ("20", "20", "400")
+        );
+        assert_eq!(
+            (
+                sells[1][4].as_str(),
+                sells[1][5].as_str(),
+                sells[1][6].as_str()
+            ),
+            ("30", "20", "600")
+        );
+    }
+
+    #[test]
+    fn the_closing_nav_survives_a_summary_spelled_differently() {
+        // Names the reader can't normalise, spelled with other spacing in the
+        // summary than in the table.
+        let csv = "NPS Transaction Statement for Tier I Account\n\
+PRAN,'999900007777\n\
+Investment Details - Scheme Wise Summary\n\
+Particulars,Scheme wise Value of your Holdings (in Rs),Total Units ( U ),NAV ( N ),\n\
+NEWCO PENSIONFUND SCHEME X TIER I,330.00,30.0000,11.0000,\n\
+Transaction Details\n\
+NEWCO PENSION FUND SCHEME X TIER I\n\
+Date,Description,Amount (in Rs),NAV,Units\n\
+01-Apr-2020,Opening balance,,,0.0000\n\
+10-May-2020,By Contribution,300.00,10.0000,30.0000\n\
+31-Mar-2021,Closing Balance,,,30.0000\n";
+        let (_, rows) = parse_nps_statement(csv, true);
+        let holding = &col(&rows, HOLDING_BALANCE)[0];
+        assert_eq!(holding[5], "11");
+    }
+
+    #[test]
+    fn reads_dates_in_both_forms() {
+        assert_eq!(
+            statement_date("11-May-2010").as_deref(),
+            Some("11-May-2010")
+        );
+        assert_eq!(statement_date("02-NOV-26").as_deref(), Some("02-Nov-2026"));
+        assert_eq!(statement_date("2-Nov-2026").as_deref(), Some("02-Nov-2026"));
+        assert_eq!(statement_date("Nov 30, 2026"), None);
+        assert_eq!(statement_date("1,984.1283"), None);
+    }
+
+    #[test]
+    fn csv_fields_handle_quotes_and_the_pran_apostrophe() {
+        assert_eq!(
+            csv_fields("PRAN,'999900001111"),
+            vec!["PRAN".to_string(), "999900001111".to_string()]
+        );
+        assert_eq!(
+            csv_fields("\"A, B\",1,\"say \"\"hi\"\"\""),
+            vec![
+                "A, B".to_string(),
+                "1".to_string(),
+                "say \"hi\"".to_string()
+            ]
+        );
+    }
+}

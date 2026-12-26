@@ -1,5 +1,5 @@
 import type { GmailAttachment, GmailBroker } from "@/adapters";
-import type { ParsedPdfResult } from "@/lib/types";
+import type { ParsedPdfResult, StatementType } from "@/lib/types";
 
 import { NotAllContractNotesError } from "./contract-notes";
 
@@ -7,12 +7,19 @@ export const GMAIL_BROKERS: { id: GmailBroker; label: string }[] = [
   { id: "zerodha", label: "Zerodha" },
   { id: "upstox", label: "Upstox" },
   { id: "dhan", label: "Dhan" },
+  { id: "nps", label: "NPS statements" },
 ];
 
 /** The broker named in an account's name, if any ("Zerodha - Kishore" → zerodha). */
 export function guessGmailBroker(accountName: string | null | undefined): GmailBroker | null {
   const name = (accountName ?? "").toLowerCase();
+  if (/\bnps\b|pension/.test(name)) return "nps";
   return GMAIL_BROKERS.find(({ id }) => name.includes(id))?.id ?? null;
+}
+
+/** What a Gmail fetch brings in: contract notes, or the CRA's NPS statements. */
+export function gmailStatementType(broker: GmailBroker): StatementType {
+  return broker === "nps" ? "NPS_STATEMENT" : "CONTRACT_NOTE";
 }
 
 /** Mail attachments as files for the usual PDF import; same names get a suffix. */
@@ -55,15 +62,17 @@ function toError(err: unknown): Error {
 /**
  * Parse several PDFs with one password (tried in each case). Without
  * `skipOtherPdfs` the first failure is thrown. With it (mails from Gmail), a
- * PDF that fails or isn't a contract note is left out; it throws only when no
- * password was given yet (so the user is asked once) or no contract note is
- * left (a password error first, as the PAN is most likely wrong).
+ * PDF that fails or isn't of the `expected` type (contract notes, or NPS
+ * statements) is left out; it throws only when no password was given yet (so
+ * the user is asked once) or none of that type is left (a password error
+ * first, as the password is most likely wrong).
  */
 export async function parsePdfBatch(
   files: File[],
   password: string | undefined,
   parse: (file: File, password?: string) => Promise<ParsedPdfResult>,
   skipOtherPdfs: boolean,
+  expected: StatementType = "CONTRACT_NOTE",
 ): Promise<{ fileName: string; result: ParsedPdfResult }[]> {
   let variants = pdfPasswordVariants(password);
   const results: { fileName: string; result: ParsedPdfResult }[] = [];
@@ -91,7 +100,7 @@ export async function parsePdfBatch(
     if (passwordProblem) skippedPasswordError ??= lastError;
   }
   if (!skipOtherPdfs) return results;
-  const kept = results.filter(({ result }) => result.statementType === "CONTRACT_NOTE");
+  const kept = results.filter(({ result }) => result.statementType === expected);
   if (kept.length === 0) {
     if (skippedPasswordError) throw toError(skippedPasswordError);
     throw new NotAllContractNotesError(results[0]?.fileName ?? files[0]?.name ?? "");

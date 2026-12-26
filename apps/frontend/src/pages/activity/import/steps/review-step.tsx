@@ -10,6 +10,7 @@ import { useTranslation } from "react-i18next";
 import { ImportAlert } from "../components/import-alert";
 import { ImportReviewGrid } from "../components/import-review-grid";
 import { StatementBalanceCheck } from "../components/statement-balance-check";
+import { NpsOpeningCheck } from "../components/nps-opening-check";
 import {
   bulkForceImportDrafts,
   bulkSetCurrency,
@@ -102,7 +103,10 @@ export function ReviewStep() {
   const compareNames = useNameComparator();
   const { parsedRows, mapping, draftActivities } = state;
   const isValidating = state.isValidating;
-  const { accounts = [] } = useAccounts({ filterActive: true, includeArchived: false });
+  const { accounts = [] } = useAccounts({
+    filterActive: true,
+    includeArchived: false,
+  });
   const accountHeader = primaryHeader(mapping?.fieldMappings?.[ImportFormat.ACCOUNT]);
   const statementAccountColumn = accountHeader ? state.headers.indexOf(accountHeader) : -1;
 
@@ -128,7 +132,14 @@ export function ReviewStep() {
 
   // Calculate filter stats (counts by status)
   const filterStats = useMemo(() => {
-    const counts = { all: 0, errors: 0, warnings: 0, duplicates: 0, skipped: 0, valid: 0 };
+    const counts = {
+      all: 0,
+      errors: 0,
+      warnings: 0,
+      duplicates: 0,
+      skipped: 0,
+      valid: 0,
+    };
     counts.all = draftActivities.length;
     for (const d of draftActivities) {
       if (d.status === "error") counts.errors++;
@@ -173,21 +184,31 @@ export function ReviewStep() {
         value: "skipped",
         count: filterStats.skipped,
       },
-      { label: t("activity:import.review.statusValid"), value: "valid", count: filterStats.valid },
+      {
+        label: t("activity:import.review.statusValid"),
+        value: "valid",
+        count: filterStats.valid,
+      },
     ].filter((o) => o.count > 0);
 
     return {
       // Types and symbols are machine identifiers; only account names use the
       // UI-language collator.
-      types: Array.from(types, ([value, count]) => ({ label: value, value, count })).sort((a, b) =>
-        a.label.localeCompare(b.label),
-      ),
-      accounts: Array.from(accounts, ([value, count]) => ({ label: value, value, count })).sort(
-        (a, b) => compareNames(a.label, b.label),
-      ),
-      symbols: Array.from(symbols, ([value, count]) => ({ label: value, value, count })).sort(
-        (a, b) => a.label.localeCompare(b.label),
-      ),
+      types: Array.from(types, ([value, count]) => ({
+        label: value,
+        value,
+        count,
+      })).sort((a, b) => a.label.localeCompare(b.label)),
+      accounts: Array.from(accounts, ([value, count]) => ({
+        label: value,
+        value,
+        count,
+      })).sort((a, b) => compareNames(a.label, b.label)),
+      symbols: Array.from(symbols, ([value, count]) => ({
+        label: value,
+        value,
+        count,
+      })).sort((a, b) => a.label.localeCompare(b.label)),
       statuses,
     };
   }, [draftActivities, filterStats, t, compareNames]);
@@ -202,7 +223,10 @@ export function ReviewStep() {
     );
 
     if (statusFilter.size === 0) {
-      return { facetFilteredDrafts: draftsMatchingFacetFilters, nonSelectableRowIndexes: [] };
+      return {
+        facetFilteredDrafts: draftsMatchingFacetFilters,
+        nonSelectableRowIndexes: [],
+      };
     }
 
     if (statusFilter.size === 1 && statusFilter.has("duplicate")) {
@@ -334,7 +358,10 @@ export function ReviewStep() {
           { accountId: newAccountId },
           accountTypeById,
         );
-        const mergedDraft = { ...currentDraft, ...accountUpdates } as DraftActivity;
+        const mergedDraft = {
+          ...currentDraft,
+          ...accountUpdates,
+        } as DraftActivity;
         const nextCandidate = buildImportAssetCandidateFromDraft(mergedDraft);
         const validation = validateDraft(mergedDraft, accountTypeById);
         const shouldRevalidateStatus = currentDraft.status !== "skipped";
@@ -458,8 +485,12 @@ export function ReviewStep() {
           variant={hasErrors ? "destructive" : "warning"}
           title={
             hasErrors
-              ? t("activity:import.review.rowNeedsFixing", { count: filterStats.errors })
-              : t("activity:import.review.warningsToReview", { count: warningCount })
+              ? t("activity:import.review.rowNeedsFixing", {
+                  count: filterStats.errors,
+                })
+              : t("activity:import.review.warningsToReview", {
+                  count: warningCount,
+                })
           }
           description={
             hasErrors
@@ -467,7 +498,9 @@ export function ReviewStep() {
                   valid: validCount,
                   all: filterStats.all,
                 })
-              : t("activity:import.review.warningsDescription", { all: filterStats.all })
+              : t("activity:import.review.warningsDescription", {
+                  all: filterStats.all,
+                })
           }
         >
           <div className="mt-2 flex flex-wrap gap-2">
@@ -477,7 +510,9 @@ export function ReviewStep() {
                 className="border-destructive/50 text-destructive hover:bg-destructive-subtle hover:text-destructive-subtle-foreground cursor-pointer"
                 onClick={() => setStatusFilter(new Set(["error"]))}
               >
-                {t("activity:import.review.errorsBadge", { count: filterStats.errors })}
+                {t("activity:import.review.errorsBadge", {
+                  count: filterStats.errors,
+                })}
               </Badge>
             )}
             {filterStats.warnings > 0 && (
@@ -486,7 +521,9 @@ export function ReviewStep() {
                 className="border-warning/50 text-warning-subtle-foreground hover:bg-warning-subtle cursor-pointer"
                 onClick={() => setStatusFilter(new Set(["warning"]))}
               >
-                {t("activity:import.review.warningsBadge", { count: filterStats.warnings })}
+                {t("activity:import.review.warningsBadge", {
+                  count: filterStats.warnings,
+                })}
               </Badge>
             )}
             {filterStats.duplicates > 0 && (
@@ -495,7 +532,9 @@ export function ReviewStep() {
                 className="border-warning/50 text-warning-subtle-foreground hover:bg-warning-subtle cursor-pointer"
                 onClick={() => setStatusFilter(new Set(["duplicate"]))}
               >
-                {t("activity:import.review.duplicatesBadge", { count: filterStats.duplicates })}
+                {t("activity:import.review.duplicatesBadge", {
+                  count: filterStats.duplicates,
+                })}
               </Badge>
             )}
           </div>
@@ -514,10 +553,14 @@ export function ReviewStep() {
       ) : (
         <ImportAlert
           variant="success"
-          title={t("activity:import.review.allValidTitle", { all: filterStats.all })}
+          title={t("activity:import.review.allValidTitle", {
+            all: filterStats.all,
+          })}
           description={t("activity:import.review.allValidDescription")}
         />
       )}
+
+      {!state.validationError && !isStale && <NpsOpeningCheck drafts={draftActivities} />}
 
       {state.statementBalances.length > 0 && !state.validationError && !isStale && (
         <StatementBalanceCheck
@@ -533,7 +576,9 @@ export function ReviewStep() {
       <div className="flex flex-col gap-3">
         <div className="flex flex-wrap items-center gap-2">
           <span className="text-muted-foreground me-1 text-sm">
-            {t("activity:import.review.activitiesCount", { count: filterStats.all })}
+            {t("activity:import.review.activitiesCount", {
+              count: filterStats.all,
+            })}
           </span>
           <FacetedFilter
             title={t("activity:import.review.filterType")}

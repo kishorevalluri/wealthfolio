@@ -894,9 +894,9 @@
       "statementAccount": "Statement account",
       "statementAccountHelp": "This statement covers more than one demat account or folio group. Pick the one this account holds; its holdings replace the account's. All adds them together.",
       "statementAccountAll": "All accounts on the statement",
-      "notAllContractNotes": "{{file}} is not a broker contract note. Several files can be imported together only when they are all contract notes.",
-      "onlyPdfsTogether": "Pick only PDF contract notes to import several files together.",
-      "filesSelected": "{{count}} PDF files"
+      "notAllContractNotes": "{{file}} doesn't match the other files. Several files can be imported together only when they are all contract notes, or all NPS statements.",
+      "onlyPdfsTogether": "Pick only PDF contract notes, or NPS statements (PDF or CSV), to import several files together.",
+      "filesSelected": "{{count}} files"
     },
     "parseSettings": {
       "title": "Parse Settings",
@@ -1132,6 +1132,15 @@
         "mismatchDescription": "After this import, these quantities won't match the statement. Look for trades not yet imported from your broker, or rows marked as already imported that aren't.",
         "statement": "Statement",
         "account": "Account after import"
+      },
+      "npsOpening": {
+        "title": "An NPS statement starts with units the account doesn't hold on {{date}}",
+        "description": "Import the statements before this one to bring those units in. If you don't have them, add the opening units instead, at an estimated cost (the units at the statement's first NAV).",
+        "scheme": "Scheme",
+        "statement": "Statement",
+        "account": "Account",
+        "include": "Add opening units (estimated cost)",
+        "includeHelp": "Gains and returns before this date will be approximate."
       }
     },
     "status": {
@@ -1439,8 +1448,8 @@
     },
     "gmail": {
       "button": "Fetch from Gmail",
-      "title": "Fetch contract notes from Gmail",
-      "description": "Downloads new contract notes from your Gmail and reads them here for review. Nothing is imported until you confirm.",
+      "title": "Fetch from Gmail",
+      "description": "Downloads new contract notes or NPS statements from your Gmail and reads them here for review. Nothing is imported until you confirm.",
       "address": "Gmail address",
       "appPassword": "Google app password",
       "appPasswordKeep": "Saved (leave blank to keep)",
@@ -1452,15 +1461,18 @@
       "connectedAs": "Connected as {{email}}",
       "change": "Change",
       "remove": "Remove",
-      "broker": "Broker",
+      "broker": "What to fetch",
       "since": "Mail from",
       "sinceHelpLast": "Leave blank to fetch mail since the last fetch on {{date}}.",
       "sinceHelpFirst": "Leave blank to fetch the last 60 days.",
       "fetch": "Fetch",
-      "nothingNew": "No contract notes found since {{date}}.",
-      "filesFetched": "Contract notes from Gmail: {{count}}",
-      "filesFetchedMore": "Contract notes from Gmail: {{count}} (fetch again for the rest)",
-      "filesLoaded": "Contract notes read: {{count}}"
+      "nothingNew": "Nothing new found since {{date}}.",
+      "filesFetched": "Files from Gmail: {{count}}",
+      "filesFetchedMore": "Files from Gmail: {{count}} (fetch again for the rest)",
+      "filesLoaded": "Files read: {{count}}",
+      "npsSearch": "NPS statement search (optional)",
+      "npsSearchHelp": "Leave blank to look for NPS transaction statement mails, or use your own label, such as label:nps. The date is added for you.",
+      "sinceHelpFirstNps": "Leave blank to fetch the last year."
     }
   },
   "validation": {

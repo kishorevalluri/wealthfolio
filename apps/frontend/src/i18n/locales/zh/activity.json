@@ -1119,6 +1119,15 @@
         "mismatchDescription": "本次导入后，这些数量仍与对账单不符。请检查尚未导入的券商交易，或被误判为已导入的行。",
         "statement": "对账单",
         "account": "导入后的账户"
+      },
+      "npsOpening": {
+        "title": "An NPS statement starts with units the account doesn't hold on {{date}}",
+        "description": "Import the statements before this one to bring those units in. If you don't have them, add the opening units instead, at an estimated cost (the units at the statement's first NAV).",
+        "scheme": "Scheme",
+        "statement": "Statement",
+        "account": "Account",
+        "include": "Add opening units (estimated cost)",
+        "includeHelp": "Gains and returns before this date will be approximate."
       }
     },
     "status": {
@@ -1438,7 +1447,10 @@
       "nothingNew": "{{date}} 以来没有成交单。",
       "filesFetched": "来自 Gmail 的成交单：{{count}} 份",
       "filesFetchedMore": "来自 Gmail 的成交单：{{count}} 份（其余请再次获取）",
-      "filesLoaded": "已读取成交单：{{count}} 份"
+      "filesLoaded": "已读取成交单：{{count}} 份",
+      "npsSearch": "NPS statement search (optional)",
+      "npsSearchHelp": "Leave blank to look for NPS transaction statement mails, or use your own label, such as label:nps. The date is added for you.",
+      "sinceHelpFirstNps": "Leave blank to fetch the last year."
     }
   },
   "validation": {

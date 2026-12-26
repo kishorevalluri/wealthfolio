@@ -760,7 +760,10 @@ export function createDraftActivities(
   defaultAccountId: string,
   validAccountIds?: Set<string>,
   accountTypeById?: Map<string, string>,
-  options?: { importProfile?: ActivityImportProfile; skippedRowIndexes?: readonly number[] },
+  options?: {
+    importProfile?: ActivityImportProfile;
+    skippedRowIndexes?: readonly number[];
+  },
 ): DraftActivity[] {
   const { fieldMappings, activityMappings, symbolMappings, accountMappings, symbolMappingMeta } =
     mapping;
@@ -1031,10 +1034,37 @@ export function createDraftActivities(
       } as DraftActivity,
     ];
   });
-  return pairCorporateActionConversions(
-    drafts,
-    (draft) => getColumnValue(draft.rawRow, ImportFormat.ACTIVITY_TYPE),
-    accountTypeById,
+  return holdBackNpsOpenings(
+    pairCorporateActionConversions(
+      drafts,
+      (draft) => getColumnValue(draft.rawRow, ImportFormat.ACTIVITY_TYPE),
+      accountTypeById,
+    ),
+  );
+}
+
+/**
+ * `Particulars` the NPS statement reader gives the row standing for a
+ * statement's opening units (see `NPS_OPENING_PARTICULARS` in the parser).
+ */
+export const NPS_OPENING_COMMENT = "Opening balance (estimated cost)";
+
+export const NPS_OPENING_SKIP_REASON = "NPS opening balance";
+
+export function isNpsOpeningDraft(draft: Pick<DraftActivity, "comment">): boolean {
+  return draft.comment?.trim() === NPS_OPENING_COMMENT;
+}
+
+/**
+ * An NPS statement's opening units are already in the account when earlier
+ * statements were imported, so their rows start out left out. The review
+ * step offers to include them when the account lacks the units.
+ */
+function holdBackNpsOpenings(drafts: DraftActivity[]): DraftActivity[] {
+  return drafts.map((draft) =>
+    isNpsOpeningDraft(draft) && draft.status !== "error"
+      ? { ...draft, status: "skipped", skipReason: NPS_OPENING_SKIP_REASON }
+      : draft,
   );
 }
 
