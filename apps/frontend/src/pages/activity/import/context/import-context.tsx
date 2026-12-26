@@ -556,7 +556,6 @@ interface ImportContextValue {
 
 const ImportContext = createContext<ImportContextValue | null>(null);
 
-// Inline helper — avoids a circular import with draft-utils (which imports DraftActivity from here)
 /** Removes one message from a field's issues (and its local-message record). */
 export function dropIssue(
   errors: Record<string, string[]>,
@@ -580,6 +579,7 @@ export function dropIssue(
   return { errors: nextErrors, localErrorMessages: nextLocal };
 }
 
+// Inline helper — avoids a circular import with draft-utils (which imports DraftActivity from here)
 function mergeIssueMaps(
   current: Record<string, string[]>,
   incoming: Record<string, string[]>,
