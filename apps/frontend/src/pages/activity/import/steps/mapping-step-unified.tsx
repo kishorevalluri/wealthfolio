@@ -20,6 +20,7 @@ import { useTranslation } from "react-i18next";
 import { CSVFileViewer } from "../components/csv-file-viewer";
 import { ImportAlert } from "../components/import-alert";
 import { MappingTable } from "../components/mapping-table";
+import { AccountIdDisplayCell } from "../components/mapping-table-cells";
 import {
   setMapping,
   setParseConfig,
@@ -32,6 +33,7 @@ import {
 import { TemplatePicker } from "../components/template-picker";
 import { computeFieldMappings, useImportMapping } from "../hooks/use-import-mapping";
 import { autoMatchAccountMappings, collectCsvAccountValues } from "../utils/account-matching";
+import { idleStatementAccounts, withIdleStatementAccounts } from "../utils/statement-balances";
 import { ACTIVITY_SKIP, isCorporateActionLabel, isFieldMapped } from "../utils/draft-utils";
 import { symbolIsIdentified, findMappedActivityType } from "../utils/validation-utils";
 import {
@@ -212,7 +214,10 @@ export function MappingStepUnified() {
 
       const currentMappings = localMapping.accountMappings;
       const accountMappings = autoMatchAccountMappings(
-        collectCsvAccountValues(parsedRows, headers, value.trim()),
+        withIdleStatementAccounts(
+          collectCsvAccountValues(parsedRows, headers, value.trim()),
+          state.statementBalances,
+        ),
         accounts,
         currentMappings,
       );
@@ -226,6 +231,7 @@ export function MappingStepUnified() {
       headers,
       localMapping.accountMappings,
       parsedRows,
+      state.statementBalances,
       updateMapping,
     ],
   );
@@ -304,6 +310,13 @@ export function MappingStepUnified() {
       (account) => !validAccountIds.has(account) && !localMapping.accountMappings?.[account],
     );
   }, [distinctAccountIds, localMapping.accountMappings, validAccountIds]);
+
+  // Statement accounts with holdings but no rows this month: the table can't
+  // show them, so they are linked here for the holdings check (optional).
+  const idleAccounts = useMemo(
+    () => idleStatementAccounts(state.statementBalances, distinctAccountIds),
+    [distinctAccountIds, state.statementBalances],
+  );
 
   // A statement lists each folio or demat account apart; one click puts every
   // one not yet linked in the account chosen in Upload.
@@ -1101,6 +1114,31 @@ export function MappingStepUnified() {
               name: selectedAccount.name,
             })}
           </Button>
+        </ImportAlert>
+      )}
+
+      {idleAccounts.length > 0 && localMapping.fieldMappings[ImportFormat.ACCOUNT] && (
+        <ImportAlert
+          variant="info"
+          size="sm"
+          title={t("activity:import.mapping.idleAccountsTitle")}
+          description={t("activity:import.mapping.idleAccountsDescription")}
+          className="shrink-0"
+        >
+          <div className="mt-2 flex flex-col gap-2" data-testid="idle-statement-accounts">
+            {idleAccounts.map((key) => (
+              <div key={key} className="max-w-md">
+                <AccountIdDisplayCell
+                  csvAccountId={key}
+                  mappedAccountId={
+                    accounts.find((a) => a.id === localMapping.accountMappings?.[key])?.name
+                  }
+                  isInvalid={false}
+                  handleAccountIdMapping={handleAccountIdMapping}
+                />
+              </div>
+            ))}
+          </div>
         </ImportAlert>
       )}
 

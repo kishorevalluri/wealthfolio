@@ -967,6 +967,8 @@
       "noCsvDescription": "前に戻って有効なファイルをアップロードしてください。",
       "accountsUnlinkedTitle": "このファイルの一部の口座がまだ紐付けられていません",
       "accountsUnlinkedDescription": "明細書にはフォリオや証券口座が個別に記載されています。下の表でそれぞれに口座を選ぶか、すべてを{{name}}にまとめてください。",
+      "idleAccountsTitle": "取引のない明細書内の口座",
+      "idleAccountsDescription": "保有銘柄を明細書と照合するため、それぞれを口座に紐付けてください。任意：インポートされるものはありません。",
       "assignAllToSelected": "すべて{{name}}にまとめる",
       "accountAssignmentRequired": "口座の割り当てが必要です",
       "accountAssignmentBlankRows": "すべてのCSV行を口座にマッピングしてください。{{count}}行がまだ未設定です。アップロードでデフォルト口座を選択するか、口座列を入力してください。",

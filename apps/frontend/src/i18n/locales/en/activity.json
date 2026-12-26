@@ -976,6 +976,8 @@
       "noCsvDescription": "Please go back and upload a valid file.",
       "accountsUnlinkedTitle": "Some accounts in this file aren't linked yet",
       "accountsUnlinkedDescription": "Statements list each folio or demat account on its own. Pick an account for each in the table below, or put them all in {{name}}.",
+      "idleAccountsTitle": "Accounts in this statement with no transactions",
+      "idleAccountsDescription": "Link each to its account so its holdings are checked against the statement. Optional: nothing is imported for them.",
       "assignAllToSelected": "Put all in {{name}}",
       "accountAssignmentRequired": "Account assignment required",
       "accountAssignmentBlankRows": "Map every CSV row to an account. {{count}} rows are still blank, so choose a default account in Upload or fill the account column.",

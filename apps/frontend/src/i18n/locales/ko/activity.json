@@ -967,6 +967,8 @@
       "noCsvDescription": "뒤로 돌아가서 유효한 파일을 업로드해 주세요.",
       "accountsUnlinkedTitle": "이 파일의 일부 계좌가 아직 연결되지 않았습니다",
       "accountsUnlinkedDescription": "명세서에는 폴리오나 증권 계좌가 각각 따로 나옵니다. 아래 표에서 각각 계좌를 고르거나 모두 {{name}}에 넣으세요.",
+      "idleAccountsTitle": "거래가 없는 명세서 내 계좌",
+      "idleAccountsDescription": "보유 종목을 명세서와 대조하려면 각각을 계좌에 연결하세요. 선택 사항: 가져오는 항목은 없습니다.",
       "assignAllToSelected": "모두 {{name}}에 넣기",
       "accountAssignmentRequired": "계좌 지정이 필요합니다",
       "accountAssignmentBlankRows": "모든 CSV 행을 계좌에 매핑하세요. {{count}}개 행이 아직 비어 있습니다. 업로드에서 기본 계좌를 선택하거나 계좌 열을 채워 주세요.",

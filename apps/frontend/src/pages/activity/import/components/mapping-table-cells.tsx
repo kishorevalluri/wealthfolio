@@ -232,7 +232,7 @@ interface AccountIdDisplayCellProps {
   handleAccountIdMapping: (csvAccountId: string, accountId: string) => void;
 }
 
-function AccountIdDisplayCell({
+export function AccountIdDisplayCell({
   csvAccountId,
   mappedAccountId,
   isInvalid,

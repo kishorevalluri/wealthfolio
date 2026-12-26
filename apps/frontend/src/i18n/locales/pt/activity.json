@@ -995,6 +995,8 @@
       "noCsvDescription": "Volte e envie um arquivo válido.",
       "accountsUnlinkedTitle": "Algumas contas deste arquivo ainda não estão vinculadas",
       "accountsUnlinkedDescription": "Os extratos listam cada fólio ou conta de custódia separadamente. Escolha uma conta para cada uma na tabela abaixo, ou coloque todas em {{name}}.",
+      "idleAccountsTitle": "Contas deste extrato sem movimentos",
+      "idleAccountsDescription": "Vincule cada uma à sua conta para conferir as posições com o extrato. Opcional: nada é importado para elas.",
       "assignAllToSelected": "Colocar todas em {{name}}",
       "accountAssignmentRequired": "Atribuição de conta necessária",
       "accountAssignmentBlankRows": "Atribua cada linha do CSV a uma conta. {{count}} linhas ainda estão em branco; escolha uma conta padrão em Enviar ou preencha a coluna de conta.",

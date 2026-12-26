@@ -967,6 +967,8 @@
       "noCsvDescription": "请返回并上传一个有效的文件。",
       "accountsUnlinkedTitle": "此文件中的部分账户尚未关联",
       "accountsUnlinkedDescription": "对账单会分别列出每个基金账户或证券账户。请在下表中为每个账户选择，或全部放入{{name}}。",
+      "idleAccountsTitle": "本对账单中没有交易的账户",
+      "idleAccountsDescription": "将每个账户关联到对应账户，以便与对账单核对持仓。可选：不会导入任何内容。",
       "assignAllToSelected": "全部放入{{name}}",
       "accountAssignmentRequired": "需要分配账户",
       "accountAssignmentBlankRows": "请将每一行 CSV 映射到一个账户。仍有 {{count}} 行为空，请在“上传”中选择默认账户或填写账户列。",

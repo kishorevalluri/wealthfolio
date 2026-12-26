@@ -331,6 +331,35 @@ export function statementHoldingRows(rows: string[][]): string[][] {
   return rows.filter((row) => row[1] === HOLDING_BALANCE_LABEL && toNumber(row[4]) !== 0);
 }
 
+/**
+ * Statement accounts that hold securities but have no rows to import (no
+ * trades that month), in the order they appear. A folio group is left out:
+ * it is checked against the mutual fund account without a link.
+ */
+export function idleStatementAccounts(
+  balances: StatementBalance[],
+  accountsWithRows: readonly string[],
+): string[] {
+  const withRows = new Set(accountsWithRows.map((a) => a.trim()));
+  const idle = new Set<string>();
+  for (const b of balances) {
+    const key = b.account.trim();
+    if (key && !withRows.has(key) && !isMfFolioKey(key)) idle.add(key);
+  }
+  return [...idle];
+}
+
+/**
+ * The account values of a file's rows plus its statement accounts with no
+ * rows, so those are matched to app accounts (by number or name) too.
+ */
+export function withIdleStatementAccounts(
+  rowAccounts: string[],
+  balances: StatementBalance[],
+): string[] {
+  return [...rowAccounts, ...idleStatementAccounts(balances, rowAccounts)];
+}
+
 /** Statement accounts (BO IDs and folio groups) in the order they appear. */
 export function statementAccounts(rows: string[][]): string[] {
   const seen = new Set<string>();

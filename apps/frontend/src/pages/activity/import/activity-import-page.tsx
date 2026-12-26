@@ -58,6 +58,7 @@ import {
   holdingsImportHasAssets,
 } from "./utils/asset-review-utils";
 import { autoMatchAccountMappings, collectCsvAccountValues } from "./utils/account-matching";
+import { withIdleStatementAccounts } from "./utils/statement-balances";
 import {
   ACTIVITY_SKIP,
   isCorporateActionLabel,
@@ -511,10 +512,13 @@ function ImportWizardContent() {
           !existingAccountMappings[""]
             ? { ...existingAccountMappings, "": state.accountId }
             : autoMatchAccountMappings(
-                collectCsvAccountValues(
-                  state.parsedRows,
-                  state.headers,
-                  mergedFieldMappings[ImportFormat.ACCOUNT],
+                withIdleStatementAccounts(
+                  collectCsvAccountValues(
+                    state.parsedRows,
+                    state.headers,
+                    mergedFieldMappings[ImportFormat.ACCOUNT],
+                  ),
+                  state.statementBalances,
                 ),
                 accounts ?? [],
                 existingAccountMappings,

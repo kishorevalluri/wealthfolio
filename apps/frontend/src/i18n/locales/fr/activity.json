@@ -995,6 +995,8 @@
       "noCsvDescription": "Veuillez revenir en arrière et téléverser un fichier valide.",
       "accountsUnlinkedTitle": "Certains comptes de ce fichier ne sont pas encore associés",
       "accountsUnlinkedDescription": "Les relevés listent chaque folio ou compte-titres séparément. Choisissez un compte pour chacun dans le tableau, ou placez-les tous dans {{name}}.",
+      "idleAccountsTitle": "Comptes de ce relevé sans opérations",
+      "idleAccountsDescription": "Associez chacun à son compte pour vérifier ses positions avec le relevé. Facultatif : rien n'est importé pour eux.",
       "assignAllToSelected": "Tout placer dans {{name}}",
       "accountAssignmentRequired": "Affectation de compte requise",
       "accountAssignmentBlankRows": "Associez chaque ligne du CSV à un compte. {{count}} lignes sont encore vides, choisissez donc un compte par défaut à l'étape Téléversement ou remplissez la colonne du compte.",
