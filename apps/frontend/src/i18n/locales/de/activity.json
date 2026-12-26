@@ -976,6 +976,8 @@
       "noCsvDescription": "Bitte gehen Sie zurück und laden Sie eine gültige Datei hoch.",
       "accountsUnlinkedTitle": "Einige Konten in dieser Datei sind noch nicht zugeordnet",
       "accountsUnlinkedDescription": "Kontoauszüge führen jedes Depot oder Folio einzeln auf. Wählen Sie unten für jedes ein Konto, oder legen Sie alle in {{name}} ab.",
+      "idleAccountsTitle": "Konten in dieser Abrechnung ohne Buchungen",
+      "idleAccountsDescription": "Ordnen Sie jedes seinem Konto zu, damit seine Bestände mit der Abrechnung abgeglichen werden. Optional: Es wird nichts dafür importiert.",
       "assignAllToSelected": "Alle in {{name}} übernehmen",
       "accountAssignmentRequired": "Kontozuweisung erforderlich",
       "accountAssignmentBlankRows": "Ordnen Sie jede CSV-Zeile einem Konto zu. {{count}} Zeilen sind noch leer. Wählen Sie ein Standardkonto beim Hochladen oder füllen Sie die Kontospalte aus.",

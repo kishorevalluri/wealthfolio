@@ -818,6 +818,8 @@
       "accountAssignmentDefault": "اختر حسابًا افتراضيًا في «الرفع» أو اربط عمود الحساب في ملف CSV قبل المتابعة.",
       "accountsUnlinkedTitle": "بعض الحسابات في هذا الملف غير مرتبطة بعد",
       "accountsUnlinkedDescription": "تذكر الكشوف كل حساب صندوق أو حساب أوراق مالية على حدة. اختر حسابًا لكل منها في الجدول أدناه، أو ضعها كلها في {{name}}.",
+      "idleAccountsTitle": "حسابات في هذا الكشف بلا معاملات",
+      "idleAccountsDescription": "اربط كل حساب بحسابه للتحقق من مقتنياته مقابل الكشف. اختياري: لا يتم استيراد شيء لها.",
       "assignAllToSelected": "ضعها كلها في {{name}}",
       "accountAssignmentRequired": "تعيين الحساب مطلوب",
       "accountCurrency": "عملة الحساب",

@@ -995,6 +995,8 @@
       "noCsvDescription": "Vuelve atrás y sube un archivo válido.",
       "accountsUnlinkedTitle": "Algunas cuentas de este archivo aún no están vinculadas",
       "accountsUnlinkedDescription": "Los extractos muestran cada folio o cuenta de valores por separado. Elija una cuenta para cada una en la tabla, o póngalas todas en {{name}}.",
+      "idleAccountsTitle": "Cuentas de este extracto sin movimientos",
+      "idleAccountsDescription": "Vincula cada una a su cuenta para comprobar sus posiciones con el extracto. Opcional: no se importa nada para ellas.",
       "assignAllToSelected": "Poner todas en {{name}}",
       "accountAssignmentRequired": "Se requiere la asignación de cuenta",
       "accountAssignmentBlankRows": "Asigna cada fila del CSV a una cuenta. {{count}} filas siguen en blanco, así que elige una cuenta predeterminada en Subir o completa la columna de cuenta.",

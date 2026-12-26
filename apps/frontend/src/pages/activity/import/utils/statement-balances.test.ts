@@ -3,6 +3,7 @@ import type { DraftActivity } from "../context/import-context";
 import {
   balancesByAccount,
   findBalanceMismatches,
+  idleStatementAccounts,
   parseStatementDate,
   rowsForStatementAccount,
   statementAccounts,
@@ -373,5 +374,27 @@ describe("statementsToSave", () => {
         ],
       },
     ]);
+  });
+});
+
+describe("idleStatementAccounts", () => {
+  const balance = (account: string, isin = "INE000Q01017") => ({
+    isin,
+    name: "QA Ltd",
+    account,
+    quantity: 7,
+    date: "2026-08-31",
+  });
+
+  it("lists demat accounts that hold shares but have no rows, once each", () => {
+    const balances = [
+      balance("1200000000000017"),
+      balance("1200000000000025"),
+      balance("1200000000000025", "INE000R01015"),
+      balance("MF FOLIOS"),
+      balance("MF FOLIOS (JOINT: QA)"),
+    ];
+    expect(idleStatementAccounts(balances, ["1200000000000017 "])).toEqual(["1200000000000025"]);
+    expect(idleStatementAccounts(balances, [])).toEqual(["1200000000000017", "1200000000000025"]);
   });
 });
