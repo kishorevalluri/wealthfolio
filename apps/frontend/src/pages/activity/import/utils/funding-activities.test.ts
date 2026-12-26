@@ -269,6 +269,11 @@ describe("NPS scheme switches", () => {
   it("treat rebalancing as a switch but not a one-way switch between tiers", () => {
     expect(isNpsSwitch({ symbol: NEW, comment: "By Auto Rebalancing" })).toBe(true);
     expect(isNpsSwitch({ symbol: NEW, comment: "Scheme Change" })).toBe(true);
+    // How the CRA words a change of fund manager or scheme preference.
+    expect(
+      isNpsSwitch({ symbol: NEW, comment: "Subscriber Initiated Scheme Preference Change" }),
+    ).toBe(true);
+    expect(isNpsSwitch({ symbol: NEW, comment: "On Account of Subscriber Shifting" })).toBe(true);
     expect(isNpsSwitch({ symbol: NEW, comment: "By One Way Switch from Tier II" })).toBe(false);
     expect(isNpsSwitch({ symbol: "INF000000AA1", comment: "Switch In" })).toBe(false);
     expect(isNpsSwitch({ symbol: NEW, comment: "By Contribution" })).toBe(false);

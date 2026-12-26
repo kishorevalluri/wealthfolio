@@ -263,8 +263,10 @@ impl SchemeIndex {
     }
 }
 
-/// One scheme's NAVs from the scheme-wise report, by date.
-fn parse_history(text: &str) -> BTreeMap<NaiveDate, Decimal> {
+/// One scheme's NAVs from the scheme-wise report, by date. The report for a
+/// plain scheme can also carry rows of its DIRECT or GS variant (another
+/// scheme id, a slightly higher NAV), so only `scheme_id`'s rows count.
+fn parse_history(text: &str, scheme_id: &str) -> BTreeMap<NaiveDate, Decimal> {
     let mut lines = text.lines().filter(|l| !l.trim().is_empty());
     let Some(header) = lines.next() else {
         return BTreeMap::new();
@@ -273,6 +275,11 @@ fn parse_history(text: &str) -> BTreeMap<NaiveDate, Decimal> {
     let mut navs = BTreeMap::new();
     for line in lines {
         let fields: Vec<&str> = line.split('\t').collect();
+        if cell(&fields, cols.get("SCHEME ID"))
+            .is_some_and(|id| !id.eq_ignore_ascii_case(scheme_id))
+        {
+            continue;
+        }
         let date = cell(&fields, cols.get("DATE OF NAV")).and_then(parse_date);
         let nav = cell(&fields, cols.get("NAV VALUE")).and_then(parse_nav);
         if let (Some(date), Some(nav)) = (date, nav) {
@@ -421,7 +428,7 @@ impl NpsTrustProvider {
             ("navyearselxls", "all"),
             ("navsubdataxls", scheme_id),
         ]);
-        let navs = parse_history(&self.get_text(request).await?);
+        let navs = parse_history(&self.get_text(request).await?, scheme_id);
         if navs.is_empty() {
             // An error page, or a wrong manager code: try again next time.
             return Err(MarketDataError::ProviderError {
@@ -584,14 +591,21 @@ mod tests {
 
     #[test]
     fn reads_a_schemes_history() {
-        let navs = parse_history(HISTORY);
+        let navs = parse_history(HISTORY, "SM007001");
         assert_eq!(navs.len(), 3);
         assert_eq!(
             navs.get(&NaiveDate::from_ymd_opt(2026, 12, 23).unwrap()),
             Some(&dec!(66.4))
         );
-        assert!(parse_history("").is_empty());
-        assert!(parse_history("<html></html>").is_empty());
+        assert!(parse_history("", "SM007001").is_empty());
+        assert!(parse_history("<html></html>", "SM007001").is_empty());
+        // Rows of another scheme (a DIRECT variant) in the same report.
+        let mixed = format!(
+            "{HISTORY}4\t2026-12-25\tPFM007\tICICI Pension Fund Management Limited\tSM007018\tICICI PRUDENTIAL PENSION FUND SCHEME E - TIER I DIRECT\t66.9\n"
+        );
+        let navs = parse_history(&mixed, "SM007001");
+        assert_eq!(navs.len(), 3);
+        assert!(!navs.contains_key(&NaiveDate::from_ymd_opt(2026, 12, 25).unwrap()));
     }
 
     #[test]
