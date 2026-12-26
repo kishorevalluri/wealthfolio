@@ -20375,6 +20375,50 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
+    async fn a_fund_purchase_stored_at_local_midnight_is_a_duplicate() {
+        let (service, repository, _) = qa_import_service("INR", vec![fund_asset()]);
+        let service =
+            service.with_timezone(Arc::new(std::sync::RwLock::new("Asia/Kolkata".to_string())));
+        // Stored at midnight India time (the previous day in UTC), with the
+        // stamp duty as a fee on top of the amount.
+        let mut stored = fund_purchase(dec!(121.1437), "SIP Purchase Instalment 7");
+        stored.date = "2026-03-04T00:00:00+05:30".to_string();
+        stored.fee = Some(dec!(0.25));
+        stored.amount = Some(dec!(5000.00));
+        service.import_activities(vec![stored]).await.unwrap();
+        let saved = repository.get_activities().unwrap();
+        assert_eq!(
+            saved[0].activity_date.date_naive().to_string(),
+            "2026-03-03"
+        );
+
+        // The depository statement gives the day and the amount after duty.
+        let mut row = fund_purchase(dec!(121.1437), "Systematic Investment (1/1)");
+        row.amount = Some(dec!(4999.75));
+        let checked = service.check_activities_import(vec![row]).await.unwrap();
+        assert!(
+            checked[0].duplicate_of_id.is_some(),
+            "{:?}",
+            checked[0].warnings
+        );
+        assert_eq!(
+            checked[0].warnings.as_ref().unwrap()["_duplicate"],
+            vec![
+                "Already imported from another statement: the same units on 2026-03-04".to_string()
+            ]
+        );
+
+        // A day later is another purchase.
+        let mut next_day = fund_purchase(dec!(121.1437), "Systematic Investment (1/1)");
+        next_day.date = "2026-03-05".to_string();
+        let checked = service
+            .check_activities_import(vec![next_day])
+            .await
+            .unwrap();
+        assert!(checked[0].duplicate_of_id.is_none());
+    }
+
+    #[tokio::test]
     async fn a_stored_purchase_backs_only_one_row_of_an_import() {
         let (service, _, _) = qa_import_service("INR", vec![fund_asset(), ems_asset()]);
         let purchase = |comment: &str| fund_purchase(dec!(121.1437), comment);
