@@ -16,6 +16,7 @@ import {
   bulkSetCurrency,
   bulkSkipDrafts,
   bulkUnskipDrafts,
+  canForceImport,
   updateDraft,
   useImportContext,
   type DraftActivity,
@@ -391,10 +392,12 @@ export function ReviewStep() {
 
   const handleBulkForceImport = useCallback(
     (rowIndexes: number[]) => {
-      // Only apply to duplicate rows — force_import is a no-op for others
-      const duplicateIndexes = rowIndexes.filter(
-        (idx) => draftActivities.find((d) => d.rowIndex === idx)?.status === "duplicate",
-      );
+      // Only duplicate rows with no errors: force_import is a no-op for
+      // others, and a priceless duplicate can't be imported as it is.
+      const duplicateIndexes = rowIndexes.filter((idx) => {
+        const draft = draftActivities.find((d) => d.rowIndex === idx);
+        return !!draft && canForceImport(draft);
+      });
       if (duplicateIndexes.length > 0) {
         dispatch(bulkForceImportDrafts(duplicateIndexes));
       }

@@ -20,10 +20,7 @@ import type {
   ImportTemplateScope,
   NewAsset,
 } from "@/lib/types";
-import {
-  applyAssetResolution,
-  buildImportAssetCandidates,
-} from "../utils/asset-review-utils";
+import { applyAssetResolution, buildImportAssetCandidates } from "../utils/asset-review-utils";
 import { accountIsins, existingAssetIsins } from "../utils/existing-asset-isins";
 import { skipRecordedSplits } from "../utils/isin-serials";
 
@@ -556,6 +553,38 @@ interface ImportContextValue {
 
 const ImportContext = createContext<ImportContextValue | null>(null);
 
+/**
+ * Whether "Import anyway" applies: a duplicate with no errors. A priceless
+ * duplicate (see statusAfterCheck) can't be imported as it is.
+ */
+export function canForceImport(draft: Pick<DraftActivity, "status" | "errors">): boolean {
+  return draft.status === "duplicate" && Object.keys(draft.errors ?? {}).length === 0;
+}
+
+/**
+ * A row's status after the backend check. A duplicate whose only error is a
+ * missing unit price (a depository statement's credit of shares already
+ * imported from the broker's contract note, which has the price) shows as a
+ * duplicate: it is left out unless forced, and a forced one is an error.
+ */
+export function statusAfterCheck({
+  errors,
+  isDuplicate,
+  hasWarnings,
+  forceImport,
+}: {
+  errors: Record<string, string[]>;
+  isDuplicate: boolean;
+  hasWarnings: boolean;
+  forceImport: boolean;
+}): DraftActivityStatus {
+  const fields = Object.keys(errors);
+  const onlyMissingPrice = fields.length > 0 && fields.every((field) => field === "unitPrice");
+  if (fields.length > 0 && !(isDuplicate && onlyMissingPrice && !forceImport)) return "error";
+  if (isDuplicate) return "duplicate";
+  return hasWarnings ? "warning" : "valid";
+}
+
 /** Removes one message from a field's issues (and its local-message record). */
 export function dropIssue(
   errors: Record<string, string[]>,
@@ -737,21 +766,20 @@ export function ImportProvider({ children, initialAccountId }: ImportProviderPro
             const retainedWarnings = { ...(draft.warnings || {}) };
             delete retainedWarnings._duplicate;
             const mergedWarnings = mergeIssueMaps(retainedWarnings, backendWarnings);
-            const hasErrors = Object.keys(mergedErrors).length > 0;
             const hasWarnings = Object.keys(mergedWarnings).length > 0;
 
             const newStatus: DraftActivityStatus =
               draft.status === "skipped"
                 ? draft.status
-                : hasErrors
-                  ? "error"
-                  : backendResult.duplicateOfLineNumber !== undefined ||
+                : statusAfterCheck({
+                    errors: mergedErrors,
+                    isDuplicate:
+                      backendResult.duplicateOfLineNumber !== undefined ||
                       backendResult.duplicateOfId !== undefined ||
-                      backendWarnings._duplicate?.length
-                    ? "duplicate"
-                    : hasWarnings
-                      ? "warning"
-                      : "valid";
+                      !!backendWarnings._duplicate?.length,
+                    hasWarnings,
+                    forceImport: !!draft.forceImport,
+                  });
 
             const backendCurrency = backendResult.currency || undefined;
             const shouldMarkCurrencyResolved =
