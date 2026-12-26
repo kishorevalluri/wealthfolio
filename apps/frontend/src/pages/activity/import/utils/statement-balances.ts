@@ -130,8 +130,10 @@ export function statementBalancesFromRows(rows: string[][]): StatementBalance[] 
  * against: the account the import's own rows from that statement account
  * go to (as resolved for each row, including changes made in review).
  * Without an account column, every balance goes to the selected account.
- * Statement accounts with no rows in this import are not checked: there is
- * nothing to compare them with.
+ * A statement account with no rows in this import is checked against the
+ * account it is mapped to in the import mapping, if any (a demat account
+ * with no trades that month still holds shares the app can compare);
+ * otherwise it is not checked.
  */
 export function balancesByAccount({
   balances,
@@ -176,9 +178,11 @@ export function balancesByAccount({
   const accountFor = (key: string): string | undefined => {
     if (accountColumn < 0) return defaultAccountId || undefined;
     const withRows = mostRowsGoTo(key);
-    if (withRows || !isMfFolioKey(key)) return withRows;
-    // A folio section mapped to its own account stays there.
-    return accountMappings?.[key] || mfAccount;
+    if (withRows) return withRows;
+    // Mapped in the import mapping: checked there, even with no rows.
+    const mapped = accountMappings?.[key];
+    if (mapped) return mapped;
+    return isMfFolioKey(key) ? mfAccount : undefined;
   };
 
   const groups = new Map<string, StatementBalance[]>();
