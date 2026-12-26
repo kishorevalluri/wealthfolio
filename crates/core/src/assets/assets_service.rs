@@ -538,6 +538,21 @@ impl AssetService {
             return None;
         }
 
+        // NPS schemes have no ISIN or listing; NPS Trust publishes their NAVs.
+        let blank = |v: Option<&str>| v.is_none_or(|v| v.trim().is_empty());
+        if matches!(instrument_type, Some(InstrumentType::Equity))
+            && blank(isin)
+            && blank(exchange_mic)
+            && instrument_symbol.is_some_and(|s| {
+                crate::lots::tax_service::is_nps_scheme_name(s)
+                    && wealthfolio_market_data::is_nps_trust_scheme_name(s)
+            })
+        {
+            return Some(serde_json::json!({
+                "preferred_provider": crate::quotes::constants::DATA_SOURCE_NPS_TRUST
+            }));
+        }
+
         // AMFI publishes the NAVs of these funds; Yahoo has none for them.
         if Self::is_unlisted_indian_fund(instrument_type, instrument_symbol, isin, exchange_mic) {
             return Some(serde_json::json!({ "preferred_provider": "AMFI" }));
@@ -6507,6 +6522,40 @@ mod tests {
         );
 
         assert!(provider_config.is_none());
+    }
+
+    #[test]
+    fn test_nps_scheme_prefers_nps_trust() {
+        let config = |symbol: &str, isin: Option<&str>, mic: Option<&str>| {
+            AssetService::inferred_provider_config(
+                QuoteMode::Market,
+                Some(&InstrumentType::Equity),
+                Some(symbol),
+                isin,
+                mic,
+            )
+        };
+        assert_eq!(
+            config("ICICI PENSION FUND SCHEME E - TIER I", None, None),
+            Some(serde_json::json!({ "preferred_provider": "NPS_TRUST" }))
+        );
+        assert_eq!(
+            config("LIC PENSION FUND SCHEME - CENTRAL GOVT", None, None),
+            Some(serde_json::json!({ "preferred_provider": "NPS_TRUST" }))
+        );
+        // A listed share or a fund with an ISIN is not an NPS scheme.
+        assert_ne!(
+            config("ICICI PENSION FUND SCHEME E - TIER I", None, Some("XNSE")),
+            Some(serde_json::json!({ "preferred_provider": "NPS_TRUST" }))
+        );
+        assert_ne!(
+            config(
+                "ICICI PENSION FUND SCHEME E - TIER I",
+                Some("INF109K01Z48"),
+                None
+            ),
+            Some(serde_json::json!({ "preferred_provider": "NPS_TRUST" }))
+        );
     }
 
     #[test]

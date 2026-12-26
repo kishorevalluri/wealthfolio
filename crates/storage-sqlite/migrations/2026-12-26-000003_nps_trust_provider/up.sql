@@ -14,7 +14,9 @@ SELECT id
 FROM (
     SELECT id, provider_config, metadata,
            replace(replace(replace(replace(upper(coalesce(instrument_symbol, '')),
-               ' ', ''), '-', ''), '/', ''), '.', '') AS letters
+               ' ', ''), '-', ''), '/', ''), '.', '') AS letters,
+           ' ' || replace(replace(replace(replace(upper(coalesce(instrument_symbol, '')),
+               '-', ' '), '/', ' '), '.', ' '), ',', ' ') || ' ' AS words
     FROM assets
     WHERE kind = 'INVESTMENT'
       AND quote_mode = 'MANUAL'
@@ -23,10 +25,23 @@ FROM (
       AND (instrument_exchange_mic IS NULL OR trim(instrument_exchange_mic) = '')
 )
 WHERE instr(letters, 'PENSIONFUND') > 0
-  AND instr(substr(letters, instr(letters, 'PENSIONFUND')), 'SCHEME') > 0
-  AND (instr(letters, 'TIER') > 0
-       OR letters LIKE '%GOVT'
-       OR letters LIKE '%CORPORATECG')
+  -- Only names NPS Trust's scheme can be found by: a class and tier, or a
+  -- Govt or Corporate CG sector, and a fund manager named as a whole word.
+  AND (letters GLOB '*SCHEME[ACEG]TIER[I12]*'
+       OR letters GLOB '*SCHEME*CENTRALGOVT*'
+       OR letters GLOB '*SCHEME*STATEGOVT*'
+       OR letters GLOB '*SCHEME*CORPORATECG*')
+  AND (instr(words, ' ADITYA BIRLA ') > 0
+       OR instr(words, ' KOTAK ') > 0
+       OR instr(words, ' ICICI ') > 0
+       OR instr(words, ' HDFC ') > 0
+       OR instr(words, ' TATA ') > 0
+       OR instr(words, ' AXIS ') > 0
+       OR instr(words, ' SBI ') > 0
+       OR instr(words, ' UTI ') > 0
+       OR instr(words, ' LIC ') > 0
+       OR instr(words, ' MAX ') > 0
+       OR instr(words, ' DSP ') > 0)
   AND upper(coalesce(
         CASE WHEN json_valid(metadata) THEN json_extract(metadata, '$.identifiers.isin') END,
         '')) NOT LIKE 'INF%'

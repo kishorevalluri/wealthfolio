@@ -89,7 +89,7 @@ pub use provider::fixture::FixtureProvider;
 pub use provider::marketdata_app::MarketDataAppProvider;
 pub use provider::metal_price_api::MetalPriceApiProvider;
 pub use provider::moex::MoexProvider;
-pub use provider::nps_trust::NpsTrustProvider;
+pub use provider::nps_trust::{is_nps_trust_scheme_name, NpsTrustProvider};
 pub use provider::nse_bhavcopy::NseBhavcopyProvider;
 pub use provider::openfigi::OpenFigiProvider;
 pub use provider::us_treasury_calc::UsTreasuryCalcProvider;

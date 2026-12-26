@@ -71,6 +71,23 @@ fn adds_nps_trust_and_moves_manual_nps_schemes_to_it() {
     insert_asset(
         &conn,
         "e",
+        "ICICI PENSION FUND SCHEME E - TIER I",
+        None,
+        None,
+        None,
+    );
+    // Names NPS Trust can't find a scheme by (no class, no manager) stay.
+    insert_asset(
+        &conn,
+        "noclass",
+        "HDFC PENSION FUND SCHEME - TIER I",
+        None,
+        None,
+        None,
+    );
+    insert_asset(
+        &conn,
+        "nomanager",
         "SAMPLE PENSION FUND SCHEME E - TIER I",
         None,
         None,
@@ -138,7 +155,7 @@ fn adds_nps_trust_and_moves_manual_nps_schemes_to_it() {
             "{id}"
         );
     }
-    for id in ["fund", "listed", "other"] {
+    for id in ["fund", "listed", "other", "noclass", "nomanager"] {
         assert_eq!(
             mode_and_provider(&conn, id),
             ("MANUAL".to_string(), None),

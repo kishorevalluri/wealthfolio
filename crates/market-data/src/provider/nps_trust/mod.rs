@@ -110,39 +110,65 @@ fn manager_in(text: &str) -> Option<&'static str> {
 /// ("E|I"), or government sector ("CENTRAL GOVT"), plus a variant ("GS",
 /// "DIRECT", or empty for the plain scheme). `None` for other schemes (NPS
 /// Lite, APY, the newer multi-asset funds), which only match by scheme id.
+///
+/// Read on the name's letters alone, from its last "SCHEME", so run-together
+/// statement spellings ("...MANAGEMENT LIMITEDSCHEME C - TIER IPOP") and
+/// manager names without "PENSION FUND" read the same; a tier may be written
+/// I/II or 1/2.
 fn scheme_kind(name: &str) -> Option<(String, &'static str)> {
     let upper = squash(name);
-    let (_, rest) = upper.split_once("PENSION FUND")?;
-    let variant = if rest.contains("DIRECT") {
+    let words: Vec<&str> = upper
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect();
+    let variant = if words.contains(&"DIRECT") {
         "DIRECT"
-    } else if rest.split_whitespace().any(|w| w == "GS") {
+    } else if words.contains(&"GS") {
         "GS"
     } else {
         ""
     };
-    for sector in ["CENTRAL GOVT", "STATE GOVT", "CORPORATE CG", "CORPORATE-CG"] {
-        if rest.contains(sector) {
-            return Some((sector.replace('-', " "), variant));
+    let letters: String = words.concat();
+    let at = letters.rfind("SCHEME")?;
+    let rest = &letters[at + "SCHEME".len()..];
+    for (sector, spelled) in [
+        ("CENTRAL GOVT", "CENTRALGOVT"),
+        ("STATE GOVT", "STATEGOVT"),
+        ("CORPORATE CG", "CORPORATECG"),
+    ] {
+        if rest.contains(spelled) {
+            return Some((sector.to_string(), variant));
         }
     }
-    let words: Vec<&str> = rest
-        .split(|c: char| c.is_whitespace() || c == '-')
-        .filter(|w| !w.is_empty())
-        .collect();
-    let scheme_at = words.iter().position(|w| *w == "SCHEME")?;
-    let class = words
-        .get(scheme_at + 1)
-        .filter(|w| matches!(**w, "A" | "C" | "E" | "G"))?;
-    let tier_at = words.iter().position(|w| *w == "TIER")?;
-    let tier = words
-        .get(tier_at + 1)
-        .filter(|w| matches!(**w, "I" | "II"))?;
+    let tier_at = rest.find("TIER")?;
+    let class = &rest[..tier_at];
+    if !matches!(class, "A" | "C" | "E" | "G") {
+        return None;
+    }
+    let after = &rest[tier_at + "TIER".len()..];
+    let tier = if after.starts_with("II") || after.starts_with('2') {
+        "II"
+    } else if after.starts_with('I') || after.starts_with('1') {
+        "I"
+    } else {
+        return None;
+    };
     Some((format!("{class}|{tier}"), variant))
+}
+
+/// Whether NPS Trust's scheme can be found from this name: it names a fund
+/// manager and a class and tier, or a government sector.
+pub fn is_nps_trust_scheme_name(name: &str) -> bool {
+    is_scheme_id(name)
+        || (manager_in(name).is_some() && scheme_kind(name).is_some_and(|(_, v)| v.is_empty()))
 }
 
 fn is_scheme_id(symbol: &str) -> bool {
     let s = symbol.trim();
-    s.len() == 8 && s[..2].eq_ignore_ascii_case("SM") && s[2..].bytes().all(|b| b.is_ascii_digit())
+    s.is_ascii()
+        && s.len() == 8
+        && s[..2].eq_ignore_ascii_case("SM")
+        && s[2..].bytes().all(|b| b.is_ascii_digit())
 }
 
 /// The fund manager's code for a scheme id (`SM007001` → `PFM007`).
@@ -194,9 +220,10 @@ impl SchemeIndex {
                 continue;
             };
             let name = cell(&fields, cols.get("SCHEME NAME")).unwrap_or_default();
-            let manager = cell(&fields, cols.get("PFM NAME"))
-                .and_then(manager_in)
-                .or_else(|| manager_in(name));
+            // The scheme's own name first: a manager's company name can hold
+            // two managers' words ("AXIS MAX LIFE PENSION FUND ...").
+            let manager = manager_in(name)
+                .or_else(|| cell(&fields, cols.get("PFM NAME")).and_then(manager_in));
             let latest = cell(&fields, cols.get("DATE OF NAV"))
                 .and_then(parse_date)
                 .zip(cell(&fields, cols.get("NAV VALUE")).and_then(parse_nav));
@@ -382,10 +409,7 @@ impl NpsTrustProvider {
             .ok_or_else(|| MarketDataError::SymbolNotFound(symbol.to_string()))
     }
 
-    async fn history(
-        &self,
-        scheme_id: &str,
-    ) -> Result<Arc<NavHistory>, MarketDataError> {
+    async fn history(&self, scheme_id: &str) -> Result<Arc<NavHistory>, MarketDataError> {
         let mut cached = self.histories.lock().await;
         if let Some((at, navs)) = cached.get(scheme_id) {
             if at.elapsed() < CACHE_TTL {
@@ -397,7 +421,15 @@ impl NpsTrustProvider {
             ("navyearselxls", "all"),
             ("navsubdataxls", scheme_id),
         ]);
-        let navs = Arc::new(parse_history(&self.get_text(request).await?));
+        let navs = parse_history(&self.get_text(request).await?);
+        if navs.is_empty() {
+            // An error page, or a wrong manager code: try again next time.
+            return Err(MarketDataError::ProviderError {
+                provider: PROVIDER_ID.to_string(),
+                message: format!("NPS Trust sent no NAV history for {scheme_id}"),
+            });
+        }
+        let navs = Arc::new(navs);
         cached.insert(scheme_id.to_string(), (Instant::now(), navs.clone()));
         Ok(navs)
     }
@@ -575,6 +607,53 @@ mod tests {
         assert_eq!(manager_in("PUBLIC FUND"), None);
     }
 
+    #[test]
+    fn reads_statement_spellings_and_other_manager_names() {
+        // Run together, as some statements print it, and with tier 1.
+        for name in [
+            "NPS TRUST- A/C HDFC PENSIONFUND MANAGEMENT LIMITEDSCHEME C - TIER I POP",
+            "HDFC PENSION FUND SCHEME C - TIER 1",
+        ] {
+            assert_eq!(scheme_kind(name), Some(("C|I".to_string(), "")), "{name}");
+            assert!(is_nps_trust_scheme_name(name), "{name}");
+        }
+        assert_eq!(
+            scheme_kind("SAMPLE PENSION FUND SCHEME E - TIER IIPOP"),
+            Some(("E|II".to_string(), ""))
+        );
+        // A manager whose report name has no "PENSION FUND".
+        assert_eq!(
+            scheme_kind("SAMPLE PENSION MANAGEMENT LTD SCHEME G - TIER II"),
+            Some(("G|II".to_string(), ""))
+        );
+        // No class, or no manager: NPS Trust's scheme can't be found by name.
+        assert!(!is_nps_trust_scheme_name(
+            "HDFC PENSION FUND SCHEME - TIER I"
+        ));
+        assert!(!is_nps_trust_scheme_name(
+            "SAMPLE PENSION FUND SCHEME E - TIER I"
+        ));
+        assert!(is_nps_trust_scheme_name(
+            "UTI PENSION FUND SCHEME - CENTRAL GOVT"
+        ));
+        // Non-ASCII text is no scheme id (and doesn't panic).
+        assert!(!is_scheme_id("A\u{c9}123456"));
+        assert!(!is_scheme_id("SM\u{e9}12345"));
+
+        // The scheme name's manager wins over a company name with two.
+        let index = SchemeIndex::parse(
+            "ID\tDATE OF NAV\tPFM NAME\tSCHEME ID\tSCHEME NAME\tNAV VALUE\n\
+1\t2026-12-24\tAxis Max Life Pension Fund Management Ltd\tSM013001\tMAX LIFE PENSION FUND SCHEME E - TIER I\t12.3\n",
+        );
+        assert_eq!(index.rows[0].manager, Some("MAX"));
+        assert_eq!(
+            index
+                .find("MAX PENSION FUND SCHEME E - TIER I")
+                .map(|r| r.id.as_str()),
+            Some("SM013001")
+        );
+    }
+
     /// A provider whose reports come from a local server, which records
     /// each request's path and query.
     async fn local_provider() -> (NpsTrustProvider, Arc<std::sync::Mutex<Vec<String>>>) {
@@ -628,6 +707,24 @@ mod tests {
             .build()
             .expect("local client");
         (provider, requests)
+    }
+
+    #[tokio::test]
+    async fn an_empty_history_is_an_error_and_is_not_kept() {
+        let (provider, requests) = local_provider().await;
+        for _ in 0..2 {
+            assert!(matches!(
+                provider.history("SM001003").await,
+                Err(MarketDataError::ProviderError { .. })
+            ));
+        }
+        let asked = requests
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|r| r.contains("SM001003"))
+            .count();
+        assert_eq!(asked, 2);
     }
 
     #[tokio::test]

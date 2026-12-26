@@ -10756,7 +10756,7 @@ pub(crate) mod tests {
         let activity_service = indian_activity_service(asset_service);
         let preview = activity_service
             .preview_import_assets(vec![
-                indian_candidate("nps", "SAMPLE PENSION FUND SCHEME  E - TIER I", None),
+                indian_candidate("nps", "ICICI PENSION FUND SCHEME E - TIER I", None),
                 indian_candidate("other", "SAMPLE PENSION PLAN", None),
             ])
             .await
@@ -10771,7 +10771,7 @@ pub(crate) mod tests {
         let draft = scheme.draft.as_ref().expect("NPS scheme draft");
         assert_eq!(
             draft.instrument_symbol.as_deref(),
-            Some("SAMPLE PENSION FUND SCHEME E - TIER I")
+            Some("ICICI PENSION FUND SCHEME E - TIER I")
         );
         assert_eq!(draft.quote_mode, QuoteMode::Market);
         assert_eq!(draft.quote_ccy, "INR");
@@ -10781,6 +10781,23 @@ pub(crate) mod tests {
             "NPS_TRUST"
         );
         assert_ne!(preview[1].resolution_source, "nps_scheme");
+
+        // Mapped to manual pricing: left as the person chose.
+        let mut manual = indian_candidate("manual", "ICICI PENSION FUND SCHEME E - TIER I", None);
+        manual.quote_mode = Some("MANUAL".to_string());
+        let preview = activity_service
+            .preview_import_assets(vec![
+                manual,
+                indian_candidate("noclass", "HDFC PENSION FUND SCHEME - TIER I", None),
+            ])
+            .await
+            .expect("preview should succeed");
+        assert_ne!(preview[0].resolution_source, "nps_scheme");
+        // NPS Trust can't find it by that name: a manually priced scheme.
+        assert_eq!(preview[1].resolution_source, "nps_scheme");
+        let draft = preview[1].draft.as_ref().expect("NPS scheme draft");
+        assert_eq!(draft.quote_mode, QuoteMode::Manual);
+        assert_eq!(draft.provider_config, None);
     }
 
     #[tokio::test]
@@ -10909,7 +10926,7 @@ pub(crate) mod tests {
     async fn test_check_import_accepts_an_nps_scheme_from_the_assets_step() {
         let asset_service = Arc::new(MockAssetService::new());
         let activity_service = indian_activity_service(asset_service);
-        const SCHEME: &str = "SAMPLE PENSION FUND SCHEME E - TIER I";
+        const SCHEME: &str = "ICICI PENSION FUND SCHEME E - TIER I";
         let preview = activity_service
             .preview_import_assets(vec![indian_candidate("nps", SCHEME, None)])
             .await
