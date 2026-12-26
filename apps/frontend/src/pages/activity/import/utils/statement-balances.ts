@@ -349,6 +349,17 @@ export function idleStatementAccounts(
   return [...idle];
 }
 
+/**
+ * The account values of a file's rows plus its statement accounts with no
+ * rows, so those are matched to app accounts (by number or name) too.
+ */
+export function withIdleStatementAccounts(
+  rowAccounts: string[],
+  balances: StatementBalance[],
+): string[] {
+  return [...rowAccounts, ...idleStatementAccounts(balances, rowAccounts)];
+}
+
 /** Statement accounts (BO IDs and folio groups) in the order they appear. */
 export function statementAccounts(rows: string[][]): string[] {
   const seen = new Set<string>();

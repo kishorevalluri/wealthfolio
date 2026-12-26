@@ -4,6 +4,7 @@ import {
   balancesByAccount,
   findBalanceMismatches,
   idleStatementAccounts,
+  withIdleStatementAccounts,
   parseStatementDate,
   rowsForStatementAccount,
   statementAccounts,
@@ -396,5 +397,12 @@ describe("idleStatementAccounts", () => {
     ];
     expect(idleStatementAccounts(balances, ["1200000000000017 "])).toEqual(["1200000000000025"]);
     expect(idleStatementAccounts(balances, [])).toEqual(["1200000000000017", "1200000000000025"]);
+  });
+
+  it("adds them to the row accounts for matching", () => {
+    expect(withIdleStatementAccounts(["1200000000000017"], [balance("1200000000000025")])).toEqual([
+      "1200000000000017",
+      "1200000000000025",
+    ]);
   });
 });

@@ -33,7 +33,7 @@ import {
 import { TemplatePicker } from "../components/template-picker";
 import { computeFieldMappings, useImportMapping } from "../hooks/use-import-mapping";
 import { autoMatchAccountMappings, collectCsvAccountValues } from "../utils/account-matching";
-import { idleStatementAccounts } from "../utils/statement-balances";
+import { idleStatementAccounts, withIdleStatementAccounts } from "../utils/statement-balances";
 import { ACTIVITY_SKIP, isCorporateActionLabel, isFieldMapped } from "../utils/draft-utils";
 import { symbolIsIdentified, findMappedActivityType } from "../utils/validation-utils";
 import {
@@ -214,7 +214,10 @@ export function MappingStepUnified() {
 
       const currentMappings = localMapping.accountMappings;
       const accountMappings = autoMatchAccountMappings(
-        collectCsvAccountValues(parsedRows, headers, value.trim()),
+        withIdleStatementAccounts(
+          collectCsvAccountValues(parsedRows, headers, value.trim()),
+          state.statementBalances,
+        ),
         accounts,
         currentMappings,
       );
@@ -228,6 +231,7 @@ export function MappingStepUnified() {
       headers,
       localMapping.accountMappings,
       parsedRows,
+      state.statementBalances,
       updateMapping,
     ],
   );
