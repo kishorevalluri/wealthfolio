@@ -180,6 +180,20 @@ describe("balancesByAccount", () => {
     ]);
   });
 
+  it("checks a demat account with no rows against its mapped account", () => {
+    const groups = balancesByAccount({
+      balances,
+      drafts: [{ rawRow: row("1208160000000001"), accountId: "zerodha" }],
+      accountColumn: 7,
+      defaultAccountId: "zerodha",
+      accountMappings: { "1208180000000002": "upstox" },
+    });
+    expect(groups.get("upstox")?.map((x) => [x.isin, x.quantity])).toEqual([
+      ["INE000000AA1", 30],
+      ["INE000000BB2", 5],
+    ]);
+  });
+
   it("checks everything against the selected account without an account column", () => {
     const groups = balancesByAccount({
       balances: [balances[0]],
