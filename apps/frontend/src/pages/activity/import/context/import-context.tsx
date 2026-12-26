@@ -556,6 +556,29 @@ interface ImportContextValue {
 
 const ImportContext = createContext<ImportContextValue | null>(null);
 
+/** Removes one message from a field's issues (and its local-message record). */
+export function dropIssue(
+  errors: Record<string, string[]>,
+  localMessages: LocalDraftErrorMessages | undefined,
+  field: string,
+  message: string,
+): { errors: Record<string, string[]>; localErrorMessages: LocalDraftErrorMessages | undefined } {
+  const messages = errors[field];
+  if (!messages?.includes(message)) return { errors, localErrorMessages: localMessages };
+  const nextErrors = { ...errors };
+  const kept = messages.filter((m) => m !== message);
+  if (kept.length) nextErrors[field] = kept;
+  else delete nextErrors[field];
+  let nextLocal = localMessages;
+  if (localMessages?.[field]) {
+    nextLocal = { ...localMessages };
+    const keptLocal = localMessages[field].filter((m) => m.originalMessage !== message);
+    if (keptLocal.length) nextLocal[field] = keptLocal;
+    else delete nextLocal[field];
+  }
+  return { errors: nextErrors, localErrorMessages: nextLocal };
+}
+
 // Inline helper — avoids a circular import with draft-utils (which imports DraftActivity from here)
 function mergeIssueMaps(
   current: Record<string, string[]>,
@@ -686,7 +709,7 @@ export function ImportProvider({ children, initialAccountId }: ImportProviderPro
               backendErrors.general = [enActivity.validation_failed];
             }
 
-            const mergedErrors = mergeIssueMaps(draft.errors || {}, backendErrors);
+            let mergedErrors = mergeIssueMaps(draft.errors || {}, backendErrors);
             let localErrorMessages = draft.localErrorMessages;
             if (
               usesGeneralFallback &&
@@ -698,6 +721,18 @@ export function ImportProvider({ children, initialAccountId }: ImportProviderPro
                 originalMessage: enActivity.validation_failed,
               };
               localErrorMessages = { ...draft.localErrorMessages, general: generalMessages };
+            }
+            // The local check ran before the backend resolved the row's
+            // currency (e.g. from the asset). Once it has one, the local
+            // "Currency is required" no longer applies.
+            const resolvedCurrency = backendResult.currency || draft.currency;
+            if (resolvedCurrency) {
+              ({ errors: mergedErrors, localErrorMessages } = dropIssue(
+                mergedErrors,
+                localErrorMessages,
+                "currency",
+                enActivity.validation.currency_is_required,
+              ));
             }
             const retainedWarnings = { ...(draft.warnings || {}) };
             delete retainedWarnings._duplicate;
