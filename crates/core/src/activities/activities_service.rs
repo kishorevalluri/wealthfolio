@@ -3400,7 +3400,7 @@ impl ActivityService {
             }
             let stored = &stored_by_account[&account_id];
 
-            // A priced fund row (a purchase in a depository statement) is the
+            // A priced fund or NPS row (a purchase in a statement) is the
             // same trade as one already imported from another statement when
             // its day, units, price and amount match: the descriptions differ,
             // so the exact duplicate check misses it. Only unlisted funds:
@@ -3486,7 +3486,10 @@ impl ActivityService {
             row.isin.as_deref().map(str::trim).is_some_and(|isin| {
                 isin.len() == 12 && isin.to_ascii_uppercase().starts_with("INF")
             });
-        no_exchange && fund_isin
+        // NPS schemes have no ISIN; the CDSL e-CAS and the CRA's own
+        // statements describe one contribution differently.
+        let nps_scheme = crate::lots::tax_service::is_nps_scheme_name(&row.symbol);
+        no_exchange && (fund_isin || nps_scheme)
     }
 
     fn add_activity_warning(activity: &mut ActivityImport, key: &str, message: &str) {

@@ -1164,6 +1164,15 @@
         "mismatchDescription": "Après cet import, ces quantités ne correspondront pas au relevé. Cherchez des opérations de votre courtier non encore importées ou des lignes marquées à tort comme déjà importées.",
         "statement": "Relevé",
         "account": "Compte après import"
+      },
+      "npsOpening": {
+        "title": "An NPS statement starts with units the account doesn't hold on {{date}}",
+        "description": "Import the statements before this one to bring those units in. If you don't have them, add the opening units instead, at an estimated cost (the units at the statement's first NAV).",
+        "scheme": "Scheme",
+        "statement": "Statement",
+        "account": "Account",
+        "include": "Add opening units (estimated cost)",
+        "includeHelp": "Gains and returns before this date will be approximate."
       }
     },
     "status": {
@@ -1512,7 +1521,10 @@
       "nothingNew": "Aucun avis d'opéré depuis le {{date}}.",
       "filesFetched": "Avis d'opéré depuis Gmail : {{count}}",
       "filesFetchedMore": "Avis d'opéré depuis Gmail : {{count}} (récupérez à nouveau pour le reste)",
-      "filesLoaded": "Avis d'opéré lus : {{count}}"
+      "filesLoaded": "Avis d'opéré lus : {{count}}",
+      "npsSearch": "NPS statement search (optional)",
+      "npsSearchHelp": "Leave blank to look for NPS transaction statement mails, or use your own label, such as label:nps. The date is added for you.",
+      "sinceHelpFirstNps": "Leave blank to fetch the last year."
     }
   },
   "validation": {

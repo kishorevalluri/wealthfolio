@@ -27,7 +27,9 @@ import type {
 import { invoke, logger } from "./platform";
 
 // `search_activities` sends the asset's quote mode as `assetPricingMode`.
-type ActivityDetailsResponse = ActivityDetails & { assetPricingMode?: string | null };
+type ActivityDetailsResponse = ActivityDetails & {
+  assetPricingMode?: string | null;
+};
 
 function withAssetQuoteMode(activity: ActivityDetailsResponse): ActivityDetails {
   const mode = activity.assetPricingMode;
@@ -194,7 +196,9 @@ export const saveActivities = async (
     deleteIds: request.deleteIds ?? [],
   };
   try {
-    return await invoke<ActivityBulkMutationResult>("save_activities", { request: payload });
+    return await invoke<ActivityBulkMutationResult>("save_activities", {
+      request: payload,
+    });
   } catch (err) {
     logger.error("Error saving activities.");
     throw err;
@@ -314,7 +318,9 @@ export const importActivities = async ({
   activities: ActivityImport[];
 }): Promise<ImportActivitiesResult> => {
   try {
-    return await invoke<ImportActivitiesResult>("import_activities", { activities });
+    return await invoke<ImportActivitiesResult>("import_activities", {
+      activities,
+    });
   } catch (err) {
     logger.error(`Error importing activities: ${err}`);
     throw err;
@@ -333,7 +339,9 @@ export const checkActivitiesImport = async ({
   activities: ActivityImport[];
 }): Promise<ActivityImport[]> => {
   try {
-    return await invoke<ActivityImport[]>("check_activities_import", { activities });
+    return await invoke<ActivityImport[]>("check_activities_import", {
+      activities,
+    });
   } catch (err) {
     logger.error(`Error checking activities import: ${err}`);
     throw err;
@@ -362,7 +370,9 @@ export const saveImportTemplate = async (
   template: ImportTemplateData,
 ): Promise<ImportTemplateData> => {
   try {
-    return await invoke<ImportTemplateData>("save_import_template", { template });
+    return await invoke<ImportTemplateData>("save_import_template", {
+      template,
+    });
   } catch (err) {
     logger.error("Error saving import template.");
     throw err;
@@ -387,7 +397,9 @@ export const previewImportAssets = async ({
   candidates: ImportAssetCandidate[];
 }): Promise<ImportAssetPreviewItem[]> => {
   try {
-    return await invoke<ImportAssetPreviewItem[]>("preview_import_assets", { candidates });
+    return await invoke<ImportAssetPreviewItem[]>("preview_import_assets", {
+      candidates,
+    });
   } catch (err) {
     logger.error(`Error previewing import assets: ${err}`);
     throw err;
@@ -421,7 +433,11 @@ export const linkAccountTemplate = async (
   contextKind: string = ImportType.ACTIVITY,
 ): Promise<void> => {
   try {
-    await invoke<void>("link_account_template", { accountId, templateId, contextKind });
+    await invoke<void>("link_account_template", {
+      accountId,
+      templateId,
+      contextKind,
+    });
   } catch (err) {
     logger.error("Error linking account to template.");
     throw err;
@@ -435,7 +451,9 @@ export const saveAccountImportMapping = async (
   mapping: ImportMappingData,
 ): Promise<ImportMappingData> => {
   try {
-    return await invoke<ImportMappingData>("save_account_import_mapping", { mapping });
+    return await invoke<ImportMappingData>("save_account_import_mapping", {
+      mapping,
+    });
   } catch (err) {
     logger.error("Error saving mapping.");
     throw err;
@@ -450,7 +468,9 @@ export const checkExistingDuplicates = async (
   idempotencyKeys: string[],
 ): Promise<Record<string, string>> => {
   try {
-    return await invoke<Record<string, string>>("check_existing_duplicates", { idempotencyKeys });
+    return await invoke<Record<string, string>>("check_existing_duplicates", {
+      idempotencyKeys,
+    });
   } catch (err) {
     logger.error("Error checking for duplicate activities.");
     throw err;
@@ -466,12 +486,15 @@ export interface GmailImportSettings {
   hasPassword: boolean;
   query: string | null;
   defaultQuery: string;
+  /** Search for NPS statement mails, if one was saved. */
+  npsQuery: string | null;
+  defaultNpsQuery: string;
   /** Last complete fetch (yyyy-mm-dd), by broker id. */
   lastFetchedOn: Record<string, string>;
 }
 
-/** Brokers whose contract notes can be fetched from Gmail. */
-export type GmailBroker = "zerodha" | "upstox" | "dhan";
+/** What can be fetched from Gmail: a broker's contract notes, or NPS statements. */
+export type GmailBroker = "zerodha" | "upstox" | "dhan" | "nps";
 
 export interface GmailImportSettingsInput {
   email: string;
@@ -479,6 +502,8 @@ export interface GmailImportSettingsInput {
   appPassword?: string | null;
   /** Blank uses the default contract-note search. */
   query?: string | null;
+  /** Blank uses the default NPS statement search. */
+  npsQuery?: string | null;
 }
 
 export interface GmailAttachment {
@@ -511,7 +536,9 @@ export const saveGmailImportSettings = async (
   input: GmailImportSettingsInput,
 ): Promise<GmailImportSettings> => {
   try {
-    return await invoke<GmailImportSettings>("save_gmail_import_settings", { input });
+    return await invoke<GmailImportSettings>("save_gmail_import_settings", {
+      input,
+    });
   } catch (err) {
     logger.error("Error saving Gmail import settings.");
     throw err;
@@ -547,7 +574,9 @@ export const recordGmailImport = async (
   fetchedThrough: string,
 ): Promise<void> => {
   try {
-    await invoke<void>("record_gmail_import", { record: { broker, fetchedThrough } });
+    await invoke<void>("record_gmail_import", {
+      record: { broker, fetchedThrough },
+    });
   } catch (err) {
     logger.error("Error recording the Gmail import.");
     throw err;

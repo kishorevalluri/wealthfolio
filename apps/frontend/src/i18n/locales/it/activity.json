@@ -1164,6 +1164,15 @@
         "mismatchDescription": "Dopo questa importazione, queste quantità non corrisponderanno all'estratto. Cerca operazioni del broker non ancora importate o righe segnate per errore come già importate.",
         "statement": "Estratto",
         "account": "Conto dopo l'importazione"
+      },
+      "npsOpening": {
+        "title": "An NPS statement starts with units the account doesn't hold on {{date}}",
+        "description": "Import the statements before this one to bring those units in. If you don't have them, add the opening units instead, at an estimated cost (the units at the statement's first NAV).",
+        "scheme": "Scheme",
+        "statement": "Statement",
+        "account": "Account",
+        "include": "Add opening units (estimated cost)",
+        "includeHelp": "Gains and returns before this date will be approximate."
       }
     },
     "status": {
@@ -1512,7 +1521,10 @@
       "nothingNew": "Nessun fissato bollato dal {{date}}.",
       "filesFetched": "Fissati bollati da Gmail: {{count}}",
       "filesFetchedMore": "Fissati bollati da Gmail: {{count}} (recupera di nuovo per il resto)",
-      "filesLoaded": "Fissati bollati letti: {{count}}"
+      "filesLoaded": "Fissati bollati letti: {{count}}",
+      "npsSearch": "NPS statement search (optional)",
+      "npsSearchHelp": "Leave blank to look for NPS transaction statement mails, or use your own label, such as label:nps. The date is added for you.",
+      "sinceHelpFirstNps": "Leave blank to fetch the last year."
     }
   },
   "validation": {

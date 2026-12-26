@@ -22,6 +22,8 @@ pub enum StatementType {
     UpstoxTradebook,
     /// A broker's contract note (Zerodha, Upstox, Dhan).
     ContractNote,
+    /// An NPS transaction statement from the CRA (yearly CSV, monthly PDF).
+    NpsStatement,
     Unknown,
 }
 
@@ -29,7 +31,8 @@ impl StatementType {
     pub fn default_template_id(&self) -> Option<&'static str> {
         match self {
             StatementType::CamsCas | StatementType::KfintechCas => Some("system_cams_cas"),
-            StatementType::CdslCas => Some("system_cdsl_cas"),
+            // NPS rows use the CDSL layout and NPS account key.
+            StatementType::CdslCas | StatementType::NpsStatement => Some("system_cdsl_cas"),
             StatementType::NsdlCas => Some("system_nsdl_cas"),
             StatementType::UpstoxTradebook => Some(super::spreadsheet_parser::UPSTOX_TEMPLATE_ID),
             StatementType::ContractNote => Some(CONTRACT_NOTE_TEMPLATE_ID),
@@ -778,6 +781,11 @@ fn extract_text_from_document(doc: &Document) -> String {
 
 /// Parse a PDF document into a tabular format.
 pub fn parse_pdf(content: &[u8], password: Option<&str>) -> Result<ParsedPdfResult> {
+    // The CRA's yearly NPS statement is a CSV; it is read here, not by the
+    // CSV importer, because its rows need the statement reader.
+    if crate::activities::parsers::looks_like_nps_csv(content) {
+        return nps_csv_result(content);
+    }
     // Broker reports also come as spreadsheets; they share this entry point.
     if super::spreadsheet_parser::looks_like_spreadsheet(content) {
         return super::spreadsheet_parser::parse_spreadsheet(content);
@@ -886,10 +894,17 @@ pub fn parse_pdf(content: &[u8], password: Option<&str>) -> Result<ParsedPdfResu
         StatementType::CdslCas => crate::activities::parsers::parse_cdsl_cas(&full_text),
         StatementType::NsdlCas => crate::activities::parsers::parse_nsdl_cas(&full_text),
         StatementType::ContractNote => crate::activities::parsers::parse_contract_note(&full_text),
+        StatementType::NpsStatement => {
+            crate::activities::parsers::parse_nps_statement(&full_text, false)
+        }
         StatementType::UpstoxTradebook | StatementType::Unknown => {
             crate::activities::parsers::parse_generic_pdf_table(&full_text)
         }
     };
+
+    if rows.is_empty() && statement_type == StatementType::NpsStatement {
+        return Err(nps_nothing_read());
+    }
 
     // A mutual fund statement read as empty would show an empty import with
     // no hint of why.
@@ -904,10 +919,34 @@ pub fn parse_pdf(content: &[u8], password: Option<&str>) -> Result<ParsedPdfResu
         )));
     }
 
+    Ok(statement_result(statement_type, headers, rows))
+}
+
+/// An NPS statement CSV, read like the monthly PDF.
+fn nps_csv_result(content: &[u8]) -> Result<ParsedPdfResult> {
+    let text = String::from_utf8_lossy(content);
+    let (headers, rows) = crate::activities::parsers::parse_nps_statement(&text, true);
+    if rows.is_empty() {
+        return Err(nps_nothing_read());
+    }
+    Ok(statement_result(StatementType::NpsStatement, headers, rows))
+}
+
+fn nps_nothing_read() -> Error {
+    Error::Validation(ValidationError::InvalidInput(
+        "This looks like an NPS transaction statement, but no transactions could be read from it. Import the statement PDF or CSV as the CRA sent it.".to_string(),
+    ))
+}
+
+fn statement_result(
+    statement_type: StatementType,
+    headers: Vec<String>,
+    rows: Vec<Vec<String>>,
+) -> ParsedPdfResult {
     let recommended_template_id = statement_type.default_template_id().map(|s| s.to_string());
 
     let row_count = rows.len();
-    Ok(ParsedPdfResult {
+    ParsedPdfResult {
         parsed: ParsedCsvResult {
             headers,
             rows,
@@ -924,7 +963,7 @@ pub fn parse_pdf(content: &[u8], password: Option<&str>) -> Result<ParsedPdfResu
         },
         statement_type,
         recommended_template_id,
-    })
+    }
 }
 
 /// Detect the Indian statement type from the extracted text.
@@ -935,6 +974,12 @@ fn detect_statement_type(text: &str) -> StatementType {
     // recognised before the depository statements.
     if crate::activities::parsers::is_contract_note(text) {
         return StatementType::ContractNote;
+    }
+
+    // The NPS statement names the CRA (Protean, formerly NSDL e-Gov), so it
+    // is recognised before the depository statements.
+    if crate::activities::parsers::is_nps_statement(text) {
+        return StatementType::NpsStatement;
     }
 
     // A CAMS / KFintech CAS names the depositories too (demat folios), but
@@ -990,6 +1035,17 @@ fn detect_statement_type(text: &str) -> StatementType {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nps_statements_are_not_read_as_depository_statements() {
+        // The CRA's statement mentions Protean (formerly NSDL e-Gov).
+        let text = "NPS TRANSACTION STATEMENT\nNPS Transaction Statement for Tier I Account\nPRAN\n999900001111\nKindly refer https://www.npscra.nsdl.co.in for charges";
+        assert_eq!(detect_statement_type(text), StatementType::NpsStatement);
+        assert_eq!(
+            StatementType::NpsStatement.default_template_id(),
+            Some("system_cdsl_cas")
+        );
+    }
 
     #[test]
     fn test_detect_statement_type() {

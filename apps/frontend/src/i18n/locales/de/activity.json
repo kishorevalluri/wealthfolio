@@ -1132,6 +1132,15 @@
         "mismatchDescription": "Nach diesem Import stimmen diese Mengen nicht mit der Abrechnung überein. Prüfen Sie, ob Trades Ihres Brokers fehlen oder Zeilen fälschlich als bereits importiert markiert sind.",
         "statement": "Abrechnung",
         "account": "Konto nach Import"
+      },
+      "npsOpening": {
+        "title": "An NPS statement starts with units the account doesn't hold on {{date}}",
+        "description": "Import the statements before this one to bring those units in. If you don't have them, add the opening units instead, at an estimated cost (the units at the statement's first NAV).",
+        "scheme": "Scheme",
+        "statement": "Statement",
+        "account": "Account",
+        "include": "Add opening units (estimated cost)",
+        "includeHelp": "Gains and returns before this date will be approximate."
       }
     },
     "status": {
@@ -1460,7 +1469,10 @@
       "nothingNew": "Keine Kontraktnoten seit {{date}} gefunden.",
       "filesFetched": "Kontraktnoten aus Gmail: {{count}}",
       "filesFetchedMore": "Kontraktnoten aus Gmail: {{count}} (für den Rest erneut abrufen)",
-      "filesLoaded": "Gelesene Kontraktnoten: {{count}}"
+      "filesLoaded": "Gelesene Kontraktnoten: {{count}}",
+      "npsSearch": "NPS statement search (optional)",
+      "npsSearchHelp": "Leave blank to look for NPS transaction statement mails, or use your own label, such as label:nps. The date is added for you.",
+      "sinceHelpFirstNps": "Leave blank to fetch the last year."
     }
   },
   "validation": {

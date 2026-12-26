@@ -20336,6 +20336,45 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
+    async fn an_nps_contribution_from_another_statement_is_a_duplicate() {
+        const SCHEME: &str = "SAMPLE PENSION FUND SCHEME E - TIER I";
+        let mut asset = create_test_asset_with_instrument(
+            "qa-nps",
+            SCHEME,
+            None,
+            Some(InstrumentType::Equity),
+            "INR",
+        );
+        asset.name = Some(SCHEME.to_string());
+        let (service, repository, _) = qa_import_service("INR", vec![asset]);
+        let contribution = |comment: &str| {
+            let mut row = qa_import_row("qa-acc", "BUY", "INR");
+            row.date = "2026-03-04".to_string();
+            row.symbol = SCHEME.to_string();
+            row.asset_id = Some("qa-nps".to_string());
+            row.quote_ccy = Some("INR".to_string());
+            row.instrument_type = Some("EQUITY".to_string());
+            row.quantity = Some(dec!(12.3456));
+            row.unit_price = Some(dec!(25.5));
+            row.amount = Some(dec!(314.81));
+            row.comment = Some(comment.to_string());
+            row
+        };
+        service
+            .import_activities(vec![contribution("By Contribution for February,2026")])
+            .await
+            .unwrap();
+
+        // The same units from the CDSL e-CAS, worded differently.
+        let checked = service
+            .check_activities_import(vec![contribution("By Contribution for Feb 2026")])
+            .await
+            .unwrap();
+        assert!(checked[0].duplicate_of_id.is_some());
+        assert_eq!(repository.get_activities().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
     async fn a_stored_purchase_backs_only_one_row_of_an_import() {
         let (service, _, _) = qa_import_service("INR", vec![fund_asset(), ems_asset()]);
         let purchase = |comment: &str| fund_purchase(dec!(121.1437), comment);

@@ -10,7 +10,7 @@ import { AccountSelectorMobile } from "@/components/account-selector-mobile";
 import { useAccounts } from "@/hooks/use-accounts";
 import { usePlatform } from "@/hooks/use-platform";
 import { QueryKeys } from "@/lib/query-keys";
-import type { Account, ImportTemplateData } from "@/lib/types";
+import type { Account, ImportTemplateData, StatementType } from "@/lib/types";
 import { ImportType } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { useMutation, useQuery } from "@tanstack/react-query";
@@ -48,6 +48,7 @@ import { GmailFetchDialog } from "../components/gmail-fetch-dialog";
 import { combineContractNotes, NotAllContractNotesError } from "../utils/contract-notes";
 import {
   gmailAttachmentsToFiles,
+  gmailStatementType,
   isPdfPasswordError,
   parsePdfBatch,
 } from "../utils/gmail-contract-notes";
@@ -78,7 +79,12 @@ import {
   mergeActivityMappingsForImportProfile,
   sanitizeImportMappingForProfile,
 } from "../utils/activity-import-profile";
-import { isStatementFile, mergeDetectedParseConfig } from "../utils/import-flow-utils";
+import {
+  isNpsStatementCsv,
+  isStatementFile,
+  markStatementFile,
+  mergeDetectedParseConfig,
+} from "../utils/import-flow-utils";
 import {
   rowsForStatementAccount,
   statementAccounts,
@@ -160,7 +166,10 @@ function CsvPreviewTable({ headers, rows, maxRows = 50 }: CsvPreviewTableProps) 
       </table>
       {hasMoreRows && (
         <div className="text-muted-foreground border-t px-3 py-2 text-center text-xs">
-          {t("activity:import.upload.showingFirstRows", { max: maxRows, total: rows.length })}
+          {t("activity:import.upload.showingFirstRows", {
+            max: maxRows,
+            total: rows.length,
+          })}
         </div>
       )}
     </>
@@ -347,7 +356,11 @@ function buildConfigSummary(t: TFunction, config: ParseConfig): string {
     );
   }
   if (config.dateFormat && config.dateFormat !== "auto") {
-    parts.push(t("activity:import.parseSettings.summaryDate", { value: config.dateFormat }));
+    parts.push(
+      t("activity:import.parseSettings.summaryDate", {
+        value: config.dateFormat,
+      }),
+    );
   }
   if (config.decimalSeparator && config.decimalSeparator !== "auto") {
     parts.push(
@@ -357,11 +370,17 @@ function buildConfigSummary(t: TFunction, config: ParseConfig): string {
     );
   }
   if (config.skipTopRows > 0) {
-    parts.push(t("activity:import.parseSettings.summarySkipTop", { count: config.skipTopRows }));
+    parts.push(
+      t("activity:import.parseSettings.summarySkipTop", {
+        count: config.skipTopRows,
+      }),
+    );
   }
   if (config.skipBottomRows > 0) {
     parts.push(
-      t("activity:import.parseSettings.summarySkipBottom", { count: config.skipBottomRows }),
+      t("activity:import.parseSettings.summarySkipBottom", {
+        count: config.skipBottomRows,
+      }),
     );
   }
   if (!config.hasHeaderRow) {
@@ -485,7 +504,9 @@ function TemplateSelector({
                     min={0}
                     value={config.skipTopRows}
                     onChange={(e) =>
-                      onConfigChange({ skipTopRows: Math.max(0, parseInt(e.target.value) || 0) })
+                      onConfigChange({
+                        skipTopRows: Math.max(0, parseInt(e.target.value) || 0),
+                      })
                     }
                     className="h-8 text-sm"
                   />
@@ -501,7 +522,9 @@ function TemplateSelector({
                     min={0}
                     value={config.skipBottomRows}
                     onChange={(e) =>
-                      onConfigChange({ skipBottomRows: Math.max(0, parseInt(e.target.value) || 0) })
+                      onConfigChange({
+                        skipBottomRows: Math.max(0, parseInt(e.target.value) || 0),
+                      })
                     }
                     className="h-8 text-sm"
                   />
@@ -653,7 +676,7 @@ export function UploadStep() {
       // Re-parse with the template's config to get fresh headers, then compute mappings
       // so auto-detected columns (e.g., ISIN) are merged with the saved template mappings.
       let headers = options?.overrideHeaders ?? state.headers;
-      if (state.file && !isStatementFile(state.file.name)) {
+      if (state.file && !isStatementFile(state.file)) {
         try {
           const result = await parseCsv(state.file, nextParseConfig);
           setParseError(null);
@@ -726,13 +749,15 @@ export function UploadStep() {
     dispatch(setSelectedTemplate(null, null));
 
     if (importType === ImportType.ACTIVITY) {
-      void applyTemplate(createDefaultActivityTemplate(importProfile), { selectTemplate: false });
+      void applyTemplate(createDefaultActivityTemplate(importProfile), {
+        selectTemplate: false,
+      });
       return;
     }
 
     dispatch(setParseConfig(baselineParseConfig));
     dispatch(setMapping(createEmptyHoldingsMapping(state.accountId || "")));
-    if (state.file && !isStatementFile(state.file.name)) {
+    if (state.file && !isStatementFile(state.file)) {
       parseCsv(state.file, baselineParseConfig)
         .then((result) => {
           setParseError(null);
@@ -771,11 +796,13 @@ export function UploadStep() {
       dispatch(setSelectedTemplate(null, null));
       dispatch(setSuppressLinkedTemplate(false));
       if (importType === ImportType.ACTIVITY) {
-        void applyTemplate(createDefaultActivityTemplate(importProfile), { selectTemplate: false });
+        void applyTemplate(createDefaultActivityTemplate(importProfile), {
+          selectTemplate: false,
+        });
       } else {
         dispatch(setParseConfig(baselineParseConfig));
         dispatch(setMapping(createEmptyHoldingsMapping(state.accountId || "")));
-        if (state.file && !isStatementFile(state.file.name)) {
+        if (state.file && !isStatementFile(state.file)) {
           parseCsv(state.file, baselineParseConfig)
             .then((result) => {
               setParseError(null);
@@ -851,7 +878,7 @@ export function UploadStep() {
     };
     dispatch(setParseConfig(updates));
 
-    if (fileRef.current && !isStatementFile(fileRef.current.name)) {
+    if (fileRef.current && !isStatementFile(fileRef.current)) {
       const newConfig = { ...parseConfigRef.current, ...updates };
       parseCsv(fileRef.current, newConfig)
         .then((result) => {
@@ -883,6 +910,8 @@ export function UploadStep() {
   const [isGmailOpen, setIsGmailOpen] = useState(false);
   // Mails from Gmail can carry other PDFs: those are left out, not an error.
   const [pdfsFromGmail, setPdfsFromGmail] = useState(false);
+  // What the Gmail fetch brought: contract notes or NPS statements.
+  const [gmailSource, setGmailSource] = useState<GmailBroker | null>(null);
   // Holdings import of a depository statement that covers several accounts.
   const { statementHoldingRows, statementAccount } = state;
   const statementAccountOptions = useMemo(
@@ -891,13 +920,18 @@ export function UploadStep() {
   );
 
   const handlePdfParse = useCallback(
-    async (files: File[], password?: string, skipOtherPdfs = false) => {
+    async (
+      files: File[],
+      password?: string,
+      skipOtherPdfs = false,
+      expected: StatementType = "CONTRACT_NOTE",
+    ) => {
       setIsPdfParsing(true);
       setPdfPasswordError(null);
       try {
         // Contract notes from one broker share a password (the PAN); brokers
         // differ on its case, so try it as typed, lower and upper case.
-        const kept = await parsePdfBatch(files, password, parsePdf, skipOtherPdfs);
+        const kept = await parsePdfBatch(files, password, parsePdf, skipOtherPdfs, expected);
         if (kept.length !== files.length) {
           setFileLabel(t("activity:import.gmail.filesLoaded", { count: kept.length }));
         }
@@ -931,13 +965,19 @@ export function UploadStep() {
         if (result.recommendedTemplateId) {
           const recTemplate = templates.find((t) => t.id === result.recommendedTemplateId);
           if (recTemplate) {
-            void applyTemplate(recTemplate, { overrideHeaders: result.parsed.headers });
+            void applyTemplate(recTemplate, {
+              overrideHeaders: result.parsed.headers,
+            });
           }
         }
       } catch (err: unknown) {
         const msg = err instanceof Error ? err.message : String(err);
         if (err instanceof NotAllContractNotesError) {
-          setParseError(t("activity:import.upload.notAllContractNotes", { file: err.fileName }));
+          setParseError(
+            t("activity:import.upload.notAllContractNotes", {
+              file: err.fileName,
+            }),
+          );
         } else if (isPdfPasswordError(msg)) {
           setPendingPdfFiles(files);
           setPdfPasswordError(
@@ -969,12 +1009,17 @@ export function UploadStep() {
   });
 
   const handleFileSelect = useCallback(
-    (file: File | null) => {
+    async (file: File | null) => {
       setFileLabel(null);
       setPdfsFromGmail(false);
+      setGmailSource(null);
       if (file) {
+        // The CRA's yearly NPS statement is a CSV the backend reads.
+        if (!isStatementFile(file) && (await isNpsStatementCsv(file))) {
+          markStatementFile(file);
+        }
         dispatch(setFile(file));
-        if (isStatementFile(file.name)) {
+        if (isStatementFile(file)) {
           setPendingPdfFiles([file]);
           void handlePdfParse([file]);
         } else {
@@ -992,10 +1037,19 @@ export function UploadStep() {
     [dispatch, handlePdfParse, parseFile],
   );
 
-  // Several PDFs at once: contract notes, read together into one import.
+  // Several files at once: contract notes or NPS statements (PDF, or the
+  // yearly CSV), read together into one import.
   const handleFilesSelect = useCallback(
-    (files: File[]) => {
-      const pdfs = files.filter((file) => file.name.toLowerCase().endsWith(".pdf"));
+    async (files: File[]) => {
+      setGmailSource(null);
+      for (const file of files) {
+        if (!isStatementFile(file) && (await isNpsStatementCsv(file))) {
+          markStatementFile(file);
+        }
+      }
+      const pdfs = files.filter(
+        (file) => file.name.toLowerCase().endsWith(".pdf") || isStatementFile(file),
+      );
       if (pdfs.length !== files.length) {
         setFileLabel(null);
         setParseError(t("activity:import.upload.onlyPdfsTogether"));
@@ -1013,10 +1067,15 @@ export function UploadStep() {
   const handlePdfPasswordSubmit = useCallback(
     (password: string) => {
       if (pendingPdfFiles) {
-        void handlePdfParse(pendingPdfFiles, password, pdfsFromGmail);
+        void handlePdfParse(
+          pendingPdfFiles,
+          password,
+          pdfsFromGmail,
+          gmailSource ? gmailStatementType(gmailSource) : undefined,
+        );
       }
     },
-    [handlePdfParse, pendingPdfFiles, pdfsFromGmail],
+    [gmailSource, handlePdfParse, pendingPdfFiles, pdfsFromGmail],
   );
 
   const handleGmailFetched = useCallback(
@@ -1033,7 +1092,8 @@ export function UploadStep() {
           : t("activity:import.gmail.filesFetched", { count: pdfs.length }),
       );
       setPendingPdfFiles(pdfs);
-      void handlePdfParse(pdfs, undefined, true);
+      setGmailSource(broker);
+      void handlePdfParse(pdfs, undefined, true, gmailStatementType(broker));
     },
     [dispatch, handlePdfParse, t],
   );
@@ -1042,7 +1102,7 @@ export function UploadStep() {
     (updates: Partial<ParseConfig>) => {
       dispatch(setParseConfig(updates));
       if (state.file) {
-        if (isStatementFile(state.file.name)) {
+        if (isStatementFile(state.file)) {
           // PDFs use detected text tables
           return;
         }
@@ -1191,7 +1251,7 @@ export function UploadStep() {
           config={state.parseConfig}
           onConfigChange={handleConfigChange}
           hasConfigErrors={hasParseErrors}
-          showParseSettings={!state.file || !isStatementFile(state.file.name)}
+          showParseSettings={!state.file || !isStatementFile(state.file)}
         />
       </div>
 

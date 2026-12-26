@@ -799,7 +799,7 @@ export function MappingStepUnified() {
         dispatch(setSuppressLinkedTemplate(false));
 
         // PDF/Excel statements were already parsed by the backend at upload.
-        if (state.file && !isStatementFile(state.file.name)) {
+        if (state.file && !isStatementFile(state.file)) {
           const parsed = await parseCsv(state.file, nextParseConfig);
           nextHeaders = parsed.headers;
           nextRows = parsed.rows;

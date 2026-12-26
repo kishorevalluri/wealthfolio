@@ -69,6 +69,7 @@ export function GmailFetchDialog({
   const [email, setEmail] = useState("");
   const [appPassword, setAppPassword] = useState("");
   const [query, setQuery] = useState("");
+  const [npsQuery, setNpsQuery] = useState("");
   const [broker, setBroker] = useState<GmailBroker | null>(null);
   const [since, setSince] = useState("");
   const [message, setMessage] = useState<string | null>(null);
@@ -81,6 +82,7 @@ export function GmailFetchDialog({
     setEmail(settings?.email ?? "");
     setAppPassword("");
     setQuery(settings?.query ?? "");
+    setNpsQuery(settings?.npsQuery ?? "");
     setMessage(null);
     setEditing(true);
   };
@@ -91,6 +93,7 @@ export function GmailFetchDialog({
         email,
         appPassword: appPassword || null,
         query: query || null,
+        npsQuery: npsQuery || null,
       }),
     onSuccess: (saved) => {
       queryClient.setQueryData(SETTINGS_KEY, saved);
@@ -108,6 +111,7 @@ export function GmailFetchDialog({
       setEmail("");
       setAppPassword("");
       setQuery("");
+      setNpsQuery("");
       setEditing(false);
       setMessage(null);
     },
@@ -223,6 +227,21 @@ export function GmailFetchDialog({
                 {t("activity:import.gmail.searchHelp")}
               </p>
             </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="gmail-nps-query" className="text-xs">
+                {t("activity:import.gmail.npsSearch")}
+              </Label>
+              <Input
+                id="gmail-nps-query"
+                value={npsQuery}
+                onChange={(e) => setNpsQuery(e.target.value)}
+                placeholder={settings?.defaultNpsQuery}
+                disabled={busy}
+              />
+              <p className="text-muted-foreground text-xs">
+                {t("activity:import.gmail.npsSearchHelp")}
+              </p>
+            </div>
             {shownMessage && <p className="text-destructive text-xs">{shownMessage}</p>}
             <DialogFooter className="gap-2 sm:gap-0">
               {settings?.hasPassword && (
@@ -252,7 +271,9 @@ export function GmailFetchDialog({
           >
             <div className="bg-muted/30 flex items-center justify-between gap-2 rounded-md p-2 text-xs">
               <span className="truncate">
-                {t("activity:import.gmail.connectedAs", { email: settings?.email ?? "" })}
+                {t("activity:import.gmail.connectedAs", {
+                  email: settings?.email ?? "",
+                })}
               </span>
               <div className="flex shrink-0 gap-1">
                 <Button
@@ -309,8 +330,12 @@ export function GmailFetchDialog({
               />
               <p className="text-muted-foreground text-xs">
                 {lastFetched
-                  ? t("activity:import.gmail.sinceHelpLast", { date: lastFetched })
-                  : t("activity:import.gmail.sinceHelpFirst")}
+                  ? t("activity:import.gmail.sinceHelpLast", {
+                      date: lastFetched,
+                    })
+                  : effectiveBroker === "nps"
+                    ? t("activity:import.gmail.sinceHelpFirstNps")
+                    : t("activity:import.gmail.sinceHelpFirst")}
               </p>
             </div>
             {shownMessage && <p className="text-muted-foreground text-xs">{shownMessage}</p>}

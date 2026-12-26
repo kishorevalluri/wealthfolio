@@ -104,21 +104,37 @@ pub fn classify_asset_for_indian_tax(asset: &Asset) -> IndianAssetTaxClassificat
     }
 }
 
-/// An NPS scheme as the CDSL e-CAS import names it
-/// ("HDFC PENSION FUND SCHEME C - TIER I"). Units debited from NPS are
-/// switches, charges or withdrawals, which the NPS rules tax (or exempt)
-/// outside capital gains, so these assets stay out of the capital gains
-/// report.
+/// An NPS scheme as the statement imports name it ("HDFC PENSION FUND
+/// SCHEME C - TIER I", "SBI PENSION FUND SCHEME - CENTRAL GOVT"). Units
+/// debited from NPS are switches, charges or withdrawals, which the NPS rules
+/// tax (or exempt) outside capital gains, so these assets stay out of the
+/// capital gains report.
 pub fn is_nps_asset(asset: &Asset) -> bool {
     let name = asset
         .name
         .as_deref()
         .or(asset.instrument_symbol.as_deref())
-        .unwrap_or("")
+        .unwrap_or("");
+    // A mutual fund (an INF ISIN) is never an NPS scheme, whatever its name.
+    let fund_isin = asset_isin(asset).is_some_and(|isin| isin.starts_with("INF"));
+    !fund_isin && is_nps_scheme_name(name)
+}
+
+/// Whether a security name is an NPS scheme's, as the statement imports
+/// write it (see `nps_scheme_name` in the CDSL parser).
+pub fn is_nps_scheme_name(name: &str) -> bool {
+    let squashed = name
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
         .to_uppercase();
-    let words: Vec<&str> = name.split_whitespace().collect();
-    words.windows(6).any(|w| {
-        w[0] == "PENSION" && w[1] == "FUND" && w[2] == "SCHEME" && w[4] == "-" && w[5] == "TIER"
+    let Some((_, rest)) = squashed.split_once("PENSION FUND SCHEME ") else {
+        return false;
+    };
+    // "C - TIER I", "- CENTRAL GOVT", "- CORPORATE CG".
+    rest.split_once("- ").is_some_and(|(class, kind)| {
+        class.trim().len() <= 1
+            && (kind.starts_with("TIER ") || kind.ends_with(" GOVT") || kind.ends_with(" CG"))
     })
 }
 
@@ -1046,6 +1062,20 @@ mod tests {
             ..Default::default()
         };
         assert!(is_nps_asset(&nps));
+        for name in [
+            "SBI PENSION FUND SCHEME - CENTRAL GOVT",
+            "LIC PENSION FUND SCHEME - STATE GOVT",
+            "UTI PENSION FUND SCHEME - CORPORATE CG",
+            "ICICI PENSION FUND SCHEME E - TIER II",
+        ] {
+            assert!(is_nps_scheme_name(name), "{name}");
+        }
+        assert!(!is_nps_scheme_name(
+            "Sample Retirement Pension Fund Scheme Growth"
+        ));
+        assert!(!is_nps_scheme_name(
+            "Sample Pension Fund Scheme - Direct Plan"
+        ));
         assert_eq!(
             classify_asset_for_indian_tax(&nps),
             IndianAssetTaxClassification::OtherCapitalAsset

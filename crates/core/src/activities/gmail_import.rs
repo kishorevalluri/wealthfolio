@@ -1,4 +1,4 @@
-//! Fetch broker contract notes from Gmail over IMAP.
+//! Fetch broker contract notes and NPS statements from Gmail over IMAP.
 //!
 //! The user saves their Gmail address and a Google app password; both live in
 //! the secret store under [`GMAIL_IMPORT_SECRET_KEY`] and the password never
@@ -33,6 +33,8 @@ pub const MAX_MESSAGES_PER_FETCH: usize = 150;
 const FETCH_CHUNK: usize = 15;
 /// First fetch without a saved date looks back this far.
 const DEFAULT_LOOKBACK_DAYS: u64 = 60;
+/// NPS statements come once a month, so a first fetch looks back a year.
+const NPS_LOOKBACK_DAYS: u64 = 400;
 
 /// Gmail search for contract-note mails; the broker's senders are added to it.
 pub const DEFAULT_GMAIL_QUERY: &str = "has:attachment filename:pdf subject:\"contract note\"";
@@ -45,12 +47,27 @@ pub const GMAIL_BROKERS: &[(&str, &str)] = &[
     ("dhan", "from:dhan.co"),
 ];
 
+/// Source id of the CRA's monthly NPS transaction statements. Their mails
+/// are found with a search of their own ([`DEFAULT_NPS_QUERY`]), not the
+/// contract-note search.
+pub const NPS_SOURCE: &str = "nps";
+
+/// Gmail search for NPS transaction statement mails.
+pub const DEFAULT_NPS_QUERY: &str = "has:attachment filename:pdf NPS \"transaction statement\"";
+
+fn is_nps_source(source: &str) -> bool {
+    source.trim().eq_ignore_ascii_case(NPS_SOURCE)
+}
+
 fn broker_filter(broker: &str) -> Result<&'static str> {
+    if is_nps_source(broker) {
+        return Ok("");
+    }
     GMAIL_BROKERS
         .iter()
         .find(|(id, _)| id.eq_ignore_ascii_case(broker.trim()))
         .map(|(_, filter)| *filter)
-        .ok_or_else(|| invalid("Pick Zerodha, Upstox or Dhan"))
+        .ok_or_else(|| invalid("Pick Zerodha, Upstox, Dhan or NPS statements"))
 }
 
 #[derive(Clone, Serialize, Deserialize, Default, PartialEq)]
@@ -60,6 +77,8 @@ struct StoredGmailImport {
     app_password: String,
     #[serde(default)]
     query: Option<String>,
+    #[serde(default)]
+    nps_query: Option<String>,
     /// Last complete fetch, per broker id.
     #[serde(default)]
     last_fetched_on: BTreeMap<String, NaiveDate>,
@@ -71,6 +90,7 @@ impl std::fmt::Debug for StoredGmailImport {
             .field("email", &self.email)
             .field("app_password", &"<redacted>")
             .field("query", &self.query)
+            .field("nps_query", &self.nps_query)
             .field("last_fetched_on", &self.last_fetched_on)
             .finish()
     }
@@ -84,6 +104,9 @@ pub struct GmailImportSettings {
     pub has_password: bool,
     pub query: Option<String>,
     pub default_query: String,
+    /// Search for NPS statement mails, if the user set one.
+    pub nps_query: Option<String>,
+    pub default_nps_query: String,
     /// Last complete fetch, per broker id.
     pub last_fetched_on: BTreeMap<String, NaiveDate>,
 }
@@ -98,6 +121,9 @@ pub struct GmailImportSettingsInput {
     /// `None` or blank uses [`DEFAULT_GMAIL_QUERY`].
     #[serde(default)]
     pub query: Option<String>,
+    /// `None` or blank uses [`DEFAULT_NPS_QUERY`].
+    #[serde(default)]
+    pub nps_query: Option<String>,
 }
 
 impl std::fmt::Debug for GmailImportSettingsInput {
@@ -109,6 +135,7 @@ impl std::fmt::Debug for GmailImportSettingsInput {
                 &self.app_password.as_ref().map(|_| "<redacted>"),
             )
             .field("query", &self.query)
+            .field("nps_query", &self.nps_query)
             .finish()
     }
 }
@@ -116,7 +143,7 @@ impl std::fmt::Debug for GmailImportSettingsInput {
 #[derive(Debug, Clone, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct GmailFetchRequest {
-    /// `zerodha`, `upstox` or `dhan`.
+    /// `zerodha`, `upstox`, `dhan`, or `nps` for NPS statements.
     pub broker: String,
     /// Fetch mail on or after this date; defaults to the day before the last
     /// fetch, or 60 days back on the first run.
@@ -193,6 +220,8 @@ pub fn get_gmail_import_settings(store: &dyn SecretStore) -> Result<GmailImportS
         has_password: stored.as_ref().is_some_and(|s| !s.app_password.is_empty()),
         query: stored.as_ref().and_then(|s| s.query.clone()),
         default_query: DEFAULT_GMAIL_QUERY.to_string(),
+        nps_query: stored.as_ref().and_then(|s| s.nps_query.clone()),
+        default_nps_query: DEFAULT_NPS_QUERY.to_string(),
         last_fetched_on: stored.map(|s| s.last_fetched_on).unwrap_or_default(),
     })
 }
@@ -215,7 +244,8 @@ pub fn save_gmail_import_settings(
         (None, _) => return Err(invalid("Enter the app password")),
     };
     let query = non_blank(input.query);
-    if let Some(q) = &query {
+    let nps_query = non_blank(input.nps_query);
+    for q in query.iter().chain(nps_query.iter()) {
         validate_query(q)?;
     }
     let last_fetched_on = existing
@@ -228,6 +258,7 @@ pub fn save_gmail_import_settings(
             email,
             app_password,
             query,
+            nps_query,
             last_fetched_on,
         },
     )?;
@@ -249,12 +280,16 @@ fn validate_query(query: &str) -> Result<()> {
 
 /// The Gmail search sent with `X-GM-RAW`, with the date filter added.
 fn build_search(query: &str, broker_filter: &str, since: NaiveDate) -> String {
-    format!(
-        "{} {} after:{}",
+    [
         query.trim(),
         broker_filter,
-        since.format("%Y/%m/%d")
-    )
+        &format!("after:{}", since.format("%Y/%m/%d")),
+    ]
+    .iter()
+    .filter(|part| !part.is_empty())
+    .copied()
+    .collect::<Vec<_>>()
+    .join(" ")
 }
 
 /// `UID SEARCH` argument: an IMAP quoted string around the Gmail search.
@@ -263,13 +298,17 @@ fn imap_search_command(gmail_query: &str) -> String {
     format!("X-GM-RAW \"{escaped}\"")
 }
 
-fn default_since(last_fetched_on: Option<NaiveDate>, today: NaiveDate) -> NaiveDate {
+fn default_since(
+    last_fetched_on: Option<NaiveDate>,
+    today: NaiveDate,
+    lookback_days: u64,
+) -> NaiveDate {
     match last_fetched_on {
         // Gmail's after: is by day in Google's time zone; overlap one day.
         // Duplicates are caught by the import review.
         Some(d) => d.checked_sub_days(Days::new(1)).unwrap_or(d),
         None => today
-            .checked_sub_days(Days::new(DEFAULT_LOOKBACK_DAYS))
+            .checked_sub_days(Days::new(lookback_days))
             .unwrap_or(today),
     }
 }
@@ -440,10 +479,24 @@ pub async fn fetch_gmail_contract_notes(
     let broker = request.broker.trim().to_ascii_lowercase();
     let filter = broker_filter(&broker)?;
     let today = Utc::now().date_naive();
-    let since = request
-        .since
-        .unwrap_or_else(|| default_since(stored.last_fetched_on.get(&broker).copied(), today));
-    let query = stored.query.as_deref().unwrap_or(DEFAULT_GMAIL_QUERY);
+    let nps = is_nps_source(&broker);
+    let lookback = if nps {
+        NPS_LOOKBACK_DAYS
+    } else {
+        DEFAULT_LOOKBACK_DAYS
+    };
+    let since = request.since.unwrap_or_else(|| {
+        default_since(
+            stored.last_fetched_on.get(&broker).copied(),
+            today,
+            lookback,
+        )
+    });
+    let query = if nps {
+        stored.nps_query.as_deref().unwrap_or(DEFAULT_NPS_QUERY)
+    } else {
+        stored.query.as_deref().unwrap_or(DEFAULT_GMAIL_QUERY)
+    };
     validate_query(query)?;
     let gmail_query = build_search(query, filter, since);
 
@@ -534,6 +587,7 @@ mod tests {
             email: email.into(),
             app_password: password.map(str::to_string),
             query: None,
+            nps_query: None,
         }
     }
 
@@ -589,14 +643,50 @@ mod tests {
     }
 
     #[test]
+    fn nps_statements_use_their_own_search() {
+        let store = MemStore::default();
+        let mut with_nps = input("me@gmail.com", Some("pw"));
+        with_nps.nps_query = Some("  label:nps ".into());
+        let view = save_gmail_import_settings(&store, with_nps).expect("save");
+        assert_eq!(view.nps_query.as_deref(), Some("label:nps"));
+        assert_eq!(view.default_nps_query, DEFAULT_NPS_QUERY);
+        assert!(view.query.is_none());
+
+        let since = NaiveDate::from_ymd_opt(2026, 12, 1).expect("date");
+        let filter = broker_filter("NPS").expect("nps source");
+        assert_eq!(
+            build_search("label:nps", filter, since),
+            "label:nps after:2026/12/01"
+        );
+
+        record_gmail_import(
+            &store,
+            GmailImportRecord {
+                broker: "nps".into(),
+                fetched_through: since,
+            },
+        )
+        .expect("record");
+        let view = get_gmail_import_settings(&store).expect("get");
+        assert_eq!(view.last_fetched_on.get("nps"), Some(&since));
+
+        // A first NPS fetch looks back about a year.
+        let today = NaiveDate::from_ymd_opt(2026, 12, 20).expect("date");
+        assert_eq!(
+            default_since(None, today, NPS_LOOKBACK_DAYS),
+            NaiveDate::from_ymd_opt(2025, 11, 15).expect("date")
+        );
+    }
+
+    #[test]
     fn default_since_overlaps_last_fetch_by_a_day() {
         let today = NaiveDate::from_ymd_opt(2026, 12, 20).expect("date");
         assert_eq!(
-            default_since(Some(today), today),
+            default_since(Some(today), today, DEFAULT_LOOKBACK_DAYS),
             NaiveDate::from_ymd_opt(2026, 12, 19).expect("date")
         );
         assert_eq!(
-            default_since(None, today),
+            default_since(None, today, DEFAULT_LOOKBACK_DAYS),
             NaiveDate::from_ymd_opt(2026, 10, 21).expect("date")
         );
     }
@@ -663,7 +753,10 @@ iVBORw0KGgo=\r\n\
             d(11, 3)
         );
         assert_eq!(fetched_through(true, None, d(10, 1), today), d(10, 2));
-        assert_eq!(default_since(Some(d(11, 3)), today), d(11, 2));
+        assert_eq!(
+            default_since(Some(d(11, 3)), today, DEFAULT_LOOKBACK_DAYS),
+            d(11, 2)
+        );
     }
 
     #[test]
