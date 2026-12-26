@@ -2042,16 +2042,25 @@ impl AssetServiceTrait for AssetService {
                         .any(|isin| isin.starts_with("INF")),
             };
             let mut provider_result = None;
-            let search_symbols = Self::with_isin_search(
-                input.isin.as_deref(),
-                Self::import_provider_search_symbols(
-                    &resolution_symbol,
-                    &local_canonical_symbol,
-                    exchange_mic.as_deref(),
-                    local_quote_ccy,
-                    local_instrument_type.as_ref(),
-                ),
-            );
+            // No provider's search lists an NPS scheme (it has no ISIN or
+            // listing): asking them only returns unrelated names, slowly.
+            let nps_scheme = exchange_mic.is_none()
+                && input.isin.as_deref().is_none_or(|i| i.trim().is_empty())
+                && crate::lots::tax_service::is_nps_scheme_name(&resolution_symbol);
+            let search_symbols = if nps_scheme {
+                Vec::new()
+            } else {
+                Self::with_isin_search(
+                    input.isin.as_deref(),
+                    Self::import_provider_search_symbols(
+                        &resolution_symbol,
+                        &local_canonical_symbol,
+                        exchange_mic.as_deref(),
+                        local_quote_ccy,
+                        local_instrument_type.as_ref(),
+                    ),
+                )
+            };
             for search_symbol in search_symbols {
                 provider_result = self
                     .quote_service

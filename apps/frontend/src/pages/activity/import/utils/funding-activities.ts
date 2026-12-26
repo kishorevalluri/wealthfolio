@@ -63,7 +63,8 @@ export function tradeCashEffect(activity: ActivityImport): number | null {
 /**
  * Whether a row is one leg of an NPS scheme switch: units sold from one
  * scheme and bought in another inside the same account (a change of scheme,
- * fund manager or asset mix, or an automatic rebalancing). The money stays
+ * fund manager or asset mix ("Subscriber Initiated Scheme Preference
+ * Change", "On Account of Subscriber Shifting"), or an automatic rebalancing). The money stays
  * in NPS, so no money in or out is added for it. A one-way switch from Tier
  * II to Tier I is left out: its two legs can be in different accounts.
  */
@@ -71,8 +72,9 @@ export function isNpsSwitch(activity: Pick<ActivityImport, "symbol" | "comment">
   if (!npsSchemeKey(activity.symbol)) return false;
   const text = activity.comment ?? "";
   return (
-    /switch|rebalanc|scheme\s*change|change\s+(of|in)\s+(scheme|pfm)|pfm\s*change/i.test(text) &&
-    !/one\s*-?\s*way/i.test(text)
+    /switch|rebalanc|(scheme|pfm|preference)\s*(\w+\s+)?change|change\s+(of|in)\s+(scheme|pfm)|pfm\s*change|shifting/i.test(
+      text,
+    ) && !/one\s*-?\s*way/i.test(text)
   );
 }
 

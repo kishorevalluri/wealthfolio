@@ -11,6 +11,12 @@
 //! - Both are tab-separated text sent as `application/vnd.ms-excel`; columns
 //!   are found by their headings.
 //!
+//! - From April 2026 NPS Trust's scheme-wise report gives a plain scheme's
+//!   history only up to 31 March 2026, followed by rows of its DIRECT or GS
+//!   variant (another scheme id). Those rows are dropped, and the days after
+//!   are read from the CRA's daily NAV files (one zip per day, every scheme),
+//!   where the plain scheme keeps its id.
+//!
 //! A scheme is asked for by its scheme id, or by its name as the statement
 //! imports write it ("ICICI PENSION FUND SCHEME E - TIER I", "SBI PENSION
 //! FUND SCHEME - CENTRAL GOVT"). NPS Trust spells names differently ("ICICI
@@ -44,6 +50,11 @@ const PROVIDER_ID: &str = "NPS_TRUST";
 const CURRENCY: &str = "INR";
 const LATEST_URL: &str = "https://npstrust.org.in/nav-report-excel";
 const HISTORY_URL: &str = "https://npstrust.org.in/scheme-wise-nav-report-excel";
+/// The CRA's (Protean's) daily NAV file of every scheme, `{date}` as
+/// `DDMMYYYY`. Some days have no file.
+const DAILY_URL: &str = "https://www.npscra.proteantech.in/download/NAV_File_{date}.zip";
+/// The most days of daily files read for one request.
+const MAX_DAILY_FILES: usize = 400;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(45);
 /// How long a downloaded report is reused, so a sync's schemes share it.
 const CACHE_TTL: Duration = Duration::from_secs(60 * 60);
@@ -263,8 +274,10 @@ impl SchemeIndex {
     }
 }
 
-/// One scheme's NAVs from the scheme-wise report, by date.
-fn parse_history(text: &str) -> BTreeMap<NaiveDate, Decimal> {
+/// One scheme's NAVs from the scheme-wise report, by date. The report for a
+/// plain scheme can also carry rows of its DIRECT or GS variant (another
+/// scheme id, a slightly higher NAV), so only `scheme_id`'s rows count.
+fn parse_history(text: &str, scheme_id: &str) -> BTreeMap<NaiveDate, Decimal> {
     let mut lines = text.lines().filter(|l| !l.trim().is_empty());
     let Some(header) = lines.next() else {
         return BTreeMap::new();
@@ -273,6 +286,11 @@ fn parse_history(text: &str) -> BTreeMap<NaiveDate, Decimal> {
     let mut navs = BTreeMap::new();
     for line in lines {
         let fields: Vec<&str> = line.split('\t').collect();
+        if cell(&fields, cols.get("SCHEME ID"))
+            .is_some_and(|id| !id.eq_ignore_ascii_case(scheme_id))
+        {
+            continue;
+        }
         let date = cell(&fields, cols.get("DATE OF NAV")).and_then(parse_date);
         let nav = cell(&fields, cols.get("NAV VALUE")).and_then(parse_nav);
         if let (Some(date), Some(nav)) = (date, nav) {
@@ -303,6 +321,58 @@ fn symbol_of(instrument: &ProviderInstrument) -> Result<String, MarketDataError>
 struct Urls {
     latest: Cow<'static, str>,
     history: Cow<'static, str>,
+    daily: Cow<'static, str>,
+}
+
+/// A scheme's NAVs from NPS Trust's report, and the last day the report
+/// itself covers (the latest NAV of the daily list may come after).
+struct History {
+    navs: NavHistory,
+    report_end: Option<NaiveDate>,
+}
+
+/// Every scheme's NAV in one daily file, by scheme id.
+type DayFile = HashMap<String, Decimal>;
+
+/// A daily file read at a time, or `None` when that day had none.
+type CachedDay = (Instant, Option<Arc<DayFile>>);
+
+/// Read the daily file's CSV (no header): date (MM/DD/YYYY), PFM code, PFM
+/// name, scheme id, scheme name, NAV. Only rows of `date` count.
+fn parse_day_file(text: &str, date: NaiveDate) -> DayFile {
+    let mut navs = HashMap::new();
+    for line in text.lines() {
+        let fields: Vec<&str> = line.split(',').map(str::trim).collect();
+        if fields.len() < 6 {
+            continue;
+        }
+        let row_date = NaiveDate::parse_from_str(fields[0], "%m/%d/%Y").ok();
+        let id = fields[3];
+        let nav = fields.last().copied().and_then(parse_nav);
+        if row_date == Some(date) && is_scheme_id(id) {
+            if let Some(nav) = nav {
+                navs.insert(id.to_ascii_uppercase(), nav);
+            }
+        }
+    }
+    navs
+}
+
+/// The daily file's text, from its zip.
+fn day_file_text(bytes: &[u8]) -> Option<String> {
+    use std::io::Read;
+    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).ok()?;
+    for i in 0..archive.len() {
+        let mut entry = archive.by_index(i).ok()?;
+        let name = entry.name().ok()?.to_ascii_lowercase();
+        if name.starts_with("__macosx") || !(name.ends_with(".out") || name.ends_with(".csv")) {
+            continue;
+        }
+        let mut raw = Vec::new();
+        entry.read_to_end(&mut raw).ok()?;
+        return Some(String::from_utf8_lossy(&raw).into_owned());
+    }
+    None
 }
 
 type Cached<T> = Mutex<Option<(Instant, Arc<T>)>>;
@@ -315,7 +385,10 @@ pub struct NpsTrustProvider {
     client: Client,
     urls: Urls,
     index: Cached<SchemeIndex>,
-    histories: Mutex<HashMap<String, (Instant, Arc<NavHistory>)>>,
+    histories: Mutex<HashMap<String, (Instant, Arc<History>)>>,
+    /// Daily files read: a file is kept; a missing day is asked again after
+    /// an hour.
+    days: Mutex<HashMap<NaiveDate, CachedDay>>,
 }
 
 impl Default for NpsTrustProvider {
@@ -329,6 +402,7 @@ impl NpsTrustProvider {
         Self::with_urls(Urls {
             latest: Cow::Borrowed(LATEST_URL),
             history: Cow::Borrowed(HISTORY_URL),
+            daily: Cow::Borrowed(DAILY_URL),
         })
     }
 
@@ -342,6 +416,7 @@ impl NpsTrustProvider {
             urls,
             index: Mutex::new(None),
             histories: Mutex::new(HashMap::new()),
+            days: Mutex::new(HashMap::new()),
         }
     }
 
@@ -409,11 +484,12 @@ impl NpsTrustProvider {
             .ok_or_else(|| MarketDataError::SymbolNotFound(symbol.to_string()))
     }
 
-    async fn history(&self, scheme_id: &str) -> Result<Arc<NavHistory>, MarketDataError> {
+    async fn history(&self, scheme: &SchemeRow) -> Result<Arc<History>, MarketDataError> {
+        let scheme_id = scheme.id.as_str();
         let mut cached = self.histories.lock().await;
-        if let Some((at, navs)) = cached.get(scheme_id) {
+        if let Some((at, history)) = cached.get(scheme_id) {
             if at.elapsed() < CACHE_TTL {
-                return Ok(navs.clone());
+                return Ok(history.clone());
             }
         }
         let request = self.client.get(self.urls.history.as_ref()).query(&[
@@ -421,7 +497,7 @@ impl NpsTrustProvider {
             ("navyearselxls", "all"),
             ("navsubdataxls", scheme_id),
         ]);
-        let navs = parse_history(&self.get_text(request).await?);
+        let mut navs = parse_history(&self.get_text(request).await?, scheme_id);
         if navs.is_empty() {
             // An error page, or a wrong manager code: try again next time.
             return Err(MarketDataError::ProviderError {
@@ -429,8 +505,133 @@ impl NpsTrustProvider {
                 message: format!("NPS Trust sent no NAV history for {scheme_id}"),
             });
         }
-        let navs = Arc::new(navs);
-        cached.insert(scheme_id.to_string(), (Instant::now(), navs.clone()));
+        let report_end = navs.keys().next_back().copied();
+        if let Some((date, nav)) = scheme.latest {
+            navs.entry(date).or_insert(nav);
+        }
+        let history = Arc::new(History { navs, report_end });
+        cached.insert(scheme_id.to_string(), (Instant::now(), history.clone()));
+        Ok(history)
+    }
+
+    /// Every scheme's NAV on `date` from the CRA's daily file. `Ok(None)`
+    /// when the day has no file (HTTP 404, or a file with no rows); an error
+    /// when the host can't be reached or refuses, which isn't kept.
+    async fn day_file(&self, date: NaiveDate) -> Result<Option<Arc<DayFile>>, MarketDataError> {
+        {
+            let days = self.days.lock().await;
+            if let Some((at, file)) = days.get(&date) {
+                if file.is_some() || at.elapsed() < CACHE_TTL {
+                    return Ok(file.clone());
+                }
+            }
+        }
+        let url = self
+            .urls
+            .daily
+            .replace("{date}", &date.format("%d%m%Y").to_string());
+        let failed = |message: String| MarketDataError::ProviderError {
+            provider: PROVIDER_ID.to_string(),
+            message,
+        };
+        let response = self
+            .client
+            .get(url)
+            .header(reqwest::header::USER_AGENT, "Mozilla/5.0")
+            .send()
+            .await
+            .map_err(|e| failed(format!("CRA daily NAV file for {date}: {e}")))?;
+        let file = if response.status() == reqwest::StatusCode::NOT_FOUND {
+            None
+        } else if response.status().is_success() {
+            let bytes = response
+                .bytes()
+                .await
+                .map_err(|e| failed(format!("CRA daily NAV file for {date}: {e}")))?;
+            let navs = day_file_text(&bytes)
+                .map(|text| parse_day_file(&text, date))
+                .unwrap_or_default();
+            if navs.is_empty() {
+                log::debug!("NPS: the CRA daily NAV file for {date} had no rows");
+                None
+            } else {
+                Some(Arc::new(navs))
+            }
+        } else {
+            return Err(failed(format!(
+                "CRA daily NAV file for {date}: HTTP {}",
+                response.status()
+            )));
+        };
+        self.days
+            .lock()
+            .await
+            .insert(date, (Instant::now(), file.clone()));
+        Ok(file)
+    }
+
+    /// The scheme's NAVs from `first` to `last`: NPS Trust's history, with
+    /// weekdays after the end of its report (and before the latest NAV)
+    /// filled from the CRA's daily files, newest first. Reading stops after
+    /// a few failures in a row (the host down or refusing) and keeps what
+    /// was read.
+    async fn navs_between(
+        &self,
+        scheme: &SchemeRow,
+        first: NaiveDate,
+        last: NaiveDate,
+    ) -> Result<NavHistory, MarketDataError> {
+        use chrono::{Datelike, Weekday};
+        const MAX_FAILURES_IN_A_ROW: usize = 3;
+        let history = self.history(scheme).await?;
+        let mut navs: NavHistory = history
+            .navs
+            .range(first..=last)
+            .map(|(d, n)| (*d, *n))
+            .collect();
+        let Some(report_end) = history.report_end else {
+            return Ok(navs);
+        };
+        let latest = history
+            .navs
+            .keys()
+            .next_back()
+            .copied()
+            .unwrap_or(report_end);
+        let from = first.max(report_end.succ_opt().unwrap_or(report_end));
+        let mut day = last.min(latest);
+        let (mut read, mut failures) = (0, 0);
+        while day >= from {
+            if !matches!(day.weekday(), Weekday::Sat | Weekday::Sun) && !navs.contains_key(&day) {
+                if read == MAX_DAILY_FILES {
+                    log::warn!(
+                        "NPS: read {MAX_DAILY_FILES} CRA daily NAV files for {}; days before {day} are left out",
+                        scheme.id
+                    );
+                    break;
+                }
+                read += 1;
+                match self.day_file(day).await {
+                    Ok(file) => {
+                        failures = 0;
+                        if let Some(nav) = file.and_then(|f| f.get(&scheme.id).copied()) {
+                            navs.insert(day, nav);
+                        }
+                    }
+                    Err(e) => {
+                        failures += 1;
+                        log::warn!("NPS: {e}");
+                        if failures == MAX_FAILURES_IN_A_ROW {
+                            break;
+                        }
+                    }
+                }
+            }
+            match day.pred_opt() {
+                Some(previous) => day = previous,
+                None => break,
+            }
+        }
         Ok(navs)
     }
 }
@@ -498,11 +699,12 @@ impl MarketDataProvider for NpsTrustProvider {
     ) -> Result<Vec<Quote>, MarketDataError> {
         let symbol = symbol_of(&instrument)?;
         let scheme = self.scheme(&symbol).await?;
-        let navs = self.history(&scheme.id).await?;
         let (first, last) = (start.date_naive(), end.date_naive());
-        let quotes: Vec<Quote> = navs
-            .range(first..=last)
-            .map(|(date, nav)| nav_quote(*date, *nav))
+        let quotes: Vec<Quote> = self
+            .navs_between(&scheme, first, last)
+            .await?
+            .into_iter()
+            .map(|(date, nav)| nav_quote(date, nav))
             .collect();
         if quotes.is_empty() {
             return Err(MarketDataError::NoDataForRange);
@@ -584,14 +786,21 @@ mod tests {
 
     #[test]
     fn reads_a_schemes_history() {
-        let navs = parse_history(HISTORY);
+        let navs = parse_history(HISTORY, "SM007001");
         assert_eq!(navs.len(), 3);
         assert_eq!(
             navs.get(&NaiveDate::from_ymd_opt(2026, 12, 23).unwrap()),
             Some(&dec!(66.4))
         );
-        assert!(parse_history("").is_empty());
-        assert!(parse_history("<html></html>").is_empty());
+        assert!(parse_history("", "SM007001").is_empty());
+        assert!(parse_history("<html></html>", "SM007001").is_empty());
+        // Rows of another scheme (a DIRECT variant) in the same report.
+        let mixed = format!(
+            "{HISTORY}4\t2026-12-25\tPFM007\tICICI Pension Fund Management Limited\tSM007018\tICICI PRUDENTIAL PENSION FUND SCHEME E - TIER I DIRECT\t66.9\n"
+        );
+        let navs = parse_history(&mixed, "SM007001");
+        assert_eq!(navs.len(), 3);
+        assert!(!navs.contains_key(&NaiveDate::from_ymd_opt(2026, 12, 25).unwrap()));
     }
 
     #[test]
@@ -654,6 +863,31 @@ mod tests {
         );
     }
 
+    // A plain scheme's report that turns into its DIRECT variant's rows.
+    const HDFC_HISTORY: &str =
+        "ID\tDATE OF NAV\tPFM ID\tPFM NAME\tSCHEME ID\tSCHEME NAME\tNAV VALUE\n\
+1\t2026-04-02\tPFM008\tHDFC\tSM008019\tHDFC PENSION FUND SCHEME C - TIER I DIRECT\t26.3\n\
+2\t2026-04-01\tPFM008\tHDFC\tSM008019\tHDFC PENSION FUND SCHEME C - TIER I DIRECT\t26.2\n\
+3\t2026-03-31\tPFM008\tHDFC\tSM008002\tHDFC PENSION FUND SCHEME C - TIER I\t26.0\n\
+4\t2026-03-30\tPFM008\tHDFC\tSM008002\tHDFC PENSION FUND SCHEME C - TIER I\t25.9\n";
+
+    /// The CRA's daily file for 1 Apr 2026, zipped as it is served.
+    fn day_zip() -> Vec<u8> {
+        use std::io::Write;
+        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        let options = zip::write::SimpleFileOptions::default();
+        zip.start_file("__MACOSX/._NAV_File_01042026.out", options)
+            .unwrap();
+        zip.write_all(b"junk").unwrap();
+        zip.start_file("NAV_File_01042026.out", options).unwrap();
+        zip.write_all(
+            b"04/01/2026,PFM008,HDFC PENSION FUND MANAGEMENT LIMITED,SM008002,HDFC PENSION FUND SCHEME C - TIER I POP,26.1\n\
+04/01/2026,PFM008,HDFC PENSION FUND MANAGEMENT LIMITED,SM008019,HDFC PENSION FUND SCHEME C - TIER I DIRECT,26.2\n",
+        )
+        .unwrap();
+        zip.finish().unwrap().into_inner()
+    }
+
     /// A provider whose reports come from a local server, which records
     /// each request's path and query.
     async fn local_provider() -> (NpsTrustProvider, Arc<std::sync::Mutex<Vec<String>>>) {
@@ -665,6 +899,7 @@ mod tests {
         let base = format!("http://{}", listener.local_addr().expect("local address"));
         let requests = Arc::new(std::sync::Mutex::new(Vec::new()));
         let log = Arc::clone(&requests);
+        let day_zip = day_zip();
         tokio::spawn(async move {
             while let Ok((mut socket, _)) = listener.accept().await {
                 let mut head = Vec::new();
@@ -681,26 +916,39 @@ mod tests {
                     .nth(1)
                     .unwrap_or_default()
                     .to_string();
-                let body = if target.starts_with("/latest") {
-                    LATEST
+                let (status, body): (&str, Vec<u8>) = if target.starts_with("/latest") {
+                    ("200 OK", LATEST.as_bytes().to_vec())
                 } else if target.contains("navsubdataxls=SM007001")
                     && target.contains("navcatdataxls=PFM007")
                 {
-                    HISTORY
+                    ("200 OK", HISTORY.as_bytes().to_vec())
+                } else if target.contains("navsubdataxls=SM008002")
+                    && target.contains("navcatdataxls=PFM008")
+                {
+                    ("200 OK", HDFC_HISTORY.as_bytes().to_vec())
+                } else if target.starts_with("/daily/NAV_File_01042026.zip") {
+                    ("200 OK", day_zip.clone())
+                } else if target.starts_with("/broken/") {
+                    ("500 Internal Server Error", b"down".to_vec())
+                } else if target.starts_with("/daily/") {
+                    ("404 Not Found", b"<html>missing</html>".to_vec())
                 } else {
-                    ""
+                    ("200 OK", Vec::new())
                 };
                 log.lock().expect("request log").push(target);
-                let response = format!(
-                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                let mut response = format!(
+                    "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
                     body.len()
-                );
-                let _ = socket.write_all(response.as_bytes()).await;
+                )
+                .into_bytes();
+                response.extend_from_slice(&body);
+                let _ = socket.write_all(&response).await;
             }
         });
         let mut provider = NpsTrustProvider::with_urls(Urls {
             latest: Cow::Owned(format!("{base}/latest")),
             history: Cow::Owned(format!("{base}/history")),
+            daily: Cow::Owned(format!("{base}/daily/NAV_File_{{date}}.zip")),
         });
         provider.client = wealthfolio_http::client_builder()
             .no_proxy()
@@ -712,9 +960,15 @@ mod tests {
     #[tokio::test]
     async fn an_empty_history_is_an_error_and_is_not_kept() {
         let (provider, requests) = local_provider().await;
+        let scheme = SchemeRow {
+            id: "SM001003".to_string(),
+            name: String::new(),
+            manager: Some("SBI"),
+            latest: None,
+        };
         for _ in 0..2 {
             assert!(matches!(
-                provider.history("SM001003").await,
+                provider.history(&scheme).await,
                 Err(MarketDataError::ProviderError { .. })
             ));
         }
@@ -725,6 +979,82 @@ mod tests {
             .filter(|r| r.contains("SM001003"))
             .count();
         assert_eq!(asked, 2);
+    }
+
+    #[tokio::test]
+    async fn days_after_the_report_come_from_the_cra_daily_files() {
+        let (provider, requests) = local_provider().await;
+        let scheme = provider
+            .scheme("HDFC PENSION FUND SCHEME C - TIER I")
+            .await
+            .unwrap();
+        assert_eq!(scheme.id, "SM008002");
+        let day = |d: u32, m: u32| NaiveDate::from_ymd_opt(2026, m, d).unwrap();
+        let navs = provider
+            .navs_between(&scheme, day(30, 3), day(3, 4))
+            .await
+            .unwrap();
+        // The variant's rows are dropped; 1 Apr comes from the daily file,
+        // and 2 and 3 Apr have no file.
+        assert_eq!(
+            navs.into_iter().collect::<Vec<_>>(),
+            vec![
+                (day(30, 3), dec!(25.9)),
+                (day(31, 3), dec!(26.0)),
+                (day(1, 4), dec!(26.1)),
+            ]
+        );
+        // The latest NAV of the daily list is kept too.
+        let navs = provider
+            .navs_between(&scheme, day(20, 12), day(24, 12))
+            .await
+            .unwrap();
+        assert_eq!(navs.get(&day(24, 12)), Some(&dec!(25.5)));
+        // A daily file read once is not downloaded again.
+        provider
+            .navs_between(&scheme, day(1, 4), day(1, 4))
+            .await
+            .unwrap();
+        let downloads = requests
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|r| r.contains("NAV_File_01042026"))
+            .count();
+        assert_eq!(downloads, 1);
+    }
+
+    #[tokio::test]
+    async fn stops_reading_daily_files_when_the_host_fails() {
+        let (mut provider, requests) = local_provider().await;
+        let base = provider.urls.latest.trim_end_matches("/latest").to_string();
+        provider.urls.daily = Cow::Owned(format!("{base}/broken/NAV_File_{{date}}.zip"));
+        let scheme = provider
+            .scheme("HDFC PENSION FUND SCHEME C - TIER I")
+            .await
+            .unwrap();
+        let day = |d: u32, m: u32| NaiveDate::from_ymd_opt(2026, m, d).unwrap();
+        let navs = provider
+            .navs_between(&scheme, day(1, 4), day(30, 4))
+            .await
+            .unwrap();
+        // What NPS Trust gave is kept; three failures end the reading.
+        assert!(navs.is_empty());
+        let broken = || {
+            requests
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|r| r.starts_with("/broken/"))
+                .count()
+        };
+        assert_eq!(broken(), 3);
+        // Failures aren't kept: the next request asks again.
+        provider
+            .navs_between(&scheme, day(30, 4), day(30, 4))
+            .await
+            .unwrap();
+        assert_eq!(broken(), 4);
     }
 
     #[tokio::test]
