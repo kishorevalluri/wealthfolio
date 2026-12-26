@@ -2,6 +2,7 @@ import { isWeb } from "@/adapters";
 import { isAppleDevice } from "@/lib/device-utils";
 import { useAuth } from "@/context/auth-context";
 import { ProfileMenu } from "@/features/profiles/profile-menu";
+import { useWealthfolioConnect } from "@/features/wealthfolio-connect";
 import { cn } from "@/lib/utils";
 import {
   DropdownMenu,
@@ -30,6 +31,8 @@ export function AppSidebar({ navigation }: AppSidebarProps) {
   const { t } = useTranslation();
   const [collapsed, setCollapsed] = useState(true);
   const { logout, requiresAuth } = useAuth();
+  // Connect only shows in builds that are set up for it, so a local app has no upsell.
+  const { isEnabled: isConnectEnabled } = useWealthfolioConnect();
   const addonMenuItems = navigation?.addonMenuItems ?? navigation?.addons ?? [];
 
   return (
@@ -157,7 +160,7 @@ export function AppSidebar({ navigation }: AppSidebarProps) {
             </div>
 
             <div className="flex shrink-0 flex-col p-2">
-              <ConnectNavItem collapsed={collapsed} />
+              {isConnectEnabled && <ConnectNavItem collapsed={collapsed} />}
               {navigation?.secondary?.map((item) => (
                 <NavItem key={item.title} item={item} collapsed={collapsed} />
               ))}

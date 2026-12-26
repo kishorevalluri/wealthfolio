@@ -80,7 +80,9 @@ function detectDefaultCurrency(locale?: string): string | undefined {
 // what onboarding puts on screen; everything else lives behind "Other".
 const popularLanguages = ["en", "fr", "de", "es", "zh", "ja", "ko"];
 
-const popularCurrencies = ["USD", "CAD", "EUR", "GBP"];
+// This build is for Indian investors, so rupees come first and are the default.
+const DEFAULT_CURRENCY = "INR";
+const popularCurrencies = ["INR", "USD", "EUR", "GBP"];
 
 const formattingRegions = [
   ["system", "system"],
@@ -105,7 +107,7 @@ const formattingRegions = [
   ["BG", "bulgaria"],
 ] as const;
 
-const popularFormattingRegions = ["system", "US", "CA", "GB"];
+const popularFormattingRegions = ["system", "IN", "US", "GB"];
 
 const TIMEZONE_FALLBACKS = [
   "UTC",
@@ -330,7 +332,7 @@ export const OnboardingStep2 = forwardRef<OnboardingStep2Handle, OnboardingStep2
 
     useEffect(() => {
       if (!initialValuesSet) {
-        const defaultCurrency = settings?.baseCurrency || detectDefaultCurrency() || "";
+        const defaultCurrency = settings?.baseCurrency || DEFAULT_CURRENCY;
         const defaultTimezone = settings?.timezone || detectBrowserTimezone();
         form.reset(
           { baseCurrency: defaultCurrency, timezone: defaultTimezone },

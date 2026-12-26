@@ -300,8 +300,9 @@ impl SettingsServiceTrait for SettingsService {
             .settings_repository
             .get_setting("auto_update_check_enabled")
         {
-            Ok(value) => Ok(value.parse().unwrap_or(true)),
-            Err(Error::Database(DatabaseError::NotFound(_))) => Ok(true),
+            // Off unless turned on: upstream releases don't carry this build's India features.
+            Ok(value) => Ok(value.parse().unwrap_or(false)),
+            Err(Error::Database(DatabaseError::NotFound(_))) => Ok(false),
             Err(e) => Err(e),
         }
     }

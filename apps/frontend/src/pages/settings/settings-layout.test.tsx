@@ -5,7 +5,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import copy from "@/i18n/locales/en/settings.json";
 import SettingsLayout from "./settings-layout";
 
-const mocks = vi.hoisted(() => ({ platform: { isTauri: true, isMobile: false } }));
+const mocks = vi.hoisted(() => ({
+  platform: { isTauri: true, isMobile: false },
+  connectEnabled: false,
+}));
+vi.mock("@/features/wealthfolio-connect", () => ({
+  useWealthfolioConnect: () => ({ isEnabled: mocks.connectEnabled }),
+}));
 // The real usePlatform asks Tauri for platform info, which jsdom lacks.
 vi.mock("@/hooks/use-platform", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/hooks/use-platform")>()),
@@ -39,6 +45,7 @@ function renderAt(path: string, width: number) {
 
 beforeEach(() => {
   mocks.platform = { isTauri: true, isMobile: false };
+  mocks.connectEnabled = false;
 });
 
 afterEach(() => {
@@ -90,6 +97,22 @@ describe("SettingsLayout", () => {
       expect(screen.getByText(copy.nav.items.agent_access)).toBeInTheDocument();
     } else {
       expect(screen.queryByText(copy.nav.items.agent_access)).not.toBeInTheDocument();
+    }
+  });
+
+  // A build without Connect keys runs offline, so it doesn't advertise the service.
+  it.each([
+    ["set up for Connect", true],
+    ["without Connect", false],
+  ])("lists Connect only in a build %s", (_, enabled) => {
+    mocks.connectEnabled = enabled;
+    renderAt("/settings", 1280);
+
+    expect(screen.getByText(copy.nav.items.market_data)).toBeInTheDocument();
+    if (enabled) {
+      expect(screen.getByText(copy.nav.items.connect)).toBeInTheDocument();
+    } else {
+      expect(screen.queryByText(copy.nav.items.connect)).not.toBeInTheDocument();
     }
   });
 });

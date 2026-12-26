@@ -1639,6 +1639,7 @@ fn incomplete_basis_trade_activities_from_data(
                     .quantity
                     .is_some_and(|qty| qty.is_sign_positive() && !qty.is_zero())
                 && activity.unit_price.is_none_or(|price| price.is_zero())
+                && !is_bonus_share_credit(activity)
         })
         .filter_map(|activity| {
             let account = eligible_accounts.get(&activity.account_id)?;
@@ -1677,6 +1678,23 @@ fn incomplete_basis_trade_activities_from_data(
             })
         })
         .collect()
+}
+
+/// Bonus shares: a buy entered at a price and total of exactly 0 whose note
+/// says bonus (as the NSE corporate-actions button, the CDSL import and bonus
+/// CSVs write it). Their cost really is 0, as Indian tax treats bonus shares,
+/// so they are not missing a price. A buy with no price, or a 0 price without
+/// such a note, is still flagged.
+fn is_bonus_share_credit(activity: &Activity) -> bool {
+    activity
+        .effective_type()
+        .eq_ignore_ascii_case(ACTIVITY_TYPE_BUY)
+        && activity.unit_price.is_some_and(|price| price.is_zero())
+        && activity.amount.is_some_and(|amount| amount.is_zero())
+        && activity
+            .notes
+            .as_deref()
+            .is_some_and(|note| note.to_ascii_lowercase().contains("bonus"))
 }
 
 fn is_lot_creating_basis_source(activity: &Activity) -> bool {
@@ -3268,6 +3286,49 @@ mod tests {
             && matches!(&a.action, crate::health::model::ActionRef::Navigate { action }
                 if action.route == "/activities"
                     && action.query.as_ref().is_some_and(|q| q["activity"] == "buy-noprice"))));
+    }
+
+    #[test]
+    fn bonus_shares_at_a_zero_price_are_not_missing_a_price() {
+        let accounts = vec![health_account(
+            "acc_demat",
+            account_types::SECURITIES,
+            TrackingMode::Transactions,
+        )];
+        let bonus = |id: &str, note: Option<&str>, amount: Option<Decimal>| {
+            let mut a = buy_activity(id, "acc_demat", "asset_aapl", Some(dec!(0)));
+            a.amount = amount;
+            a.notes = note.map(str::to_string);
+            a
+        };
+        let activities = vec![
+            // Bonus shares, as the NSE button and a bonus CSV record them.
+            bonus("nse-bonus", Some("NSE: Bonus 1:1"), Some(dec!(0))),
+            bonus("csv-bonus", Some("bonus 2:3, record date"), Some(dec!(0))),
+            // A 0 price without a bonus note, or no total, is still flagged.
+            bonus("zero-no-note", Some("gift from family"), Some(dec!(0))),
+            bonus("bonus-no-total", Some("Bonus 1:1"), None),
+            // No price at all is flagged whatever the note says.
+            {
+                let mut a = buy_activity("bonus-no-price", "acc_demat", "asset_aapl", None);
+                a.notes = Some("Bonus 1:1".to_string());
+                a
+            },
+        ];
+        let assets_by_id = HashMap::from([("asset_aapl".to_string(), health_asset("asset_aapl"))]);
+
+        let issues = incomplete_basis_trade_activities_from_data(
+            &accounts,
+            &activities,
+            &assets_by_id,
+            None,
+        );
+        let mut ids: Vec<&str> = issues.iter().map(|i| i.record_id.as_str()).collect();
+        ids.sort();
+        assert_eq!(
+            ids,
+            vec!["bonus-no-price", "bonus-no-total", "zero-no-note"]
+        );
     }
 
     #[test]

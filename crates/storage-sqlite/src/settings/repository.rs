@@ -61,7 +61,7 @@ impl SettingsRepositoryTrait for SettingsRepository {
                     settings.onboarding_completed = value.parse().unwrap_or(false);
                 }
                 "auto_update_check_enabled" => {
-                    settings.auto_update_check_enabled = value.parse().unwrap_or(true);
+                    settings.auto_update_check_enabled = value.parse().unwrap_or(false);
                 }
                 "menu_bar_visible" => {
                     settings.menu_bar_visible = value.parse().unwrap_or(true);
@@ -281,7 +281,7 @@ impl SettingsRepositoryTrait for SettingsRepository {
                     "language" => "en",
                     "timezone" => "",
                     "onboarding_completed" => "false",
-                    "auto_update_check_enabled" => "true",
+                    "auto_update_check_enabled" => "false",
                     "menu_bar_visible" => "true",
                     "sync_enabled" => "true",
                     "default_return_metric" => "twr",
@@ -402,6 +402,20 @@ mod tests {
                 .unwrap()["hiddenWidgets"],
             json!([])
         );
+    }
+
+    #[tokio::test]
+    async fn upstream_update_check_is_off_until_turned_on() {
+        let (repo, _dir) = setup().await;
+        assert!(!repo.get_settings().unwrap().auto_update_check_enabled);
+        assert_eq!(
+            repo.get_setting("auto_update_check_enabled").unwrap(),
+            "false"
+        );
+
+        let turn_on = serde_json::from_value(json!({"autoUpdateCheckEnabled": true})).unwrap();
+        repo.update_settings(&turn_on).await.unwrap();
+        assert!(repo.get_settings().unwrap().auto_update_check_enabled);
     }
 
     #[tokio::test]

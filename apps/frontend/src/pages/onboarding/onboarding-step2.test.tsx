@@ -72,3 +72,15 @@ describe("OnboardingStep2 language picker", () => {
     expect(screen.getByTestId("language-en-button")).toBeInTheDocument();
   });
 });
+
+describe("OnboardingStep2 currency", () => {
+  it("starts on rupees, with INR first among the chips", async () => {
+    renderStep2();
+
+    const inr = await screen.findByTestId("currency-inr-button");
+    expect(screen.getAllByTestId(/^currency-.*-button$/)[0]).toBe(inr);
+    await vi.waitFor(() => expect(inr).toHaveClass("bg-primary/10"));
+    expect(screen.getByTestId("currency-usd-button")).not.toHaveClass("bg-primary/10");
+    expect(screen.queryByTestId("currency-cad-button")).not.toBeInTheDocument();
+  });
+});

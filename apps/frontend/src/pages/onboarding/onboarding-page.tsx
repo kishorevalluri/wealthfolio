@@ -4,6 +4,7 @@ import { StartupError } from "@/components/startup-error";
 import { StartupScreen } from "@/components/startup-screen";
 import { usePlatform } from "@/hooks/use-platform";
 import { useSettings } from "@/hooks/use-settings";
+import { useWealthfolioConnect } from "@/features/wealthfolio-connect";
 import { useConnectUrl } from "@/features/wealthfolio-connect/hooks/use-connect-url";
 import { useSettingsContext } from "@/lib/settings-provider";
 import { cn } from "@/lib/utils";
@@ -18,8 +19,9 @@ import { OnboardingConnect } from "./onboarding-connect";
 import { OnboardingStep1 } from "./onboarding-step1";
 import { OnboardingStep2, OnboardingStep2Handle } from "./onboarding-step2";
 
-const DESKTOP_MAX_STEPS = 4;
-const MOBILE_MAX_STEPS = 3;
+// The Connect step is a fourth step on desktop builds that are set up for Connect.
+const STEPS_WITHOUT_CONNECT = 3;
+const STEPS_WITH_CONNECT = 4;
 
 const OnboardingPage = () => {
   const { t } = useTranslation();
@@ -39,7 +41,9 @@ const OnboardingPage = () => {
   const settingsStepRef = useRef<OnboardingStep2Handle>(null);
   const appearanceStepRef = useRef<OnboardingAppearanceHandle>(null);
   const pageRef = useRef<HTMLDivElement>(null);
-  const maxSteps = isMobile ? MOBILE_MAX_STEPS : DESKTOP_MAX_STEPS;
+  const { isEnabled: isConnectEnabled } = useWealthfolioConnect();
+  const showConnect = isConnectEnabled && !isMobile;
+  const maxSteps = showConnect ? STEPS_WITH_CONNECT : STEPS_WITHOUT_CONNECT;
   const completionRoute = isMobile ? "/settings" : "/settings/accounts";
   const isFinalStep = currentStep === maxSteps;
   const isAppearanceStep = currentStep === 3;
@@ -144,7 +148,7 @@ const OnboardingPage = () => {
                 onValidityChange={setIsStepValid}
               />
             )}
-            {!isMobile && currentStep === 4 && <OnboardingConnect />}
+            {showConnect && currentStep === 4 && <OnboardingConnect />}
           </motion.div>
         </AnimatePresence>
       </main>
@@ -167,7 +171,7 @@ const OnboardingPage = () => {
                 </Button>
               </div>
               <div className="order-1 flex flex-col gap-2 sm:order-2 sm:flex-row sm:gap-3">
-                {!isMobile && (
+                {showConnect && (
                   <ExternalLink
                     href={connectLink}
                     className={cn(buttonVariants({ variant: "outline" }), "order-2 sm:order-1")}
