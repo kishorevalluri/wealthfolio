@@ -514,44 +514,67 @@ impl NpsTrustProvider {
         Ok(history)
     }
 
-    /// Every scheme's NAV on `date` from the CRA's daily file, if there is
-    /// one for that day.
-    async fn day_file(&self, date: NaiveDate) -> Option<Arc<DayFile>> {
-        let mut days = self.days.lock().await;
-        if let Some((at, file)) = days.get(&date) {
-            if file.is_some() || at.elapsed() < CACHE_TTL {
-                return file.clone();
+    /// Every scheme's NAV on `date` from the CRA's daily file. `Ok(None)`
+    /// when the day has no file (HTTP 404, or a file with no rows); an error
+    /// when the host can't be reached or refuses, which isn't kept.
+    async fn day_file(&self, date: NaiveDate) -> Result<Option<Arc<DayFile>>, MarketDataError> {
+        {
+            let days = self.days.lock().await;
+            if let Some((at, file)) = days.get(&date) {
+                if file.is_some() || at.elapsed() < CACHE_TTL {
+                    return Ok(file.clone());
+                }
             }
         }
         let url = self
             .urls
             .daily
             .replace("{date}", &date.format("%d%m%Y").to_string());
+        let failed = |message: String| MarketDataError::ProviderError {
+            provider: PROVIDER_ID.to_string(),
+            message,
+        };
         let response = self
             .client
             .get(url)
             .header(reqwest::header::USER_AGENT, "Mozilla/5.0")
             .send()
             .await
-            .ok()
-            .filter(|r| r.status().is_success());
-        let bytes = match response {
-            Some(response) => response.bytes().await.ok(),
-            None => None,
+            .map_err(|e| failed(format!("CRA daily NAV file for {date}: {e}")))?;
+        let file = if response.status() == reqwest::StatusCode::NOT_FOUND {
+            None
+        } else if response.status().is_success() {
+            let bytes = response
+                .bytes()
+                .await
+                .map_err(|e| failed(format!("CRA daily NAV file for {date}: {e}")))?;
+            let navs = day_file_text(&bytes)
+                .map(|text| parse_day_file(&text, date))
+                .unwrap_or_default();
+            if navs.is_empty() {
+                log::debug!("NPS: the CRA daily NAV file for {date} had no rows");
+                None
+            } else {
+                Some(Arc::new(navs))
+            }
+        } else {
+            return Err(failed(format!(
+                "CRA daily NAV file for {date}: HTTP {}",
+                response.status()
+            )));
         };
-        let file = bytes
-            .as_deref()
-            .and_then(day_file_text)
-            .map(|text| parse_day_file(&text, date))
-            .filter(|navs| !navs.is_empty())
-            .map(Arc::new);
-        days.insert(date, (Instant::now(), file.clone()));
-        file
+        self.days
+            .lock()
+            .await
+            .insert(date, (Instant::now(), file.clone()));
+        Ok(file)
     }
 
     /// The scheme's NAVs from `first` to `last`: NPS Trust's history, with
     /// weekdays after the end of its report (and before the latest NAV)
-    /// filled from the CRA's daily files.
+    /// filled from the CRA's daily files, newest first. Reading stops after
+    /// a few failures in a row (the host down or refusing) and keeps what
+    /// was read.
     async fn navs_between(
         &self,
         scheme: &SchemeRow,
@@ -559,6 +582,7 @@ impl NpsTrustProvider {
         last: NaiveDate,
     ) -> Result<NavHistory, MarketDataError> {
         use chrono::{Datelike, Weekday};
+        const MAX_FAILURES_IN_A_ROW: usize = 3;
         let history = self.history(scheme).await?;
         let mut navs: NavHistory = history
             .navs
@@ -574,22 +598,37 @@ impl NpsTrustProvider {
             .next_back()
             .copied()
             .unwrap_or(report_end);
-        let mut day = first.max(report_end.succ_opt().unwrap_or(report_end));
-        let until = last.min(latest);
-        let mut read = 0;
-        while day <= until && read < MAX_DAILY_FILES {
+        let from = first.max(report_end.succ_opt().unwrap_or(report_end));
+        let mut day = last.min(latest);
+        let (mut read, mut failures) = (0, 0);
+        while day >= from {
             if !matches!(day.weekday(), Weekday::Sat | Weekday::Sun) && !navs.contains_key(&day) {
+                if read == MAX_DAILY_FILES {
+                    log::warn!(
+                        "NPS: read {MAX_DAILY_FILES} CRA daily NAV files for {}; days before {day} are left out",
+                        scheme.id
+                    );
+                    break;
+                }
                 read += 1;
-                if let Some(nav) = self
-                    .day_file(day)
-                    .await
-                    .and_then(|file| file.get(&scheme.id).copied())
-                {
-                    navs.insert(day, nav);
+                match self.day_file(day).await {
+                    Ok(file) => {
+                        failures = 0;
+                        if let Some(nav) = file.and_then(|f| f.get(&scheme.id).copied()) {
+                            navs.insert(day, nav);
+                        }
+                    }
+                    Err(e) => {
+                        failures += 1;
+                        log::warn!("NPS: {e}");
+                        if failures == MAX_FAILURES_IN_A_ROW {
+                            break;
+                        }
+                    }
                 }
             }
-            match day.succ_opt() {
-                Some(next) => day = next,
+            match day.pred_opt() {
+                Some(previous) => day = previous,
                 None => break,
             }
         }
@@ -889,6 +928,8 @@ mod tests {
                     ("200 OK", HDFC_HISTORY.as_bytes().to_vec())
                 } else if target.starts_with("/daily/NAV_File_01042026.zip") {
                     ("200 OK", day_zip.clone())
+                } else if target.starts_with("/broken/") {
+                    ("500 Internal Server Error", b"down".to_vec())
                 } else if target.starts_with("/daily/") {
                     ("404 Not Found", b"<html>missing</html>".to_vec())
                 } else {
@@ -981,6 +1022,39 @@ mod tests {
             .filter(|r| r.contains("NAV_File_01042026"))
             .count();
         assert_eq!(downloads, 1);
+    }
+
+    #[tokio::test]
+    async fn stops_reading_daily_files_when_the_host_fails() {
+        let (mut provider, requests) = local_provider().await;
+        let base = provider.urls.latest.trim_end_matches("/latest").to_string();
+        provider.urls.daily = Cow::Owned(format!("{base}/broken/NAV_File_{{date}}.zip"));
+        let scheme = provider
+            .scheme("HDFC PENSION FUND SCHEME C - TIER I")
+            .await
+            .unwrap();
+        let day = |d: u32, m: u32| NaiveDate::from_ymd_opt(2026, m, d).unwrap();
+        let navs = provider
+            .navs_between(&scheme, day(1, 4), day(30, 4))
+            .await
+            .unwrap();
+        // What NPS Trust gave is kept; three failures end the reading.
+        assert!(navs.is_empty());
+        let broken = || {
+            requests
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|r| r.starts_with("/broken/"))
+                .count()
+        };
+        assert_eq!(broken(), 3);
+        // Failures aren't kept: the next request asks again.
+        provider
+            .navs_between(&scheme, day(30, 4), day(30, 4))
+            .await
+            .unwrap();
+        assert_eq!(broken(), 4);
     }
 
     #[tokio::test]
