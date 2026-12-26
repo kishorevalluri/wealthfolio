@@ -592,6 +592,43 @@ The 'Investment Details' section gives an overall status\n";
     }
 
     #[test]
+    fn a_scheme_switch_is_a_sale_and_a_purchase_of_the_same_value() {
+        let text = "NPS Transaction Statement for Tier I Account\n\
+PRAN,'999900003333\n\
+Transaction Details\n\
+SAMPLE OLD\n\
+LIC PENSION FUND SCHEME - CENTRAL GOVT\n\
+Date,Description,Amount (in Rs),NAV,Units\n\
+01-Apr-2020,Opening balance,,,100.0000\n\
+15-Jun-2020,To Switch Out,(2000.00),20.0000,(100.0000)\n\
+31-Mar-2021,Closing Balance,,,0.0000\n\
+ICICI PENSION FUND SCHEME E - TIER I\n\
+Date,Description,Amount (in Rs),NAV,Units\n\
+01-Apr-2020,Opening balance,,,0.0000\n\
+17-Jun-2020,By Switch In,2000.00,25.0000,80.0000\n\
+31-Mar-2021,Closing Balance,,,80.0000\n";
+        let (_, rows) = parse_nps_statement(text, true);
+        let out = col(&rows, LABEL_SELL);
+        let into: Vec<_> = col(&rows, LABEL_BUY)
+            .into_iter()
+            .filter(|r| r[10] != NPS_OPENING_PARTICULARS)
+            .collect();
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0][2], "LIC PENSION FUND SCHEME - CENTRAL GOVT");
+        assert_eq!((out[0][4].as_str(), out[0][6].as_str()), ("100", "2000"));
+        assert_eq!(out[0][10], "To Switch Out");
+        assert_eq!(into.len(), 1);
+        assert_eq!(into[0][2], "ICICI PENSION FUND SCHEME E - TIER I");
+        assert_eq!((into[0][4].as_str(), into[0][6].as_str()), ("80", "2000"));
+        assert_eq!(into[0][10], "By Switch In");
+        // The emptied scheme still gets its closing balance of 0.
+        let holdings = col(&rows, HOLDING_BALANCE);
+        assert!(holdings
+            .iter()
+            .any(|r| r[2].starts_with("LIC") && r[4] == "0"));
+    }
+
+    #[test]
     fn reads_dates_in_both_forms() {
         assert_eq!(
             statement_date("11-May-2010").as_deref(),

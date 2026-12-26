@@ -2,6 +2,8 @@ import { formatZonedDateKey } from "@/features/spending/lib/timezone";
 import { ActivityType } from "@/lib/constants";
 import type { ActivityImport } from "@/lib/types";
 
+import { npsSchemeKey } from "./statement-balances";
+
 /**
  * Statements and contract notes list trades but never the bank transfers that
  * paid for them. Imported alone, every purchase takes the account's cash below
@@ -56,6 +58,22 @@ export function tradeCashEffect(activity: ActivityImport): number | null {
     cash = amount;
   }
   return type === ActivityType.BUY ? -cash : cash;
+}
+
+/**
+ * Whether a row is one leg of an NPS scheme switch: units sold from one
+ * scheme and bought in another inside the same account (a change of scheme,
+ * fund manager or asset mix, or an automatic rebalancing). The money stays
+ * in NPS, so no money in or out is added for it. A one-way switch from Tier
+ * II to Tier I is left out: its two legs can be in different accounts.
+ */
+export function isNpsSwitch(activity: Pick<ActivityImport, "symbol" | "comment">): boolean {
+  if (!npsSchemeKey(activity.symbol)) return false;
+  const text = activity.comment ?? "";
+  return (
+    /switch|rebalanc|scheme\s*change|change\s+(of|in)\s+(scheme|pfm)|pfm\s*change/i.test(text) &&
+    !/one\s*-?\s*way/i.test(text)
+  );
 }
 
 /** Whether a row moves money in or out rather than trading. */
@@ -119,6 +137,8 @@ export function buildFundingActivities(
   const totals = new Map<string, DayTotal>();
 
   for (const activity of activities) {
+    // A switch moves money between NPS schemes, not in or out.
+    if (isNpsSwitch(activity)) continue;
     const cash = tradeCashEffect(activity);
     const day = dayOf(activity.date, timezone);
     if (cash === null || day === null || !activity.accountId) continue;
