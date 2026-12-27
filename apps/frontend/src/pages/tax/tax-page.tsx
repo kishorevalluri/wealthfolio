@@ -192,6 +192,67 @@ function Sec112ACard({ summary }: { summary: IndianTaxYearSummary }) {
   );
 }
 
+// ── EPF and PPF ─────────────────────────────────────────────────────────────
+
+function ProvidentFundCard({ summary }: { summary: IndianTaxYearSummary }) {
+  const pf = summary.providentFund;
+  if (!pf || (!pf.hasEpf && !pf.hasPpf)) return null;
+  const n = (value: string | undefined) => parseFloat(value ?? "") || 0;
+  const fy = summary.fyStartYear;
+  const sec80c = sectionNumber("80C", fy);
+  const sec80cLabel = sec80c === "80C" ? "Section 80C" : `Section ${sec80c} (was 80C)`;
+
+  const row = (label: string, value: number, strong = false) => (
+    <div
+      key={label}
+      className={strong ? "flex justify-between font-medium" : "flex justify-between"}
+    >
+      <span className={strong ? undefined : "text-muted-foreground"}>{label}</span>
+      <AmountDisplay value={value} currency="INR" isHidden={false} />
+    </div>
+  );
+
+  return (
+    <Card>
+      <CardHeader className="pb-2">
+        <CardTitle className="text-sm font-medium">EPF and PPF</CardTitle>
+      </CardHeader>
+      <CardContent>
+        <div className="grid gap-6 text-sm md:grid-cols-2">
+          <div className="space-y-2">
+            <p className="text-muted-foreground text-xs">{sec80cLabel}, old regime only</p>
+            {pf.hasPpf && row("PPF deposits", n(pf.ppfDeposits))}
+            {pf.hasEpf && row("Your EPF and VPF contributions", n(pf.epfEmployeeContributions))}
+            {row("Counts towards the ₹1.5 lakh limit", n(pf.sec80cCapped), true)}
+          </div>
+          <div className="space-y-2">
+            <p className="text-muted-foreground text-xs">Interest for this year</p>
+            {pf.hasPpf && row("PPF interest, tax-free", n(pf.ppfInterestExempt))}
+            {pf.hasEpf && row("EPF interest, tax-free", n(pf.epfInterestExempt))}
+            {pf.hasEpf &&
+              row(
+                pf.epfTaxableInterestEstimated
+                  ? "EPF interest, taxable, worked out (not yet credited)"
+                  : "EPF interest, taxable (Income from Other Sources)",
+                n(pf.epfTaxableInterest),
+                true,
+              )}
+          </div>
+        </div>
+        <p className="text-muted-foreground pt-3 text-xs">
+          The new regime has no {sec80cLabel} deduction, and your employer's EPF share isn't your
+          deduction. Tax-free interest goes in the exempt income schedule of the return.{" "}
+          {pf.hasEpf &&
+            "EPF interest on your own EPF and VPF contributions above ₹2.5 lakh a year (₹5 lakh in a year your employer pays nothing in), counted from FY 2021-22, is taxed at slab rates. "}
+          Tax-free figures count only interest EPFO or the bank has credited for the year. The
+          taxable EPF figure is worked out from the official rate, and capped at what was credited
+          once it is.
+        </p>
+      </CardContent>
+    </Card>
+  );
+}
+
 // ── Income from Other Sources (Schedule OS) ───────────────────────────────────
 
 const DIVIDEND_PERIODS = [
@@ -207,7 +268,10 @@ function OtherSourcesCard({ summary }: { summary: IndianTaxYearSummary }) {
   const dividends = parseFloat(os?.dividendsGross ?? "") || 0;
   const interest = parseFloat(os?.interestGross ?? "") || 0;
   const fdInterest = parseFloat(os?.fdInterest ?? "") || 0;
-  if (!os || (dividends === 0 && interest === 0 && fdInterest === 0)) return null;
+  const epfTaxableInterest = parseFloat(summary.providentFund?.epfTaxableInterest ?? "") || 0;
+  if (!os || (dividends === 0 && interest === 0 && fdInterest === 0 && epfTaxableInterest === 0)) {
+    return null;
+  }
   const tds = (parseFloat(os.dividendsTds) || 0) + (parseFloat(os.interestTds) || 0);
 
   const row = (label: string, value: number) => (
@@ -230,6 +294,8 @@ function OtherSourcesCard({ summary }: { summary: IndianTaxYearSummary }) {
             {row("Dividends (before TDS)", dividends)}
             {row("Interest (before TDS)", interest)}
             {fdInterest > 0 && row("Fixed deposit interest earned (accrued)", fdInterest)}
+            {epfTaxableInterest > 0 &&
+              row("EPF interest on contributions above the limit", epfTaxableInterest)}
             {row("TDS recorded", tds)}
           </div>
           {dividends > 0 && (
@@ -903,6 +969,7 @@ export default function TaxPage() {
         {harvest}
 
         <CarryForwardCard summary={summary} />
+        <ProvidentFundCard summary={summary} />
         <OtherSourcesCard summary={summary} />
 
         <IntradayCard summary={summary} />
@@ -910,7 +977,11 @@ export default function TaxPage() {
         <AisReconciliationCard summary={summary} />
 
         {/* Dual-Regime Optimizer */}
-        <DualRegimeOptimizer fyStartYear={parseInt(selectedFY)} stcgSlabTotal={0} />
+        <DualRegimeOptimizer
+          fyStartYear={parseInt(selectedFY)}
+          stcgSlabTotal={0}
+          providentFund80C={parseFloat(summary.providentFund?.sec80cCapped ?? "") || 0}
+        />
       </div>,
     );
   }
@@ -972,6 +1043,8 @@ export default function TaxPage() {
       {/* Carry-forward losses */}
       <CarryForwardCard summary={summary} />
 
+      <ProvidentFundCard summary={summary} />
+
       <OtherSourcesCard summary={summary} />
 
       <IntradayCard summary={summary} />
@@ -983,6 +1056,7 @@ export default function TaxPage() {
         fyStartYear={summary.fyStartYear}
         stcgSlabTotal={stcgSlabNet}
         specialRateGains={parseSpecialRateGains(summary.specialRateGains)}
+        providentFund80C={parseFloat(summary.providentFund?.sec80cCapped ?? "") || 0}
       />
 
       {/* Disposal-level table */}

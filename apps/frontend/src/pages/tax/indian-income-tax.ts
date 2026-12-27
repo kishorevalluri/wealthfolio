@@ -80,6 +80,7 @@ export const INCOME_TAX_ACT_2025_FIRST_YEAR = 2026;
 
 /** The 2025 Act's numbers for the 1961 sections shown here. */
 const SECTIONS_2025: Record<string, string> = {
+  "80C": "123",
   "111A": "196",
   "112": "197",
   "112A": "198",

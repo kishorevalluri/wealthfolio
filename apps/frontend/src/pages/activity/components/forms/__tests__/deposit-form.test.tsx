@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { DepositForm } from "../deposit-form";
+import { DepositForm, fromShareValue } from "../deposit-form";
 import type { AccountSelectOption } from "../fields";
 
 // Mock useSettings hook to avoid AuthProvider dependency
@@ -90,6 +90,9 @@ vi.mock("@wealthfolio/ui/components/ui/icons", () => ({
     Spinner: () => <span data-testid="spinner">Loading...</span>,
     Check: () => <span data-testid="check-icon">Check</span>,
     Plus: () => <span data-testid="plus-icon">Plus</span>,
+    ChevronDown: () => <span />,
+    ChevronUp: () => <span />,
+    Check2: () => <span />,
   },
 }));
 
@@ -224,6 +227,30 @@ describe("DepositForm", () => {
       render(<DepositForm accounts={mockAccounts} onSubmit={mockOnSubmit} isEditing={false} />);
 
       expect(screen.getByTestId("plus-icon")).toBeInTheDocument();
+    });
+  });
+
+  describe("Provident fund share", () => {
+    it("asks whose money an EPF deposit is", () => {
+      const epf: AccountSelectOption[] = [
+        { value: "epf-1", label: "Test EPF", currency: "INR", accountType: "EPF" },
+      ];
+      render(<DepositForm accounts={epf} onSubmit={mockOnSubmit} />);
+      expect(screen.getByText("Whose money")).toBeInTheDocument();
+    });
+
+    it("doesn't ask for other accounts", () => {
+      render(<DepositForm accounts={mockAccounts} onSubmit={mockOnSubmit} />);
+      expect(screen.queryByText("Whose money")).not.toBeInTheDocument();
+    });
+
+    it("stores the picked share", () => {
+      expect(fromShareValue(undefined, "EPF")).toBe("EPF_EMPLOYEE");
+      expect(fromShareValue("EPF_EMPLOYER", "EPF")).toBe("EPF_EMPLOYER");
+      expect(fromShareValue("NONE", "EPF")).toBeNull();
+      expect(fromShareValue(undefined, "PPF")).toBeNull();
+      expect(fromShareValue("PF_OPENING_BALANCE", "PPF")).toBe("PF_OPENING_BALANCE");
+      expect(fromShareValue("EPF_EMPLOYEE", "PPF")).toBeNull();
     });
   });
 });

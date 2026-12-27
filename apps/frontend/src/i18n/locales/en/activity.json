@@ -718,7 +718,14 @@
     "err_enter_received_quantity": "Please enter the received quantity.",
     "err_enter_income_or_fmv": "Please enter the income amount or FMV per unit.",
     "err_enter_sent_amount": "Please enter a sent amount.",
-    "err_demerger_cost_share": "Enter a percentage between 0 and 100."
+    "err_demerger_cost_share": "Enter a percentage between 0 and 100.",
+    "pf_share_label": "Whose money",
+    "pf_share_employee": "Your share",
+    "pf_share_vpf": "VPF (voluntary)",
+    "pf_share_employer": "Employer's share",
+    "pf_share_opening": "Opening balance (carried in)",
+    "pf_share_unknown": "Not sure",
+    "pf_share_deposit": "Deposit"
   },
   "datagrid": {
     "pagination": {

@@ -726,7 +726,14 @@
     "err_enter_received_quantity": "Introduce la cantidad recibida.",
     "err_enter_income_or_fmv": "Introduce el importe del ingreso o el valor justo de mercado por unidad.",
     "err_enter_sent_amount": "Introduce un importe enviado.",
-    "err_demerger_cost_share": "Introduzca un porcentaje entre 0 y 100."
+    "err_demerger_cost_share": "Introduzca un porcentaje entre 0 y 100.",
+    "pf_share_label": "De quién es el dinero",
+    "pf_share_employee": "Tu parte",
+    "pf_share_vpf": "VPF (voluntario)",
+    "pf_share_employer": "Parte del empleador",
+    "pf_share_opening": "Saldo inicial (traspasado)",
+    "pf_share_unknown": "No estoy seguro",
+    "pf_share_deposit": "Depósito"
   },
   "datagrid": {
     "pagination": {

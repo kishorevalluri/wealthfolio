@@ -615,6 +615,9 @@ pub struct IndianTaxYearSummary {
     pub cleartax_files: usize,
     /// Dividends and interest of the year, for Schedule OS
     pub other_sources: super::IndianOtherSourcesSummary,
+    /// EPF and PPF: Section 80C, taxable EPF interest, exempt interest
+    #[serde(default)]
+    pub provident_fund: crate::provident_fund::IndianProvidentFundSummary,
     /// Net intraday profit (negative for a loss): speculative business
     /// income, not in the capital gains above
     pub speculative_income: Decimal,

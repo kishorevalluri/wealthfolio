@@ -726,7 +726,14 @@
     "err_enter_received_quantity": "Veuillez saisir la quantité reçue.",
     "err_enter_income_or_fmv": "Veuillez saisir le montant du revenu ou la JVM par unité.",
     "err_enter_sent_amount": "Veuillez saisir un montant envoyé.",
-    "err_demerger_cost_share": "Saisissez un pourcentage entre 0 et 100."
+    "err_demerger_cost_share": "Saisissez un pourcentage entre 0 et 100.",
+    "pf_share_label": "À qui est l'argent",
+    "pf_share_employee": "Votre part",
+    "pf_share_vpf": "VPF (volontaire)",
+    "pf_share_employer": "Part de l'employeur",
+    "pf_share_opening": "Solde d'ouverture (reporté)",
+    "pf_share_unknown": "Je ne sais pas",
+    "pf_share_deposit": "Dépôt"
   },
   "datagrid": {
     "pagination": {

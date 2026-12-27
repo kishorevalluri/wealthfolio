@@ -715,7 +715,14 @@
     "err_enter_received_quantity": "수령 수량을 입력해 주세요.",
     "err_enter_income_or_fmv": "수익 금액 또는 단위당 공정시장가치를 입력해 주세요.",
     "err_enter_sent_amount": "보낸 금액을 입력해 주세요.",
-    "err_demerger_cost_share": "0과 100 사이의 비율을 입력하세요."
+    "err_demerger_cost_share": "0과 100 사이의 비율을 입력하세요.",
+    "pf_share_label": "누구의 돈인지",
+    "pf_share_employee": "본인 부담분",
+    "pf_share_vpf": "VPF(자발적)",
+    "pf_share_employer": "고용주 부담분",
+    "pf_share_opening": "기초 잔액(이월)",
+    "pf_share_unknown": "잘 모름",
+    "pf_share_deposit": "입금"
   },
   "datagrid": {
     "pagination": {

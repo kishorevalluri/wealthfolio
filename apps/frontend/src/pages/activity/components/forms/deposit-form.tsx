@@ -1,4 +1,21 @@
 import { useSettings } from "@/hooks/use-settings";
+import {
+  AccountType,
+  isProvidentFundAccountType,
+  PROVIDENT_FUND_DEPOSIT_SUBTYPES as PF,
+} from "@/lib/constants";
+import {
+  FormControl,
+  FormField,
+  FormItem,
+  FormLabel,
+  FormMessage,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@wealthfolio/ui";
 import { invalidTypeError, requiredError } from "@/lib/zod-errors";
 import { cryptoMoneyDecimals } from "@/lib/currency-decimals";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -46,6 +63,8 @@ export const createDepositFormSchema = (t?: TFunction) =>
         message: msg(t, "activity:form.err_amount_non_negative", "Amount must be non-negative."),
       }),
     comment: z.string().optional().nullable(),
+    // Whose money an EPF/PPF deposit is (null for other accounts).
+    subtype: z.string().optional().nullable(),
     // Advanced options
     currency: z
       .string({ error: msg(t, "activity:form.err_currency_required", "Currency is required.") })
@@ -123,10 +142,19 @@ export function DepositForm({
     [accounts, accountId],
   );
   const accountCurrency = selectedAccount?.currency;
+  const pfKind = isProvidentFundAccountType(selectedAccount?.accountType)
+    ? selectedAccount?.accountType
+    : undefined;
   const moneyDecimals = cryptoMoneyDecimals(selectedAccount?.accountType);
 
   const handleSubmit = createValidatedSubmit(form, async (data) => {
-    await onSubmit(data);
+    // Other accounts keep whatever subtype the deposit already had.
+    const subtype = pfKind
+      ? fromShareValue(data.subtype, pfKind)
+      : data.subtype && data.subtype !== NO_SUBTYPE
+        ? data.subtype
+        : null;
+    await onSubmit({ ...data, subtype });
   });
 
   return (
@@ -144,6 +172,7 @@ export function DepositForm({
             currency={currency}
             maxDecimalPlaces={moneyDecimals}
           />
+          {pfKind && <ProvidentFundShareSelect kind={pfKind} />}
         </FormSection>
 
         {/* Advanced options (currency, FX rate) and notes, collapsed by default */}
@@ -182,5 +211,81 @@ export function DepositForm({
         </div>
       </form>
     </FormProvider>
+  );
+}
+
+// Radix Select can't hold an empty value, so "no subtype" has a name here.
+const NO_SUBTYPE = "NONE";
+
+const EPF_SHARES = [
+  PF.EPF_EMPLOYEE,
+  PF.EPF_VPF,
+  PF.EPF_EMPLOYER,
+  PF.PF_OPENING_BALANCE,
+  NO_SUBTYPE,
+];
+const PPF_SHARES = [NO_SUBTYPE, PF.PF_OPENING_BALANCE];
+
+/** The stored subtype for the picked share; a new EPF deposit is your share. */
+export function fromShareValue(value: string | null | undefined, kind: string): string | null {
+  const shares = kind === AccountType.EPF ? EPF_SHARES : PPF_SHARES;
+  if (!value || !shares.includes(value)) {
+    return kind === AccountType.EPF && !value ? PF.EPF_EMPLOYEE : null;
+  }
+  return value === NO_SUBTYPE ? null : value;
+}
+
+function ProvidentFundShareSelect({ kind }: { kind: string }) {
+  const { t } = useTranslation(["activity"]);
+  const shares = kind === AccountType.EPF ? EPF_SHARES : PPF_SHARES;
+  const label = (value: string) => {
+    switch (value) {
+      case PF.EPF_EMPLOYEE:
+        return t("activity:form.pf_share_employee");
+      case PF.EPF_VPF:
+        return t("activity:form.pf_share_vpf");
+      case PF.EPF_EMPLOYER:
+        return t("activity:form.pf_share_employer");
+      case PF.PF_OPENING_BALANCE:
+        return t("activity:form.pf_share_opening");
+      default:
+        return kind === AccountType.EPF
+          ? t("activity:form.pf_share_unknown")
+          : t("activity:form.pf_share_deposit");
+    }
+  };
+  return (
+    <FormField
+      name="subtype"
+      render={({ field }) => {
+        const current = (field.value as string | null | undefined) ?? "";
+        const value = shares.includes(current)
+          ? current
+          : kind === AccountType.EPF && !current
+            ? PF.EPF_EMPLOYEE
+            : NO_SUBTYPE;
+        return (
+          <FormItem>
+            <FormLabel>{t("activity:form.pf_share_label")}</FormLabel>
+            <Select value={value} onValueChange={field.onChange}>
+              <FormControl>
+                <SelectTrigger aria-label={t("activity:form.pf_share_label")}>
+                  {/* The label, not the stored code, before the list first opens. */}
+                  <SelectValue>{label(value)}</SelectValue>
+                </SelectTrigger>
+              </FormControl>
+              <SelectContent>
+                {shares.map((share) => (
+                  <SelectItem key={share} value={share}>
+                    {label(share)}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <FormMessage />
+          </FormItem>
+        );
+      }}
+    />
   );
 }

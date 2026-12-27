@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::str::FromStr;
 
 use chrono::NaiveDate;
@@ -560,10 +560,59 @@ fn carry_losses_forward(losses: &mut Vec<LossYear>, summary: &IndianTaxYearSumma
     }
 }
 
-/// Activities outside EPF and PPF accounts. PPF interest is exempt (Section
-/// 10(11)), and so is EPF interest (10(12)) except the part on employee
-/// contributions above the yearly limit, which isn't worked out yet (the
-/// summary warns).
+/// The EPF and PPF accounts whose rows the Rule 9D limit and the 80C sums
+/// read. The limit is the person's, so an archived EPF account (an old
+/// employer's, say) still counts: archived EPF and PPF accounts are added
+/// when the scope is every active account, since a portfolio can't hold an
+/// archived account and so can't say whose it is.
+fn provident_fund_scope(
+    account_service: &dyn AccountServiceTrait,
+    activity_service: &dyn ActivityServiceTrait,
+    scope_accounts: &[Account],
+    activities: &[Activity],
+) -> Result<(Vec<Account>, Vec<Activity>)> {
+    let is_pf = |a: &Account| crate::provident_fund::provident_fund_kind(&a.account_type).is_some();
+    let all_accounts = account_service.get_all_accounts()?;
+    let scope_ids: HashSet<&str> = scope_accounts.iter().map(|a| a.id.as_str()).collect();
+    let covers_all_active = all_accounts
+        .iter()
+        .filter(|a| !a.is_archived)
+        .all(|a| scope_ids.contains(a.id.as_str()));
+    let archived_pf: Vec<Account> = if covers_all_active {
+        all_accounts
+            .into_iter()
+            .filter(|a| a.is_archived && is_pf(a) && !scope_ids.contains(a.id.as_str()))
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let mut accounts: Vec<Account> = scope_accounts
+        .iter()
+        .filter(|a| is_pf(a))
+        .cloned()
+        .collect();
+    let pf_ids: HashSet<&str> = accounts.iter().map(|a| a.id.as_str()).collect();
+    let mut rows: Vec<Activity> = activities
+        .iter()
+        .filter(|a| pf_ids.contains(a.account_id.as_str()))
+        .cloned()
+        .collect();
+    if !archived_pf.is_empty() {
+        let ids: HashSet<&str> = archived_pf.iter().map(|a| a.id.as_str()).collect();
+        rows.extend(
+            activity_service
+                .get_activities_including_archived_accounts()?
+                .into_iter()
+                .filter(|a| ids.contains(a.account_id.as_str())),
+        );
+        accounts.extend(archived_pf);
+    }
+    Ok((accounts, rows))
+}
+
+/// Activities outside EPF and PPF accounts. Their interest is exempt
+/// (Section 10(11)/10(12)); the taxable part of EPF interest is worked out
+/// separately (`summarize_provident_fund`).
 fn without_provident_fund_rows(activities: &[Activity], accounts: &[Account]) -> Vec<Activity> {
     let provident: std::collections::HashSet<&str> = accounts
         .iter()
@@ -868,16 +917,19 @@ pub async fn compute_indian_tax_summary(
     summary.ltcl_carried_forward = losses.iter().map(|l| l.ltcl).sum();
     let scope_accounts = account_service.get_accounts_by_ids(account_ids)?;
     let taxable_income_rows = without_provident_fund_rows(&activities, &scope_accounts);
-    // Until the taxable part of EPF interest is worked out, say it was left out.
-    let epf_interest_warning = scope_accounts
-        .iter()
-        .any(|a| a.account_type == crate::accounts::account_types::EPF)
-        .then(|| {
-            "EPF interest is shown as tax-free. Interest on your own EPF/VPF contributions \
-             above ₹2.5 lakh a year (₹5 lakh if there is no employer share) is taxable and \
-             isn't worked out yet: add it under income from other sources yourself."
-                .to_string()
-        });
+    // India's tax dates: EPF/PPF rows are read as Indian calendar days.
+    let (pf_accounts, pf_activities) = provident_fund_scope(
+        account_service,
+        activity_service,
+        &scope_accounts,
+        &activities,
+    )?;
+    let provident_fund = crate::provident_fund::summarize_provident_fund(
+        &pf_accounts,
+        &pf_activities,
+        fy_start_year,
+        chrono_tz::Asia::Kolkata,
+    );
     let mut other_sources = summarize_other_sources(&taxable_income_rows, fy_start_year);
     for row in &mut other_sources.dividends_by_asset {
         if let Some(info) = asset_info_map.get(&row.asset_id) {
@@ -957,14 +1009,18 @@ pub async fn compute_indian_tax_summary(
             other_sources,
             warnings: unmatched_warning
                 .into_iter()
-                .chain(epf_interest_warning)
+                .chain(provident_fund.warnings.iter().cloned())
                 .collect(),
+            provident_fund,
             ..empty()
         });
     }
     summary.other_sources = other_sources;
     summary.warnings.extend(unmatched_warning);
-    summary.warnings.extend(epf_interest_warning);
+    summary
+        .warnings
+        .extend(provident_fund.warnings.iter().cloned());
+    summary.provident_fund = provident_fund;
 
     // Funds whose tax type was guessed: a debt or international fund guessed as
     // an equity fund is taxed at the wrong rate, so ask for it to be set.
