@@ -456,7 +456,10 @@ fn apply_value_migration(table: &str, column: &str, value: serde_json::Value) ->
         }
         ("accounts", "account_type") => {
             if let Some(s) = value.as_str() {
-                if !matches!(s, "SECURITIES" | "CASH" | "CREDIT_CARD" | "CRYPTOCURRENCY") {
+                if !matches!(
+                    s,
+                    "SECURITIES" | "CASH" | "CREDIT_CARD" | "CRYPTOCURRENCY" | "EPF" | "PPF"
+                ) {
                     return serde_json::Value::String("SECURITIES".to_string());
                 }
             }
@@ -7567,6 +7570,20 @@ mod tests {
             .expect("goal row");
         assert_eq!(target_amount_value, 50000.0);
         assert_eq!(status_lifecycle_value, "achieved");
+    }
+
+    #[test]
+    fn replay_keeps_provident_fund_account_types() {
+        for kind in ["EPF", "PPF"] {
+            assert_eq!(
+                apply_value_migration("accounts", "account_type", serde_json::json!(kind)),
+                serde_json::json!(kind)
+            );
+        }
+        assert_eq!(
+            apply_value_migration("accounts", "account_type", serde_json::json!("TFSA")),
+            serde_json::json!("SECURITIES")
+        );
     }
 
     #[tokio::test]

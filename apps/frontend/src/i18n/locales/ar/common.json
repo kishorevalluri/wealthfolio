@@ -25,6 +25,8 @@
     "account_type_cash": "الحسابات النقدية",
     "account_type_credit_card": "حسابات بطاقات الائتمان",
     "account_type_cryptocurrency": "حسابات العملات المشفرة",
+    "account_type_epf": "حسابات EPF",
+    "account_type_ppf": "حسابات PPF",
     "account_type_other": "حسابات أخرى",
     "account_type_portfolio": "المحفظة",
     "account_type_securities": "حسابات الأوراق المالية",

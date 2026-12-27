@@ -145,6 +145,7 @@ pub struct AppState {
     pub cash_activity_service: Arc<wealthfolio_spending::cash_activities::CashActivityService>,
     pub categorization_rules_service:
         Arc<wealthfolio_spending::categorization_rules::CategorizationRulesService>,
+    pub provident_fund_service: Arc<wealthfolio_core::provident_fund::ProvidentFundService>,
     pub events_service: Arc<wealthfolio_spending::events::EventsService>,
     pub budget_service: Arc<wealthfolio_spending::budget::BudgetService>,
     pub spending_analytics_service: Arc<wealthfolio_spending::analytics::AnalyticsService>,
@@ -1112,6 +1113,13 @@ async fn initialize_profile_state(
         }));
     }
 
+    let provident_fund_service = Arc::new(
+        wealthfolio_core::provident_fund::ProvidentFundService::new(
+            account_service.clone(),
+            activity_service.clone(),
+        ),
+    );
+
     // Domain event sink - Phase 2: Start the worker now that all services are ready
     workers.push(domain_event_sink.start_worker(
         settings_service.clone(),
@@ -1128,6 +1136,7 @@ async fn initialize_profile_state(
         profile_binding.clone(),
         spending_settings_service.clone(),
         categorization_rules_service.clone(),
+        provident_fund_service.clone(),
     )?);
 
     let state = Arc::new(AppState {
@@ -1190,6 +1199,7 @@ async fn initialize_profile_state(
         spending_settings_service,
         cash_activity_service,
         categorization_rules_service,
+        provident_fund_service,
         events_service,
         budget_service,
         spending_analytics_service,

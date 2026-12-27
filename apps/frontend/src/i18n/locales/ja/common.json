@@ -143,6 +143,8 @@
     "account_type_cash": "現金口座",
     "account_type_credit_card": "クレジットカード口座",
     "account_type_cryptocurrency": "暗号資産口座",
+    "account_type_epf": "EPF口座",
+    "account_type_ppf": "PPF口座",
     "account_type_other": "その他の口座",
     "select_an_account": "口座を選択",
     "no_accounts_found": "口座が見つかりませんでした。",

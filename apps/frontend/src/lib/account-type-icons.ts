@@ -8,6 +8,8 @@ export const accountTypeIcons: Record<string, Icon> = {
   [AccountType.CASH]: Icons.DollarSign,
   [AccountType.CREDIT_CARD]: Icons.CreditCard,
   [AccountType.CRYPTOCURRENCY]: Icons.Bitcoin,
+  [AccountType.EPF]: Icons.PiggyBank,
+  [AccountType.PPF]: Icons.PiggyBank,
 };
 
 export function getAccountTypeIcon(accountType: string | null | undefined): Icon {

@@ -45,6 +45,10 @@ export const AccountType = {
   CASH: "CASH",
   CREDIT_CARD: "CREDIT_CARD",
   CRYPTOCURRENCY: "CRYPTOCURRENCY",
+  /** Employees' Provident Fund (India): one account per member ID. */
+  EPF: "EPF",
+  /** Public Provident Fund (India). */
+  PPF: "PPF",
 } as const;
 
 export type AccountType = (typeof AccountType)[keyof typeof AccountType];
@@ -78,24 +82,44 @@ const ACCOUNT_PURPOSE_TYPES = {
     AccountType.SECURITIES,
     AccountType.CASH,
     AccountType.CRYPTOCURRENCY,
+    AccountType.EPF,
+    AccountType.PPF,
   ],
-  [AccountPurpose.HOLDINGS]: [AccountType.SECURITIES, AccountType.CASH, AccountType.CRYPTOCURRENCY],
-  [AccountPurpose.INCOME]: [AccountType.SECURITIES, AccountType.CASH, AccountType.CRYPTOCURRENCY],
+  [AccountPurpose.HOLDINGS]: [
+    AccountType.SECURITIES,
+    AccountType.CASH,
+    AccountType.CRYPTOCURRENCY,
+    AccountType.EPF,
+    AccountType.PPF,
+  ],
+  [AccountPurpose.INCOME]: [
+    AccountType.SECURITIES,
+    AccountType.CASH,
+    AccountType.CRYPTOCURRENCY,
+    AccountType.EPF,
+    AccountType.PPF,
+  ],
   [AccountPurpose.GOAL_FUNDING]: [
     AccountType.SECURITIES,
     AccountType.CASH,
     AccountType.CRYPTOCURRENCY,
+    AccountType.EPF,
+    AccountType.PPF,
   ],
   [AccountPurpose.CONTRIBUTION_LIMITS]: [
     AccountType.SECURITIES,
     AccountType.CASH,
     AccountType.CRYPTOCURRENCY,
+    AccountType.EPF,
+    AccountType.PPF,
   ],
   [AccountPurpose.NET_WORTH]: [
     AccountType.SECURITIES,
     AccountType.CASH,
     AccountType.CREDIT_CARD,
     AccountType.CRYPTOCURRENCY,
+    AccountType.EPF,
+    AccountType.PPF,
   ],
 } as const satisfies Record<AccountPurpose, readonly AccountType[]>;
 
@@ -150,7 +174,14 @@ export const accountTypeSchema = z.enum([
   AccountType.CASH,
   AccountType.CREDIT_CARD,
   AccountType.CRYPTOCURRENCY,
+  AccountType.EPF,
+  AccountType.PPF,
 ]);
+
+/** EPF and PPF accounts: contributions in, yearly interest, withdrawals out. */
+export function isProvidentFundAccountType(accountType: string | undefined): boolean {
+  return accountType === AccountType.EPF || accountType === AccountType.PPF;
+}
 
 /**
  * Returns the default group name for a given account type.
@@ -165,6 +196,9 @@ export function defaultGroupForAccountType(accountType: AccountType): string {
       return "Credit Cards";
     case AccountType.CRYPTOCURRENCY:
       return "Crypto";
+    case AccountType.EPF:
+    case AccountType.PPF:
+      return "Provident Fund";
     default:
       return "Investments";
   }

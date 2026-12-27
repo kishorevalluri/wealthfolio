@@ -9,7 +9,7 @@ import { Button } from "@wealthfolio/ui/components/ui/button";
 import { Switch } from "@wealthfolio/ui/components/ui/switch";
 
 import { newAccountSchema } from "@/lib/schemas";
-import { AccountType } from "@/lib/constants";
+import { AccountType, isProvidentFundAccountType } from "@/lib/constants";
 import { useTaxonomy } from "@/hooks/use-taxonomies";
 import { cn } from "@/lib/utils";
 import {
@@ -141,6 +141,8 @@ const accountTypeIcons = {
   [AccountType.CASH]: Icons.DollarSign,
   [AccountType.CREDIT_CARD]: Icons.CreditCard,
   [AccountType.CRYPTOCURRENCY]: Icons.Bitcoin,
+  [AccountType.EPF]: Icons.PiggyBank,
+  [AccountType.PPF]: Icons.PiggyBank,
 } as const;
 
 const formCardClassName =
@@ -169,16 +171,6 @@ export function AccountForm({
   const { t } = useTranslation();
   const { createAccountMutation, updateAccountMutation } = useAccountMutations({ onSuccess });
 
-  const accountTypes: ResponsiveSelectOption[] = useMemo(
-    () => [
-      { label: t("settings:accounts_form_type_securities"), value: "SECURITIES" },
-      { label: t("settings:accounts_form_type_cash"), value: "CASH" },
-      { label: t("settings:accounts_form_type_credit_card"), value: "CREDIT_CARD" },
-      { label: t("settings:accounts_form_type_crypto"), value: "CRYPTOCURRENCY" },
-    ],
-    [t],
-  );
-
   // Track initial tracking mode to detect changes
   const initialTrackingMode = defaultValues?.trackingMode;
   const needsSetup = initialTrackingMode === "NOT_SET" || initialTrackingMode === undefined;
@@ -203,12 +195,38 @@ export function AccountForm({
   const currentAccountType = form.watch("accountType");
   const isCreditCardAccount = currentAccountType === AccountType.CREDIT_CARD;
   const isCashAccount = currentAccountType === AccountType.CASH;
+  const isProvidentFundAccount = isProvidentFundAccountType(currentAccountType);
+  // Credit cards and EPF/PPF are passbooks of cash movements: no holdings mode.
+  const isTransactionsOnly = isCreditCardAccount || isProvidentFundAccount;
   // Only transactions accounts that hold securities keep lots.
   const showsCostBasisMethod =
-    currentTrackingMode === "TRANSACTIONS" && !isCashAccount && !isCreditCardAccount;
+    currentTrackingMode === "TRANSACTIONS" &&
+    !isCashAccount &&
+    !isCreditCardAccount &&
+    !isProvidentFundAccount;
 
   const currentMeta = form.watch("meta");
   const currentCurrency = form.watch("currency");
+  // EPF and PPF are rupee schemes: offered for a rupee account, and kept for
+  // an account that already is one.
+  const showsProvidentFundTypes =
+    currentCurrency === "INR" || isProvidentFundAccountType(defaultValues?.accountType);
+  const accountTypes: ResponsiveSelectOption[] = useMemo(
+    () => [
+      { label: t("settings:accounts_form_type_securities"), value: "SECURITIES" },
+      { label: t("settings:accounts_form_type_cash"), value: "CASH" },
+      { label: t("settings:accounts_form_type_credit_card"), value: "CREDIT_CARD" },
+      { label: t("settings:accounts_form_type_crypto"), value: "CRYPTOCURRENCY" },
+      ...(showsProvidentFundTypes
+        ? [
+            { label: t("settings:accounts_form_type_epf"), value: "EPF" },
+            { label: t("settings:accounts_form_type_ppf"), value: "PPF" },
+          ]
+        : []),
+    ],
+    [t, showsProvidentFundTypes],
+  );
+
   const costBasisMethod = getCostBasisMethodFromMeta(currentMeta, currentCurrency);
   const savedCostBasisMethod = getCostBasisMethodFromMeta(
     defaultValues?.meta,
@@ -250,11 +268,22 @@ export function AccountForm({
     );
   }, [assetClassesTaxonomy, t]);
 
+  // EPF and PPF are rupee accounts: a type picked before the currency moved
+  // away from INR goes back to securities instead of saving EPF in dollars.
   useEffect(() => {
-    if (isCreditCardAccount && currentTrackingMode !== "TRANSACTIONS") {
+    if (isProvidentFundAccount && currentCurrency && currentCurrency !== "INR") {
+      form.setValue("accountType", AccountType.SECURITIES, {
+        shouldDirty: true,
+        shouldValidate: true,
+      });
+    }
+  }, [currentCurrency, form, isProvidentFundAccount]);
+
+  useEffect(() => {
+    if (isTransactionsOnly && currentTrackingMode !== "TRANSACTIONS") {
       form.setValue("trackingMode", "TRANSACTIONS", { shouldDirty: true, shouldValidate: true });
     }
-  }, [currentTrackingMode, form, isCreditCardAccount]);
+  }, [currentTrackingMode, form, isTransactionsOnly]);
 
   // Perform the actual submit (after confirmation if needed)
   // Returns a promise when updating so it can be chained with other operations
@@ -586,7 +615,7 @@ export function AccountForm({
                           </span>
                         </div>
                       </label>
-                      {!isCreditCardAccount && (
+                      {!isTransactionsOnly && (
                         <label
                           data-testid="tracking-mode-holdings"
                           className={cn(

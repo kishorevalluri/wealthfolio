@@ -114,11 +114,12 @@ pub fn shows_cash_balance(account: &Account) -> bool {
     account.tracking_mode != TrackingMode::Holdings
 }
 
-/// Cash and credit-card accounts whose cash comes from their activities.
+/// Cash, credit-card and provident fund accounts whose cash comes from their
+/// activities.
 pub fn shows_running_cash_balance(account: &Account) -> bool {
     matches!(
         account.account_type.as_str(),
-        account_types::CASH | account_types::CREDIT_CARD
+        account_types::CASH | account_types::CREDIT_CARD | account_types::EPF | account_types::PPF
     ) && shows_cash_balance(account)
 }
 

@@ -1,5 +1,10 @@
 import type { Account } from "@/lib/types";
-import { ActivityType, ACTIVITY_TYPES, isLiabilityAccountType } from "@/lib/constants";
+import {
+  ActivityType,
+  ACTIVITY_TYPES,
+  isLiabilityAccountType,
+  isProvidentFundAccountType,
+} from "@/lib/constants";
 
 /**
  * Picker-friendly activity type that maps TRANSFER_IN/OUT to a single TRANSFER option.
@@ -40,6 +45,19 @@ const HOLDINGS_MODE_ALLOWED_TYPES: readonly string[] = [
 ];
 
 /**
+ * Activity types for EPF and PPF accounts: contributions in, the yearly
+ * interest, withdrawals, transfers between EPF accounts when changing jobs,
+ * and the tax deducted on a taxable withdrawal.
+ */
+const PROVIDENT_FUND_ALLOWED_TYPES: readonly string[] = [
+  ActivityType.DEPOSIT,
+  ActivityType.INTEREST,
+  ActivityType.WITHDRAWAL,
+  PICKER_TRANSFER_TYPE,
+  ActivityType.TAX,
+];
+
+/**
  * Returns the list of activity types allowed for manual entry on the given account.
  * Returns picker-compatible types (includes "TRANSFER" alias).
  *
@@ -57,6 +75,10 @@ export function getAllowedActivityTypes(account: Account | undefined): readonly 
 
   if (isLiabilityAccountType(account.accountType)) {
     return [];
+  }
+
+  if (isProvidentFundAccountType(account.accountType)) {
+    return PROVIDENT_FUND_ALLOWED_TYPES;
   }
 
   if (trackingMode === "HOLDINGS") {

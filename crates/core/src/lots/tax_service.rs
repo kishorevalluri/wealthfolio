@@ -560,6 +560,23 @@ fn carry_losses_forward(losses: &mut Vec<LossYear>, summary: &IndianTaxYearSumma
     }
 }
 
+/// Activities outside EPF and PPF accounts. PPF interest is exempt (Section
+/// 10(11)), and so is EPF interest (10(12)) except the part on employee
+/// contributions above the yearly limit, which isn't worked out yet (the
+/// summary warns).
+fn without_provident_fund_rows(activities: &[Activity], accounts: &[Account]) -> Vec<Activity> {
+    let provident: std::collections::HashSet<&str> = accounts
+        .iter()
+        .filter(|a| crate::provident_fund::provident_fund_kind(&a.account_type).is_some())
+        .map(|a| a.id.as_str())
+        .collect();
+    activities
+        .iter()
+        .filter(|a| !provident.contains(a.account_id.as_str()))
+        .cloned()
+        .collect()
+}
+
 /// Accounts whose sales the lot engine matches with purchases, as the health
 /// check counts them: active transactions-mode securities or crypto accounts.
 fn lot_tracked_accounts(accounts: &[Account]) -> std::collections::HashSet<&str> {
@@ -849,7 +866,19 @@ pub async fn compute_indian_tax_summary(
     losses.retain(|l| l.year > fy_start_year - LOSS_CARRY_YEARS);
     summary.stcl_carried_forward = losses.iter().map(|l| l.stcl).sum();
     summary.ltcl_carried_forward = losses.iter().map(|l| l.ltcl).sum();
-    let mut other_sources = summarize_other_sources(&activities, fy_start_year);
+    let scope_accounts = account_service.get_accounts_by_ids(account_ids)?;
+    let taxable_income_rows = without_provident_fund_rows(&activities, &scope_accounts);
+    // Until the taxable part of EPF interest is worked out, say it was left out.
+    let epf_interest_warning = scope_accounts
+        .iter()
+        .any(|a| a.account_type == crate::accounts::account_types::EPF)
+        .then(|| {
+            "EPF interest is shown as tax-free. Interest on your own EPF/VPF contributions \
+             above ₹2.5 lakh a year (₹5 lakh if there is no employer share) is taxable and \
+             isn't worked out yet: add it under income from other sources yourself."
+                .to_string()
+        });
+    let mut other_sources = summarize_other_sources(&taxable_income_rows, fy_start_year);
     for row in &mut other_sources.dividends_by_asset {
         if let Some(info) = asset_info_map.get(&row.asset_id) {
             row.name = info.name.clone();
@@ -926,12 +955,16 @@ pub async fn compute_indian_tax_summary(
     {
         return Ok(IndianTaxYearSummary {
             other_sources,
-            warnings: unmatched_warning.into_iter().collect(),
+            warnings: unmatched_warning
+                .into_iter()
+                .chain(epf_interest_warning)
+                .collect(),
             ..empty()
         });
     }
     summary.other_sources = other_sources;
     summary.warnings.extend(unmatched_warning);
+    summary.warnings.extend(epf_interest_warning);
 
     // Funds whose tax type was guessed: a debt or international fund guessed as
     // an equity fund is taxed at the wrong rate, so ask for it to be set.
@@ -1392,6 +1425,56 @@ mod tests {
             v
         };
         assert_eq!(ids, vec!["sells-only"]);
+    }
+
+    #[test]
+    fn provident_fund_interest_is_left_out_of_schedule_os() {
+        let account = |id: &str, kind: &str| -> Account {
+            serde_json::from_value(serde_json::json!({
+                "id": id,
+                "name": id,
+                "accountType": kind,
+                "currency": "INR",
+                "isDefault": false,
+                "isActive": true,
+                "isArchived": false,
+                "trackingMode": "TRANSACTIONS",
+                "createdAt": "2025-01-01T00:00:00",
+                "updatedAt": "2025-01-01T00:00:00",
+            }))
+            .expect("test account")
+        };
+        let interest = |id: &str, account_id: &str| -> Activity {
+            serde_json::from_value(serde_json::json!({
+                "id": id,
+                "accountId": account_id,
+                "activityType": "INTEREST",
+                "status": "POSTED",
+                "activityDate": "2025-09-30T00:00:00Z",
+                "amount": "100",
+                "currency": "INR",
+                "isUserModified": false,
+                "needsReview": false,
+                "createdAt": "2025-09-30T00:00:00Z",
+                "updatedAt": "2025-09-30T00:00:00Z",
+            }))
+            .expect("test activity")
+        };
+        let accounts = vec![
+            account("bank", "CASH"),
+            account("epf", "EPF"),
+            account("ppf", "PPF"),
+        ];
+        let rows = vec![
+            interest("savings", "bank"),
+            interest("epf-int", "epf"),
+            interest("ppf-int", "ppf"),
+        ];
+        let kept: Vec<String> = without_provident_fund_rows(&rows, &accounts)
+            .into_iter()
+            .map(|a| a.id)
+            .collect();
+        assert_eq!(kept, vec!["savings".to_string()]);
     }
 
     #[test]

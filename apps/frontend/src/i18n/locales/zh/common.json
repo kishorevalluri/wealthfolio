@@ -143,6 +143,8 @@
     "account_type_cash": "现金账户",
     "account_type_credit_card": "信用卡账户",
     "account_type_cryptocurrency": "加密货币账户",
+    "account_type_epf": "EPF 账户",
+    "account_type_ppf": "PPF 账户",
     "account_type_other": "其他账户",
     "select_an_account": "选择一个账户",
     "no_accounts_found": "未找到账户。",

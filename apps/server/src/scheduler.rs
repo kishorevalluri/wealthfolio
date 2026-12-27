@@ -188,6 +188,22 @@ pub fn start_background_workers(state: Arc<AppState>) {
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .push(worker);
+
+    // EPF/PPF "interest earned so far": at start and every 6h, so a new
+    // month is counted even when no activity changes.
+    let worker = tokio::spawn(
+        wealthfolio_core::provident_fund::run_periodic_estimate_refresh(
+            state.provident_fund_service.clone(),
+            state.settings_service.clone(),
+            std::time::Duration::from_secs(30),
+            std::time::Duration::from_secs(6 * 3600),
+        ),
+    );
+    state
+        .workers
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .push(worker);
 }
 
 #[cfg(all(test, feature = "device-sync"))]

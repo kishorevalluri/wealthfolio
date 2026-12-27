@@ -88,6 +88,8 @@
   "accounts_form_type_cash": "نقدي",
   "accounts_form_type_credit_card": "بطاقة ائتمان",
   "accounts_form_type_crypto": "عملات مشفّرة",
+  "accounts_form_type_epf": "EPF (صندوق ادخار الموظفين)",
+  "accounts_form_type_ppf": "PPF (صندوق الادخار العام)",
   "accounts_form_type_label": "نوع الحساب",
   "accounts_form_type_placeholder": "اختر نوع الحساب",
   "accounts_form_type_securities": "أوراق مالية",

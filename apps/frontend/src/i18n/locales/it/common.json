@@ -144,6 +144,8 @@
     "account_type_cash": "Conti in contanti",
     "account_type_credit_card": "Conti carta di credito",
     "account_type_cryptocurrency": "Conti criptovalute",
+    "account_type_epf": "Conti EPF",
+    "account_type_ppf": "Conti PPF",
     "account_type_other": "Altri conti",
     "select_an_account": "Seleziona un conto",
     "no_accounts_found": "Nessun conto trovato.",

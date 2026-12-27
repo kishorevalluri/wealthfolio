@@ -144,6 +144,8 @@
     "account_type_cash": "Cash Accounts",
     "account_type_credit_card": "Credit Card Accounts",
     "account_type_cryptocurrency": "Cryptocurrency Accounts",
+    "account_type_epf": "EPF Accounts",
+    "account_type_ppf": "PPF Accounts",
     "account_type_other": "Other Accounts",
     "select_an_account": "Select an account",
     "no_accounts_found": "No accounts found.",

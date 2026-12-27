@@ -95,6 +95,8 @@
   "accounts_form_type_securities": "有價證券",
   "accounts_form_type_cash": "現金",
   "accounts_form_type_crypto": "加密資產",
+  "accounts_form_type_epf": "EPF（僱員公積金）",
+  "accounts_form_type_ppf": "PPF（公共公積金）",
   "limits_description": "管理投入上限。",
   "limits_add_button": "新增限額",
   "limits_add_aria": "新增投入上限",

@@ -144,6 +144,8 @@
     "account_type_cash": "現金帳戶",
     "account_type_credit_card": "信用卡帳戶",
     "account_type_cryptocurrency": "加密貨幣帳戶",
+    "account_type_epf": "EPF 帳戶",
+    "account_type_ppf": "PPF 帳戶",
     "account_type_other": "其他帳戶",
     "select_an_account": "選取帳戶",
     "no_accounts_found": "找不到帳戶。",

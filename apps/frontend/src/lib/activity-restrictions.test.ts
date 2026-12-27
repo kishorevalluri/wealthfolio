@@ -56,3 +56,14 @@ describe("manual holdings activity types", () => {
     expect(restrictionAllowsType("limited", "CONVERSION")).toBe(false);
   });
 });
+
+describe("provident fund activity types", () => {
+  it("offers contributions, interest, withdrawals, transfers and tax only", () => {
+    for (const accountType of ["EPF", "PPF"] as const) {
+      const account = { ...holdingsAccount(), accountType, trackingMode: "TRANSACTIONS" as const };
+      const allowed = getAllowedActivityTypes(account);
+      expect(allowed).toEqual(["DEPOSIT", "INTEREST", "WITHDRAWAL", "TRANSFER", "TAX"]);
+      expect(allowed).not.toContain("BUY");
+    }
+  });
+});

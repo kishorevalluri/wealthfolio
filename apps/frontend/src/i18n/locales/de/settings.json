@@ -85,6 +85,8 @@
   "accounts_form_type_securities": "Wertpapiere",
   "accounts_form_type_cash": "Bargeld",
   "accounts_form_type_crypto": "Krypto",
+  "accounts_form_type_epf": "EPF (Arbeitnehmer-Vorsorgefonds)",
+  "accounts_form_type_ppf": "PPF (Öffentlicher Vorsorgefonds)",
   "limits_description": "Ihre Einzahlungsgrenzen verwalten.",
   "limits_add_button": "Grenze hinzufügen",
   "limits_add_aria": "Einzahlungsgrenze hinzufügen",

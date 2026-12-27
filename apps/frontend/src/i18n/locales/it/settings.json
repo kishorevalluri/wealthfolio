@@ -95,6 +95,8 @@
   "accounts_form_type_securities": "Titoli",
   "accounts_form_type_cash": "Contanti",
   "accounts_form_type_crypto": "Cripto",
+  "accounts_form_type_epf": "EPF (fondo di previdenza dei dipendenti)",
+  "accounts_form_type_ppf": "PPF (fondo di previdenza pubblico)",
   "limits_description": "Gestisci i tuoi limiti di contributo.",
   "limits_add_button": "Aggiungi limite",
   "limits_add_aria": "Aggiungi limite di contributo",

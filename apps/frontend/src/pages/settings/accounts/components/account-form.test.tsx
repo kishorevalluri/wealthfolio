@@ -368,3 +368,37 @@ describe("AccountForm documentation links", () => {
     },
   );
 });
+
+describe("AccountForm provident fund types", () => {
+  const typeValues = () =>
+    screen
+      .getAllByRole("option")
+      .map((option) => (option as HTMLOptionElement).value)
+      .filter((value) => ["SECURITIES", "EPF", "PPF"].includes(value));
+
+  it("offers EPF and PPF for a rupee account", () => {
+    renderForm({ currency: "INR" });
+    expect(typeValues()).toEqual(["SECURITIES", "EPF", "PPF"]);
+  });
+
+  it("leaves them out for other currencies", () => {
+    renderForm({ currency: "USD" });
+    expect(typeValues()).toEqual(["SECURITIES"]);
+  });
+
+  it("offers no holdings mode for an EPF account", () => {
+    renderForm({ currency: "INR", accountType: "EPF" });
+    expect(typeValues()).toEqual(["SECURITIES", "EPF", "PPF"]);
+    expect(screen.queryByTestId("tracking-mode-holdings")).toBeNull();
+  });
+
+  it("drops EPF when the currency isn't the rupee", async () => {
+    renderForm({ currency: "USD", accountType: "EPF" });
+    const typeSelectValues = () =>
+      screen
+        .getAllByRole("combobox")
+        .map((select) => (select as HTMLSelectElement).value)
+        .filter((value) => ["SECURITIES", "EPF"].includes(value));
+    await waitFor(() => expect(typeSelectValues()).toEqual(["SECURITIES"]));
+  });
+});
