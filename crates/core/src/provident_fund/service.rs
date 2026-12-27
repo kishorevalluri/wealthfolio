@@ -16,7 +16,7 @@ use log::{debug, warn};
 use rust_decimal::Decimal;
 use serde_json::json;
 
-use crate::accounts::{account_types, Account, AccountServiceTrait};
+use crate::accounts::{account_types, Account, AccountServiceTrait, TrackingMode};
 use crate::activities::{
     Activity, ActivityBulkMutationRequest, ActivityServiceTrait, ActivityStatus, NewActivity,
     ACTIVITY_TYPE_DEPOSIT, ACTIVITY_TYPE_DIVIDEND, ACTIVITY_TYPE_FEE, ACTIVITY_TYPE_INTEREST,
@@ -44,9 +44,25 @@ pub fn provident_fund_kind(account_type: &str) -> Option<ProvidentFundKind> {
     }
 }
 
+/// An estimate row this service still owns. Once the user edits one (say,
+/// to type in the passbook figure) it is theirs: it counts as real interest
+/// and is never replaced.
 pub fn is_interest_estimate(activity: &Activity) -> bool {
-    activity.source_system.as_deref() == Some(PF_ESTIMATE_SOURCE)
+    activity.source_system.as_deref() == Some(PF_ESTIMATE_SOURCE) && !activity.is_user_modified
 }
+
+/// Accounts that carry estimates: EPF/PPF, not archived, not holdings mode
+/// (whose cash comes from snapshots).
+fn carries_estimates(account: &Account) -> Option<ProvidentFundKind> {
+    if account.is_archived || account.tracking_mode == TrackingMode::Holdings {
+        return None;
+    }
+    provident_fund_kind(&account.account_type)
+}
+
+/// One refresh at a time in this process: the event worker and the timer
+/// would otherwise both create the same new estimate.
+static REFRESH_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// The account's cash movements, leaving out estimates and rows that
 /// aren't posted.
@@ -190,17 +206,19 @@ pub fn plan_estimates(
     today: NaiveDate,
     tz: chrono_tz::Tz,
 ) -> EstimatePlan {
-    // Estimate key → activity id. A row without a key (edited by hand) is
-    // replaced.
-    let existing: BTreeMap<String, String> = activities
-        .iter()
-        .filter(|a| is_interest_estimate(a))
-        .map(|a| (saved_estimate_key(a), a.id.clone()))
-        .collect();
-    let Some(kind) = provident_fund_kind(&account.account_type) else {
+    // Estimate key → activity ids. Extra rows with one key (a duplicate) and
+    // rows without a key are removed.
+    let mut existing: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for a in activities.iter().filter(|a| is_interest_estimate(a)) {
+        existing
+            .entry(saved_estimate_key(a))
+            .or_default()
+            .push(a.id.clone());
+    }
+    let Some(kind) = carries_estimates(account) else {
         return EstimatePlan {
             creates: Vec::new(),
-            delete_ids: existing.into_values().collect(),
+            delete_ids: existing.into_values().flatten().collect(),
         };
     };
     let wanted: BTreeMap<String, InterestEstimate> =
@@ -208,17 +226,18 @@ pub fn plan_estimates(
             .into_iter()
             .map(|e| (estimate_key(&account.id, &e), e))
             .collect();
+    let mut delete_ids = Vec::new();
+    for (key, ids) in existing.iter() {
+        let keep = usize::from(wanted.contains_key(key));
+        delete_ids.extend(ids.iter().skip(keep).cloned());
+    }
     EstimatePlan {
         creates: wanted
             .iter()
             .filter(|(key, _)| !existing.contains_key(*key))
             .map(|(_, e)| new_estimate(account, kind, e))
             .collect(),
-        delete_ids: existing
-            .into_iter()
-            .filter(|(key, _)| !wanted.contains_key(key))
-            .map(|(_, id)| id)
-            .collect(),
+        delete_ids,
     }
 }
 
@@ -245,13 +264,16 @@ impl ProvidentFundService {
         account_ids: Option<&[String]>,
         timezone: &str,
     ) -> Result<usize> {
+        let _one_at_a_time = REFRESH_LOCK.lock().await;
         let tz = parse_user_timezone_or_default(timezone);
         let today = user_today(tz);
+        // Every account in scope, archived ones too: one that stopped being
+        // EPF/PPF (or was archived, or moved to holdings mode) loses its
+        // estimates.
         let accounts: Vec<Account> = self
             .account_service
-            .get_non_archived_accounts()?
+            .get_all_accounts()?
             .into_iter()
-            .filter(|a| provident_fund_kind(&a.account_type).is_some())
             .filter(|a| account_ids.is_none_or(|ids| ids.contains(&a.id)))
             .collect();
         let mut changed = 0;
@@ -286,18 +308,18 @@ impl ProvidentFundService {
 }
 
 impl ProvidentFundService {
-    /// Refreshes the estimates of the accounts whose activities changed in
-    /// `events`. Errors are logged, never returned: an estimate must not
+    /// Refreshes the estimates of the accounts whose activities, type,
+    /// archive state or tracking mode changed in `events`. Errors are logged, never returned: an estimate must not
     /// hold up the rest of the event batch.
     pub async fn refresh_after_events(&self, events: &[DomainEvent], timezone: &str) {
         let account_ids: BTreeSet<String> = events
             .iter()
-            .filter_map(|event| match event {
-                DomainEvent::ActivitiesChanged { account_ids, .. } => Some(account_ids),
-                _ => None,
+            .flat_map(|event| match event {
+                DomainEvent::ActivitiesChanged { account_ids, .. }
+                | DomainEvent::AccountsChanged { account_ids, .. } => account_ids.clone(),
+                DomainEvent::TrackingModeChanged { account_id, .. } => vec![account_id.clone()],
+                _ => Vec::new(),
             })
-            .flatten()
-            .cloned()
             .collect();
         if account_ids.is_empty() {
             return;
@@ -439,6 +461,65 @@ mod tests {
         let plan = plan_estimates(&acc, &[deposit, stale], d(2026, 4, 10), TZ);
         assert_eq!(plan.delete_ids, vec!["pf-estimate-old".to_string()]);
         assert_eq!(plan.creates[0].amount, Some(dec!(756)));
+    }
+
+    fn estimate_row(id: &str, key_from: &NewActivity) -> Activity {
+        let mut row = activity(id, "INTEREST", (2026, 3, 31), key_from.amount.unwrap());
+        row.source_system = Some(PF_ESTIMATE_SOURCE.into());
+        row.metadata = key_from
+            .metadata
+            .as_deref()
+            .map(|m| serde_json::from_str(m).unwrap());
+        row
+    }
+
+    #[test]
+    fn a_duplicate_estimate_is_removed() {
+        let acc = account(account_types::PPF);
+        let deposit = activity("dep", "DEPOSIT", (2025, 4, 2), dec!(150000));
+        let first = plan_estimates(&acc, std::slice::from_ref(&deposit), d(2026, 4, 3), TZ);
+        let a = estimate_row("est-a", &first.creates[0]);
+        let b = estimate_row("est-b", &first.creates[0]);
+        let plan = plan_estimates(&acc, &[deposit, a, b], d(2026, 4, 3), TZ);
+        assert!(plan.creates.is_empty());
+        assert_eq!(plan.delete_ids, vec!["est-b".to_string()]);
+    }
+
+    #[test]
+    fn an_estimate_the_user_edited_counts_as_real_interest() {
+        let acc = account(account_types::PPF);
+        let deposit = activity("dep", "DEPOSIT", (2025, 4, 2), dec!(150000));
+        let first = plan_estimates(&acc, std::slice::from_ref(&deposit), d(2026, 4, 3), TZ);
+        let mut edited = estimate_row("est-edited", &first.creates[0]);
+        edited.amount = Some(dec!(10600));
+        edited.is_user_modified = true;
+        // A new deposit changes the running year, never the edited row.
+        let later = activity("dep2", "DEPOSIT", (2026, 4, 2), dec!(1000));
+        let plan = plan_estimates(&acc, &[deposit, edited, later], d(2026, 5, 3), TZ);
+        assert!(plan.delete_ids.is_empty());
+        assert_eq!(plan.creates.len(), 1);
+        assert_eq!(plan.creates[0].activity_date, "2026-04-30");
+    }
+
+    #[test]
+    fn archived_or_holdings_accounts_lose_their_estimates() {
+        let deposit = activity("dep", "DEPOSIT", (2025, 4, 2), dec!(150000));
+        let first = plan_estimates(
+            &account(account_types::PPF),
+            std::slice::from_ref(&deposit),
+            d(2026, 4, 3),
+            TZ,
+        );
+        let est = estimate_row("est", &first.creates[0]);
+        let mut archived = account(account_types::PPF);
+        archived.is_archived = true;
+        let mut holdings = account(account_types::PPF);
+        holdings.tracking_mode = TrackingMode::Holdings;
+        for acc in [archived, holdings] {
+            let plan = plan_estimates(&acc, &[deposit.clone(), est.clone()], d(2026, 4, 3), TZ);
+            assert!(plan.creates.is_empty());
+            assert_eq!(plan.delete_ids, vec!["est".to_string()]);
+        }
     }
 
     #[test]

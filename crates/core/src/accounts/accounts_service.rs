@@ -113,6 +113,13 @@ impl AccountServiceTrait for AccountService {
             account_update.tracking_mode,
             existing.tracking_mode,
         )?;
+        super::accounts_model::validate_provident_fund_account(
+            &account_update.account_type,
+            &existing.currency,
+            account_update
+                .tracking_mode
+                .unwrap_or(existing.tracking_mode),
+        )?;
 
         let result = self.repository.update(account_update).await?;
 
@@ -258,6 +265,26 @@ impl AccountServiceTrait for AccountService {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn provident_fund_accounts_are_rupee_transactions_accounts() {
+        use super::super::accounts_model::validate_provident_fund_account;
+        for kind in [account_types::EPF, account_types::PPF] {
+            assert!(
+                validate_provident_fund_account(kind, "INR", TrackingMode::Transactions).is_ok()
+            );
+            assert!(
+                validate_provident_fund_account(kind, "USD", TrackingMode::Transactions).is_err()
+            );
+            assert!(validate_provident_fund_account(kind, "INR", TrackingMode::Holdings).is_err());
+        }
+        assert!(validate_provident_fund_account(
+            account_types::CASH,
+            "USD",
+            TrackingMode::Holdings
+        )
+        .is_ok());
+    }
 
     #[test]
     fn credit_card_update_rejects_existing_holdings_mode_when_tracking_mode_is_omitted() {

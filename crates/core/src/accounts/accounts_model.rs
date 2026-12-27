@@ -474,6 +474,29 @@ pub struct NewAccount {
     pub tracking_mode: TrackingMode,
 }
 
+/// EPF and PPF accounts are rupee passbooks of cash movements: INR only, and
+/// never holdings mode.
+pub fn validate_provident_fund_account(
+    account_type: &str,
+    currency: &str,
+    tracking_mode: TrackingMode,
+) -> Result<()> {
+    if !matches!(account_type, account_types::EPF | account_types::PPF) {
+        return Ok(());
+    }
+    if !currency.trim().eq_ignore_ascii_case("INR") {
+        return Err(Error::Validation(ValidationError::InvalidInput(format!(
+            "{account_type} accounts must be in Indian rupees (INR)"
+        ))));
+    }
+    if tracking_mode == TrackingMode::Holdings {
+        return Err(Error::Validation(ValidationError::InvalidInput(format!(
+            "{account_type} accounts cannot use HOLDINGS tracking mode"
+        ))));
+    }
+    Ok(())
+}
+
 impl NewAccount {
     /// Validates the new account data.
     pub fn validate(&self) -> Result<()> {
@@ -494,7 +517,7 @@ impl NewAccount {
                 "Credit card accounts cannot use HOLDINGS tracking mode".to_string(),
             )));
         }
-        Ok(())
+        validate_provident_fund_account(&self.account_type, &self.currency, self.tracking_mode)
     }
 }
 

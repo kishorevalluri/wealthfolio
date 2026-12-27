@@ -560,10 +560,10 @@ fn carry_losses_forward(losses: &mut Vec<LossYear>, summary: &IndianTaxYearSumma
     }
 }
 
-/// Accounts whose sales the lot engine matches with purchases, as the health
-/// check counts them: active transactions-mode securities or crypto accounts.
-/// Activities outside EPF and PPF accounts. Their interest is exempt
-/// (Section 10(11)/10(12)), so it isn't Schedule OS interest.
+/// Activities outside EPF and PPF accounts. PPF interest is exempt (Section
+/// 10(11)), and so is EPF interest (10(12)) except the part on employee
+/// contributions above the yearly limit, which isn't worked out yet (the
+/// summary warns).
 fn without_provident_fund_rows(activities: &[Activity], accounts: &[Account]) -> Vec<Activity> {
     let provident: std::collections::HashSet<&str> = accounts
         .iter()
@@ -577,6 +577,8 @@ fn without_provident_fund_rows(activities: &[Activity], accounts: &[Account]) ->
         .collect()
 }
 
+/// Accounts whose sales the lot engine matches with purchases, as the health
+/// check counts them: active transactions-mode securities or crypto accounts.
 fn lot_tracked_accounts(accounts: &[Account]) -> std::collections::HashSet<&str> {
     accounts
         .iter()
@@ -864,10 +866,18 @@ pub async fn compute_indian_tax_summary(
     losses.retain(|l| l.year > fy_start_year - LOSS_CARRY_YEARS);
     summary.stcl_carried_forward = losses.iter().map(|l| l.stcl).sum();
     summary.ltcl_carried_forward = losses.iter().map(|l| l.ltcl).sum();
-    let taxable_income_rows = without_provident_fund_rows(
-        &activities,
-        &account_service.get_accounts_by_ids(account_ids)?,
-    );
+    let scope_accounts = account_service.get_accounts_by_ids(account_ids)?;
+    let taxable_income_rows = without_provident_fund_rows(&activities, &scope_accounts);
+    // Until the taxable part of EPF interest is worked out, say it was left out.
+    let epf_interest_warning = scope_accounts
+        .iter()
+        .any(|a| a.account_type == crate::accounts::account_types::EPF)
+        .then(|| {
+            "EPF interest is shown as tax-free. Interest on your own EPF/VPF contributions \
+             above ₹2.5 lakh a year (₹5 lakh if there is no employer share) is taxable and \
+             isn't worked out yet: add it under income from other sources yourself."
+                .to_string()
+        });
     let mut other_sources = summarize_other_sources(&taxable_income_rows, fy_start_year);
     for row in &mut other_sources.dividends_by_asset {
         if let Some(info) = asset_info_map.get(&row.asset_id) {
@@ -945,12 +955,16 @@ pub async fn compute_indian_tax_summary(
     {
         return Ok(IndianTaxYearSummary {
             other_sources,
-            warnings: unmatched_warning.into_iter().collect(),
+            warnings: unmatched_warning
+                .into_iter()
+                .chain(epf_interest_warning)
+                .collect(),
             ..empty()
         });
     }
     summary.other_sources = other_sources;
     summary.warnings.extend(unmatched_warning);
+    summary.warnings.extend(epf_interest_warning);
 
     // Funds whose tax type was guessed: a debt or international fund guessed as
     // an equity fund is taxed at the wrong rate, so ask for it to be set.

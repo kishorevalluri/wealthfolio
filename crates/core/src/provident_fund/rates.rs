@@ -40,7 +40,9 @@ pub struct RateLookup {
     pub declared: bool,
 }
 
-/// EPF rates by financial year (starting calendar year).
+/// EPF rates by financial year (starting calendar year). Years before the
+/// table (rates were 11-12% in the 1990s) fall back to its first rate, marked
+/// not declared: only an old account with no statements would use it.
 const EPF_RATES: &[(i32, Decimal)] = &[
     (2001, dec!(9.5)),
     (2002, dec!(9.5)),
@@ -87,7 +89,7 @@ const PPF_RATES: &[((i32, u32, u32), Decimal)] = &[
 
 /// The last day the PPF table is known to cover (the quarter of the latest
 /// announcement). Later dates use the last rate as an estimate.
-const PPF_RATES_KNOWN_UNTIL: (i32, u32, u32) = (2027, 3, 31);
+const PPF_RATES_KNOWN_UNTIL: (i32, u32, u32) = (2026, 12, 31);
 
 pub fn epf_rate(fy_start_year: i32) -> RateLookup {
     if let Some((_, rate)) = EPF_RATES.iter().find(|(fy, _)| *fy == fy_start_year) {
@@ -153,6 +155,6 @@ mod tests {
         assert_eq!(ppf_rate(d(2019, 7, 1)).rate_pct, dec!(7.9));
         assert_eq!(ppf_rate(d(2026, 12, 1)).rate_pct, dec!(7.1));
         assert!(ppf_rate(d(2026, 12, 1)).declared);
-        assert!(!ppf_rate(d(2027, 4, 1)).declared);
+        assert!(!ppf_rate(d(2027, 1, 1)).declared);
     }
 }

@@ -268,6 +268,17 @@ export function AccountForm({
     );
   }, [assetClassesTaxonomy, t]);
 
+  // EPF and PPF are rupee accounts: a type picked before the currency moved
+  // away from INR goes back to securities instead of saving EPF in dollars.
+  useEffect(() => {
+    if (isProvidentFundAccount && currentCurrency && currentCurrency !== "INR") {
+      form.setValue("accountType", AccountType.SECURITIES, {
+        shouldDirty: true,
+        shouldValidate: true,
+      });
+    }
+  }, [currentCurrency, form, isProvidentFundAccount]);
+
   useEffect(() => {
     if (isTransactionsOnly && currentTrackingMode !== "TRANSACTIONS") {
       form.setValue("trackingMode", "TRANSACTIONS", { shouldDirty: true, shouldValidate: true });
