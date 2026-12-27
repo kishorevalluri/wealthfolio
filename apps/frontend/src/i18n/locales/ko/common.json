@@ -143,6 +143,8 @@
     "account_type_cash": "현금 계좌",
     "account_type_credit_card": "신용카드 계좌",
     "account_type_cryptocurrency": "암호화폐 계좌",
+    "account_type_epf": "EPF 계좌",
+    "account_type_ppf": "PPF 계좌",
     "account_type_other": "기타 계좌",
     "select_an_account": "계좌 선택",
     "no_accounts_found": "계좌를 찾을 수 없습니다.",

@@ -95,6 +95,8 @@
   "accounts_form_type_securities": "証券",
   "accounts_form_type_cash": "現金",
   "accounts_form_type_crypto": "暗号資産",
+  "accounts_form_type_epf": "EPF（従業員積立基金）",
+  "accounts_form_type_ppf": "PPF（公的積立基金）",
   "limits_description": "拠出上限を管理します。",
   "limits_add_button": "上限を追加",
   "limits_add_aria": "拠出上限を追加",

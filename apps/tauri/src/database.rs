@@ -1238,6 +1238,17 @@ fn start_workers(
         ));
     }
 
+    // EPF/PPF "interest earned so far": at start and every 6h, so a new
+    // month is counted even when no activity changes.
+    workers.push(tauri::async_runtime::spawn(
+        wealthfolio_core::provident_fund::run_periodic_estimate_refresh(
+            context.provident_fund_service(),
+            context.settings_service(),
+            std::time::Duration::from_secs(30),
+            std::time::Duration::from_secs(6 * 3600),
+        ),
+    ));
+
     // Background device sync engine (self-skips when the device is not READY).
     #[cfg(feature = "device-sync")]
     {

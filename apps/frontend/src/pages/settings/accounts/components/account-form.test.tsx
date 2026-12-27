@@ -368,3 +368,27 @@ describe("AccountForm documentation links", () => {
     },
   );
 });
+
+describe("AccountForm provident fund types", () => {
+  const typeValues = () =>
+    screen
+      .getAllByRole("option")
+      .map((option) => (option as HTMLOptionElement).value)
+      .filter((value) => ["SECURITIES", "EPF", "PPF"].includes(value));
+
+  it("offers EPF and PPF for a rupee account", () => {
+    renderForm({ currency: "INR" });
+    expect(typeValues()).toEqual(["SECURITIES", "EPF", "PPF"]);
+  });
+
+  it("leaves them out for other currencies", () => {
+    renderForm({ currency: "USD" });
+    expect(typeValues()).toEqual(["SECURITIES"]);
+  });
+
+  it("keeps the type of an existing EPF account and offers no holdings mode", () => {
+    renderForm({ currency: "USD", accountType: "EPF" });
+    expect(typeValues()).toEqual(["SECURITIES", "EPF", "PPF"]);
+    expect(screen.queryByTestId("tracking-mode-holdings")).toBeNull();
+  });
+});

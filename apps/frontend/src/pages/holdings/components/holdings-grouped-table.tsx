@@ -357,6 +357,9 @@ function getGroupName(accountType: string | undefined): string {
       return "Cash";
     case AccountType.CREDIT_CARD:
       return "Liabilities";
+    case AccountType.EPF:
+    case AccountType.PPF:
+      return "Provident Fund";
     default:
       return "Investments";
   }

@@ -120,6 +120,18 @@ async fn process_event_batch(
 
     info!("Processing batch of {} domain events", events.len());
 
+    // EPF/PPF interest estimates follow the account's activities. Their own
+    // writes raise one more batch, which finds nothing left to change.
+    let timezone = context
+        .settings_service()
+        .get_settings()
+        .map(|settings| settings.timezone)
+        .unwrap_or_default();
+    context
+        .provident_fund_service()
+        .refresh_after_events(events, &timezone)
+        .await;
+
     if let Some(plan) = plan_asset_classification_change(events) {
         let _ = crate::events::emit_for_profile(
             app_handle,

@@ -562,6 +562,21 @@ fn carry_losses_forward(losses: &mut Vec<LossYear>, summary: &IndianTaxYearSumma
 
 /// Accounts whose sales the lot engine matches with purchases, as the health
 /// check counts them: active transactions-mode securities or crypto accounts.
+/// Activities outside EPF and PPF accounts. Their interest is exempt
+/// (Section 10(11)/10(12)), so it isn't Schedule OS interest.
+fn without_provident_fund_rows(activities: &[Activity], accounts: &[Account]) -> Vec<Activity> {
+    let provident: std::collections::HashSet<&str> = accounts
+        .iter()
+        .filter(|a| crate::provident_fund::provident_fund_kind(&a.account_type).is_some())
+        .map(|a| a.id.as_str())
+        .collect();
+    activities
+        .iter()
+        .filter(|a| !provident.contains(a.account_id.as_str()))
+        .cloned()
+        .collect()
+}
+
 fn lot_tracked_accounts(accounts: &[Account]) -> std::collections::HashSet<&str> {
     accounts
         .iter()
@@ -849,7 +864,11 @@ pub async fn compute_indian_tax_summary(
     losses.retain(|l| l.year > fy_start_year - LOSS_CARRY_YEARS);
     summary.stcl_carried_forward = losses.iter().map(|l| l.stcl).sum();
     summary.ltcl_carried_forward = losses.iter().map(|l| l.ltcl).sum();
-    let mut other_sources = summarize_other_sources(&activities, fy_start_year);
+    let taxable_income_rows = without_provident_fund_rows(
+        &activities,
+        &account_service.get_accounts_by_ids(account_ids)?,
+    );
+    let mut other_sources = summarize_other_sources(&taxable_income_rows, fy_start_year);
     for row in &mut other_sources.dividends_by_asset {
         if let Some(info) = asset_info_map.get(&row.asset_id) {
             row.name = info.name.clone();
@@ -1392,6 +1411,56 @@ mod tests {
             v
         };
         assert_eq!(ids, vec!["sells-only"]);
+    }
+
+    #[test]
+    fn provident_fund_interest_is_left_out_of_schedule_os() {
+        let account = |id: &str, kind: &str| -> Account {
+            serde_json::from_value(serde_json::json!({
+                "id": id,
+                "name": id,
+                "accountType": kind,
+                "currency": "INR",
+                "isDefault": false,
+                "isActive": true,
+                "isArchived": false,
+                "trackingMode": "TRANSACTIONS",
+                "createdAt": "2025-01-01T00:00:00",
+                "updatedAt": "2025-01-01T00:00:00",
+            }))
+            .expect("test account")
+        };
+        let interest = |id: &str, account_id: &str| -> Activity {
+            serde_json::from_value(serde_json::json!({
+                "id": id,
+                "accountId": account_id,
+                "activityType": "INTEREST",
+                "status": "POSTED",
+                "activityDate": "2025-09-30T00:00:00Z",
+                "amount": "100",
+                "currency": "INR",
+                "isUserModified": false,
+                "needsReview": false,
+                "createdAt": "2025-09-30T00:00:00Z",
+                "updatedAt": "2025-09-30T00:00:00Z",
+            }))
+            .expect("test activity")
+        };
+        let accounts = vec![
+            account("bank", "CASH"),
+            account("epf", "EPF"),
+            account("ppf", "PPF"),
+        ];
+        let rows = vec![
+            interest("savings", "bank"),
+            interest("epf-int", "epf"),
+            interest("ppf-int", "ppf"),
+        ];
+        let kept: Vec<String> = without_provident_fund_rows(&rows, &accounts)
+            .into_iter()
+            .map(|a| a.id)
+            .collect();
+        assert_eq!(kept, vec!["savings".to_string()]);
     }
 
     #[test]

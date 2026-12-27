@@ -95,6 +95,8 @@
   "accounts_form_type_securities": "Valores",
   "accounts_form_type_cash": "Efectivo",
   "accounts_form_type_crypto": "Cripto",
+  "accounts_form_type_epf": "EPF (fondo de previsión de empleados)",
+  "accounts_form_type_ppf": "PPF (fondo de previsión público)",
   "limits_description": "Gestiona tus límites de aportación.",
   "limits_add_button": "Añadir límite",
   "limits_add_aria": "Añadir límite de aportación",

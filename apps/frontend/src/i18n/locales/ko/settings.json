@@ -95,6 +95,8 @@
   "accounts_form_type_securities": "증권",
   "accounts_form_type_cash": "현금",
   "accounts_form_type_crypto": "암호화폐",
+  "accounts_form_type_epf": "EPF(직원 적립 기금)",
+  "accounts_form_type_ppf": "PPF(공공 적립 기금)",
   "limits_description": "납입 한도를 관리하세요.",
   "limits_add_button": "한도 추가",
   "limits_add_aria": "납입 한도 추가",

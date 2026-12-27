@@ -24,6 +24,7 @@ pub mod planning;
 pub mod portfolio;
 pub mod portfolios;
 pub mod profiles;
+pub mod provident_fund;
 pub mod quotes;
 pub mod secrets;
 pub mod settings;

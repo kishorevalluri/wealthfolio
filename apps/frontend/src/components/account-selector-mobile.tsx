@@ -147,6 +147,10 @@ export const AccountSelectorMobile = forwardRef<HTMLButtonElement, AccountSelect
           return t("common:component.account_type_credit_card");
         case "CRYPTOCURRENCY":
           return t("common:component.account_type_cryptocurrency");
+        case "EPF":
+          return t("common:component.account_type_epf");
+        case "PPF":
+          return t("common:component.account_type_ppf");
         default:
           return t("common:component.account_type_other");
       }

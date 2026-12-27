@@ -95,6 +95,8 @@
   "accounts_form_type_securities": "Securities",
   "accounts_form_type_cash": "Cash",
   "accounts_form_type_crypto": "Crypto",
+  "accounts_form_type_epf": "EPF (Employees' Provident Fund)",
+  "accounts_form_type_ppf": "PPF (Public Provident Fund)",
   "limits_description": "Manage your contribution limits.",
   "limits_add_button": "Add limit",
   "limits_add_aria": "Add contribution limit",

@@ -95,6 +95,8 @@
   "accounts_form_type_securities": "Valores mobiliários",
   "accounts_form_type_cash": "Dinheiro",
   "accounts_form_type_crypto": "Cripto",
+  "accounts_form_type_epf": "EPF (fundo de previdência dos empregados)",
+  "accounts_form_type_ppf": "PPF (fundo de previdência público)",
   "limits_description": "Gerencie seus limites de aporte.",
   "limits_add_button": "Adicionar limite",
   "limits_add_aria": "Adicionar limite de aporte",

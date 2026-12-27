@@ -144,6 +144,8 @@
     "account_type_cash": "Cuentas de efectivo",
     "account_type_credit_card": "Cuentas de tarjeta de crédito",
     "account_type_cryptocurrency": "Cuentas de criptomonedas",
+    "account_type_epf": "Cuentas EPF",
+    "account_type_ppf": "Cuentas PPF",
     "account_type_other": "Otras cuentas",
     "select_an_account": "Selecciona una cuenta",
     "no_accounts_found": "No se encontraron cuentas.",

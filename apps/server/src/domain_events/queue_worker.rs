@@ -54,6 +54,8 @@ pub struct QueueWorkerDeps {
     /// Categorization rules service — auto-runs rules against newly-changed activities.
     pub categorization_rules_service:
         Arc<wealthfolio_spending::categorization_rules::CategorizationRulesService>,
+    /// Keeps EPF/PPF "interest earned so far" rows current after activity changes.
+    pub provident_fund_service: Arc<wealthfolio_core::provident_fund::ProvidentFundService>,
 }
 
 /// Runs the event queue worker.
@@ -133,6 +135,17 @@ async fn process_event_batch(events: &[DomainEvent], deps: Arc<QueueWorkerDeps>)
                 }),
             ));
     }
+
+    // EPF/PPF interest estimates follow the account's activities. Their own
+    // writes raise one more batch, which finds nothing left to change.
+    let timezone = deps
+        .settings_service
+        .get_settings()
+        .map(|settings| settings.timezone)
+        .unwrap_or_default();
+    deps.provident_fund_service
+        .refresh_after_events(events, &timezone)
+        .await;
 
     // 1. Plan and run asset enrichment FIRST so that bond metadata (coupon rate,
     //    maturity date, etc.) is available before the portfolio job tries to

@@ -11,6 +11,10 @@ pub mod account_types {
     pub const CASH: &str = "CASH";
     pub const CREDIT_CARD: &str = "CREDIT_CARD";
     pub const CRYPTOCURRENCY: &str = "CRYPTOCURRENCY";
+    /// Employees' Provident Fund (India): one account per member ID.
+    pub const EPF: &str = "EPF";
+    /// Public Provident Fund (India).
+    pub const PPF: &str = "PPF";
 }
 
 /// Product surfaces that decide account eligibility.
@@ -53,6 +57,7 @@ pub fn default_group_for_account_type(account_type: &str) -> &'static str {
         account_types::CASH => "Cash",
         account_types::CREDIT_CARD => "Credit Cards",
         account_types::CRYPTOCURRENCY => "Crypto",
+        account_types::EPF | account_types::PPF => "Provident Fund",
         _ => "Investments",
     }
 }
@@ -72,7 +77,11 @@ pub fn account_supports_purpose(account_type: &str, purpose: AccountPurpose) -> 
         | AccountPurpose::ContributionLimits => {
             matches!(
                 account_type,
-                account_types::SECURITIES | account_types::CASH | account_types::CRYPTOCURRENCY
+                account_types::SECURITIES
+                    | account_types::CASH
+                    | account_types::CRYPTOCURRENCY
+                    | account_types::EPF
+                    | account_types::PPF
             )
         }
         AccountPurpose::NetWorth => {
@@ -82,6 +91,8 @@ pub fn account_supports_purpose(account_type: &str, purpose: AccountPurpose) -> 
                     | account_types::CASH
                     | account_types::CREDIT_CARD
                     | account_types::CRYPTOCURRENCY
+                    | account_types::EPF
+                    | account_types::PPF
             )
         }
     }
@@ -177,6 +188,23 @@ mod tests {
         assert!(!capabilities.income);
         assert!(!capabilities.goal_funding);
         assert!(!capabilities.contribution_limits);
+    }
+
+    #[test]
+    fn provident_fund_accounts_are_investments_not_spending() {
+        for account_type in [account_types::EPF, account_types::PPF] {
+            let capabilities = account_capabilities(account_type);
+            assert!(capabilities.performance);
+            assert!(capabilities.holdings);
+            assert!(capabilities.income);
+            assert!(capabilities.net_worth);
+            assert!(!capabilities.spending);
+            assert!(!capabilities.liability);
+            assert_eq!(
+                default_group_for_account_type(account_type),
+                "Provident Fund"
+            );
+        }
     }
 
     #[test]

@@ -21,7 +21,9 @@ export function AccountEditModal({ account, open, onClose }: AccountEditModalPro
       | "SECURITIES"
       | "CASH"
       | "CREDIT_CARD"
-      | "CRYPTOCURRENCY",
+      | "CRYPTOCURRENCY"
+      | "EPF"
+      | "PPF",
     group: account?.group ?? undefined,
     accountNumber: account?.accountNumber ?? "",
     currency: account?.currency ?? settings?.baseCurrency ?? "USD",

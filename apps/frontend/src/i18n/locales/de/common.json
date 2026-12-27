@@ -141,6 +141,8 @@
     "account_type_cash": "Bargeldkonten",
     "account_type_credit_card": "Kreditkartenkonten",
     "account_type_cryptocurrency": "Kryptowährungskonten",
+    "account_type_epf": "EPF-Konten",
+    "account_type_ppf": "PPF-Konten",
     "account_type_other": "Andere Konten",
     "select_an_account": "Konto auswählen",
     "no_accounts_found": "Keine Konten gefunden.",

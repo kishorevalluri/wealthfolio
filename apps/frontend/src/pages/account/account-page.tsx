@@ -133,6 +133,8 @@ const accountTypeIcons: Record<AccountType, Icon> = {
   CASH: Icons.DollarSign,
   CREDIT_CARD: Icons.CreditCard,
   CRYPTOCURRENCY: Icons.Bitcoin,
+  EPF: Icons.PiggyBank,
+  PPF: Icons.PiggyBank,
 };
 
 // Define the initial interval code (consistent with other pages)

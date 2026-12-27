@@ -163,6 +163,17 @@ impl ServiceContext {
         Arc::clone(&self.account_service)
     }
 
+    /// EPF/PPF interest estimates; built from the account and activity
+    /// services, so it holds no state of its own.
+    pub fn provident_fund_service(
+        &self,
+    ) -> Arc<wealthfolio_core::provident_fund::ProvidentFundService> {
+        Arc::new(wealthfolio_core::provident_fund::ProvidentFundService::new(
+            self.account_service(),
+            self.activity_service(),
+        ))
+    }
+
     pub fn activity_service(&self) -> Arc<dyn activities::ActivityServiceTrait> {
         Arc::clone(&self.activity_service)
     }

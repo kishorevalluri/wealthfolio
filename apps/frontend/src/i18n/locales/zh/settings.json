@@ -95,6 +95,8 @@
   "accounts_form_type_securities": "证券",
   "accounts_form_type_cash": "现金",
   "accounts_form_type_crypto": "加密货币",
+  "accounts_form_type_epf": "EPF（雇员公积金）",
+  "accounts_form_type_ppf": "PPF（公共公积金）",
   "limits_description": "管理您的供款限额。",
   "limits_add_button": "添加限额",
   "limits_add_aria": "添加供款限额",

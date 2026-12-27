@@ -95,6 +95,8 @@
   "accounts_form_type_securities": "Titres",
   "accounts_form_type_cash": "Espèces",
   "accounts_form_type_crypto": "Crypto",
+  "accounts_form_type_epf": "EPF (fonds de prévoyance des salariés)",
+  "accounts_form_type_ppf": "PPF (fonds de prévoyance public)",
   "limits_description": "Gérer vos limites de cotisation.",
   "limits_add_button": "Ajouter une limite",
   "limits_add_aria": "Ajouter une limite de cotisation",
