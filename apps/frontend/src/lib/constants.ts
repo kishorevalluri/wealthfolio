@@ -184,6 +184,18 @@ export function isProvidentFundAccountType(accountType: string | undefined): boo
 }
 
 /**
+ * Whose money an EPF or PPF deposit is. The Tax page counts your share and
+ * VPF for Section 80C and the limit on tax-free EPF interest; an opening
+ * balance is neither.
+ */
+export const PROVIDENT_FUND_DEPOSIT_SUBTYPES = {
+  EPF_EMPLOYEE: "EPF_EMPLOYEE",
+  EPF_VPF: "EPF_VPF",
+  EPF_EMPLOYER: "EPF_EMPLOYER",
+  PF_OPENING_BALANCE: "PF_OPENING_BALANCE",
+} as const;
+
+/**
  * Returns the default group name for a given account type.
  */
 export function defaultGroupForAccountType(accountType: AccountType): string {

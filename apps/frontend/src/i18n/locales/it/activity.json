@@ -726,7 +726,14 @@
     "err_enter_received_quantity": "Inserisci la quantità ricevuta.",
     "err_enter_income_or_fmv": "Inserisci l'importo del reddito o il valore equo di mercato per unità.",
     "err_enter_sent_amount": "Inserisci un importo inviato.",
-    "err_demerger_cost_share": "Inserisci una percentuale tra 0 e 100."
+    "err_demerger_cost_share": "Inserisci una percentuale tra 0 e 100.",
+    "pf_share_label": "Di chi è il denaro",
+    "pf_share_employee": "La tua quota",
+    "pf_share_vpf": "VPF (volontario)",
+    "pf_share_employer": "Quota del datore di lavoro",
+    "pf_share_opening": "Saldo iniziale (riportato)",
+    "pf_share_unknown": "Non so",
+    "pf_share_deposit": "Deposito"
   },
   "datagrid": {
     "pagination": {

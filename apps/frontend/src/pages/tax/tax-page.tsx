@@ -226,12 +226,14 @@ function ProvidentFundCard({ summary }: { summary: IndianTaxYearSummary }) {
             {row("Counts towards the ₹1.5 lakh limit", n(pf.sec80cCapped), true)}
           </div>
           <div className="space-y-2">
-            <p className="text-muted-foreground text-xs">Interest credited this year</p>
+            <p className="text-muted-foreground text-xs">Interest for this year</p>
             {pf.hasPpf && row("PPF interest, tax-free", n(pf.ppfInterestExempt))}
             {pf.hasEpf && row("EPF interest, tax-free", n(pf.epfInterestExempt))}
             {pf.hasEpf &&
               row(
-                "EPF interest, taxable (Income from Other Sources)",
+                pf.epfTaxableInterestEstimated
+                  ? "EPF interest, taxable, worked out (not yet credited)"
+                  : "EPF interest, taxable (Income from Other Sources)",
                 n(pf.epfTaxableInterest),
                 true,
               )}
@@ -242,7 +244,9 @@ function ProvidentFundCard({ summary }: { summary: IndianTaxYearSummary }) {
           deduction. Tax-free interest goes in the exempt income schedule of the return.{" "}
           {pf.hasEpf &&
             "EPF interest on your own EPF and VPF contributions above ₹2.5 lakh a year (₹5 lakh in a year your employer pays nothing in), counted from FY 2021-22, is taxed at slab rates. "}
-          Interest that is still an estimate (not yet credited) isn't counted here.
+          Tax-free figures count only interest EPFO or the bank has credited for the year. The
+          taxable EPF figure is worked out from the official rate, and capped at what was credited
+          once it is.
         </p>
       </CardContent>
     </Card>

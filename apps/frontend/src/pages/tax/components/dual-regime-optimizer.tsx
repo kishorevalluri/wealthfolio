@@ -52,10 +52,20 @@ export function DualRegimeOptimizer({
   const [includePortfolioSlabGains, setIncludePortfolioSlabGains] = useState<boolean>(true);
 
   // Old regime deductions
-  // Starts from the PPF and EPF recorded here, when there are any.
-  const [sec80C, setSec80C] = useState<string>(
-    providentFund80C > 0 ? String(Math.round(providentFund80C)) : "150000",
-  );
+  // Starts from the PPF and EPF recorded here, when there are any, and
+  // follows that figure (another year or scope) until the user types in it.
+  const pf80CDefault = providentFund80C > 0 ? String(Math.round(providentFund80C)) : "150000";
+  const [sec80C, setSec80CValue] = useState<string>(pf80CDefault);
+  const [sec80CEdited, setSec80CEdited] = useState(false);
+  const [lastPf80CDefault, setLastPf80CDefault] = useState(pf80CDefault);
+  if (pf80CDefault !== lastPf80CDefault) {
+    setLastPf80CDefault(pf80CDefault);
+    if (!sec80CEdited) setSec80CValue(pf80CDefault);
+  }
+  const setSec80C = (value: string) => {
+    setSec80CEdited(true);
+    setSec80CValue(value);
+  };
   const [sec80CCD, setSec80CCD] = useState<string>("50000");
   const [sec80D, setSec80D] = useState<string>("25000");
   const [hra, setHra] = useState<string>("0");

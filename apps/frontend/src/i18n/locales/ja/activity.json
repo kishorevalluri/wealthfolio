@@ -715,7 +715,14 @@
     "err_enter_received_quantity": "受取数量を入力してください。",
     "err_enter_income_or_fmv": "収入額または単位あたりFMVを入力してください。",
     "err_enter_sent_amount": "送金額を入力してください。",
-    "err_demerger_cost_share": "0 から 100 の間の割合を入力してください。"
+    "err_demerger_cost_share": "0 から 100 の間の割合を入力してください。",
+    "pf_share_label": "誰のお金か",
+    "pf_share_employee": "本人負担分",
+    "pf_share_vpf": "VPF（任意）",
+    "pf_share_employer": "雇用主負担分",
+    "pf_share_opening": "期首残高（繰越）",
+    "pf_share_unknown": "不明",
+    "pf_share_deposit": "入金"
   },
   "datagrid": {
     "pagination": {

@@ -53,7 +53,7 @@ pub struct InterestEstimate {
     pub year_to_date: bool,
 }
 
-const CREDIT_WINDOW_BEFORE_DAYS: u64 = 7;
+pub(super) const CREDIT_WINDOW_BEFORE_DAYS: u64 = 7;
 const CREDIT_WINDOW_AFTER_DAYS: u64 = 358;
 
 fn month_end(year: i32, month: u32) -> NaiveDate {

@@ -3324,6 +3324,8 @@ export interface IndianProvidentFundSummary {
   epfContributionLimit: string;
   /** Interest on the taxable contributions: Schedule OS. */
   epfTaxableInterest: string;
+  /** EPFO hasn't credited the year's interest yet: worked out from the rates. */
+  epfTaxableInterestEstimated?: boolean;
   ppfInterestExempt: string;
   epfInterestExempt: string;
   warnings: string[];

@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::str::FromStr;
 
 use chrono::NaiveDate;
@@ -560,6 +560,56 @@ fn carry_losses_forward(losses: &mut Vec<LossYear>, summary: &IndianTaxYearSumma
     }
 }
 
+/// The EPF and PPF accounts whose rows the Rule 9D limit and the 80C sums
+/// read. The limit is the person's, so an archived EPF account (an old
+/// employer's, say) still counts: archived EPF and PPF accounts are added
+/// when the scope is every active account, since a portfolio can't hold an
+/// archived account and so can't say whose it is.
+fn provident_fund_scope(
+    account_service: &dyn AccountServiceTrait,
+    activity_service: &dyn ActivityServiceTrait,
+    scope_accounts: &[Account],
+    activities: &[Activity],
+) -> Result<(Vec<Account>, Vec<Activity>)> {
+    let is_pf = |a: &Account| crate::provident_fund::provident_fund_kind(&a.account_type).is_some();
+    let all_accounts = account_service.get_all_accounts()?;
+    let scope_ids: HashSet<&str> = scope_accounts.iter().map(|a| a.id.as_str()).collect();
+    let covers_all_active = all_accounts
+        .iter()
+        .filter(|a| !a.is_archived)
+        .all(|a| scope_ids.contains(a.id.as_str()));
+    let archived_pf: Vec<Account> = if covers_all_active {
+        all_accounts
+            .into_iter()
+            .filter(|a| a.is_archived && is_pf(a) && !scope_ids.contains(a.id.as_str()))
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let mut accounts: Vec<Account> = scope_accounts
+        .iter()
+        .filter(|a| is_pf(a))
+        .cloned()
+        .collect();
+    let pf_ids: HashSet<&str> = accounts.iter().map(|a| a.id.as_str()).collect();
+    let mut rows: Vec<Activity> = activities
+        .iter()
+        .filter(|a| pf_ids.contains(a.account_id.as_str()))
+        .cloned()
+        .collect();
+    if !archived_pf.is_empty() {
+        let ids: HashSet<&str> = archived_pf.iter().map(|a| a.id.as_str()).collect();
+        rows.extend(
+            activity_service
+                .get_activities_including_archived_accounts()?
+                .into_iter()
+                .filter(|a| ids.contains(a.account_id.as_str())),
+        );
+        accounts.extend(archived_pf);
+    }
+    Ok((accounts, rows))
+}
+
 /// Activities outside EPF and PPF accounts. Their interest is exempt
 /// (Section 10(11)/10(12)); the taxable part of EPF interest is worked out
 /// separately (`summarize_provident_fund`).
@@ -868,9 +918,15 @@ pub async fn compute_indian_tax_summary(
     let scope_accounts = account_service.get_accounts_by_ids(account_ids)?;
     let taxable_income_rows = without_provident_fund_rows(&activities, &scope_accounts);
     // India's tax dates: EPF/PPF rows are read as Indian calendar days.
-    let provident_fund = crate::provident_fund::summarize_provident_fund(
+    let (pf_accounts, pf_activities) = provident_fund_scope(
+        account_service,
+        activity_service,
         &scope_accounts,
         &activities,
+    )?;
+    let provident_fund = crate::provident_fund::summarize_provident_fund(
+        &pf_accounts,
+        &pf_activities,
         fy_start_year,
         chrono_tz::Asia::Kolkata,
     );

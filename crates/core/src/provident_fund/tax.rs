@@ -20,7 +20,7 @@
 //! split, so it counts for neither 80C nor the limit, and the summary says
 //! how much of it there was.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use chrono::{Datelike, Days, Months, NaiveDate};
 use rust_decimal::{Decimal, RoundingStrategy};
@@ -28,9 +28,11 @@ use serde::{Deserialize, Serialize};
 
 use crate::accounts::{account_types, Account};
 use crate::activities::{
-    Activity, ACTIVITY_TYPE_DEPOSIT, ACTIVITY_TYPE_INTEREST, ACTIVITY_TYPE_WITHDRAWAL,
+    Activity, ACTIVITY_TYPE_DEPOSIT, ACTIVITY_TYPE_INTEREST, ACTIVITY_TYPE_TRANSFER_IN,
+    ACTIVITY_TYPE_TRANSFER_OUT, ACTIVITY_TYPE_WITHDRAWAL,
 };
 
+use super::interest::CREDIT_WINDOW_BEFORE_DAYS;
 use super::rates::{epf_rate, fy_end, fy_start, fy_start_year};
 use super::service::is_interest_estimate;
 
@@ -45,6 +47,8 @@ pub const PF_OPENING_BALANCE_SUBTYPE: &str = "PF_OPENING_BALANCE";
 
 /// Section 80C limit for all items together.
 const SEC_80C_LIMIT: Decimal = Decimal::from_parts(150_000, 0, 0, false, 0);
+/// The most a person can put into PPF in a year.
+const PPF_YEARLY_LIMIT: Decimal = Decimal::from_parts(150_000, 0, 0, false, 0);
 const EPF_LIMIT_WITH_EMPLOYER: Decimal = Decimal::from_parts(250_000, 0, 0, false, 0);
 const EPF_LIMIT_WITHOUT_EMPLOYER: Decimal = Decimal::from_parts(500_000, 0, 0, false, 0);
 /// The first year with taxable EPF interest (FY 2021-22).
@@ -57,7 +61,8 @@ const EPF_SERVICE_YEARS: u32 = 5;
 pub struct IndianProvidentFundSummary {
     pub has_epf: bool,
     pub has_ppf: bool,
-    /// PPF deposits in the year.
+    /// PPF deposits in the year (money moved in from outside PPF included),
+    /// up to the ₹1.5 lakh a year PPF takes.
     pub ppf_deposits: Decimal,
     /// Employee EPF + VPF contributions in the year.
     pub epf_employee_contributions: Decimal,
@@ -74,6 +79,9 @@ pub struct IndianProvidentFundSummary {
     pub epf_contribution_limit: Decimal,
     /// Interest earned this year on the taxable contributions (Schedule OS).
     pub epf_taxable_interest: Decimal,
+    /// True while EPFO hasn't credited the year's interest: the taxable
+    /// interest is then worked out from the rates, not capped by a credit.
+    pub epf_taxable_interest_estimated: bool,
     /// Real interest credited this year: PPF, and EPF less the taxable part.
     pub ppf_interest_exempt: Decimal,
     pub epf_interest_exempt: Decimal,
@@ -147,55 +155,113 @@ pub fn summarize_provident_fund(
         })
         .collect();
 
-    // Employee contributions and whether the employer paid in, by FY and month.
+    // Transfers between two PPF accounts move savings that were already
+    // deposited, so they don't count again for 80C.
+    let ppf_groups: BTreeMap<&str, usize> = rows
+        .iter()
+        .filter(|(_, kind, _)| *kind == account_types::PPF)
+        .filter_map(|(a, _, _)| a.source_group_id.as_deref())
+        .fold(BTreeMap::new(), |mut acc, g| {
+            *acc.entry(g).or_default() += 1;
+            acc
+        });
+    let from_another_ppf = |a: &Activity| {
+        a.source_group_id
+            .as_deref()
+            .is_some_and(|g| ppf_groups.get(g).copied().unwrap_or(0) > 1)
+    };
+    let is_opening = |a: &Activity| a.subtype.as_deref() == Some(PF_OPENING_BALANCE_SUBTYPE);
+
     let mut employee_by_month: BTreeMap<NaiveDate, Decimal> = BTreeMap::new();
-    let mut employer_years: std::collections::BTreeSet<i32> = Default::default();
-    let mut epf_interest_credited = Decimal::ZERO;
+    let mut employer_years: BTreeSet<i32> = BTreeSet::new();
+    let mut epf_interest_by_fy: BTreeMap<i32, Decimal> = BTreeMap::new();
+    // Every EPF movement, for the balance a withdrawal is taken from.
+    let mut epf_movements: Vec<(NaiveDate, Decimal, bool)> = Vec::new();
+    let mut ppf_deposits = Decimal::ZERO;
     for (a, kind, date) in &rows {
         let in_year = *date >= from && *date <= to;
         let amount = a.amt();
         match (*kind, a.effective_type()) {
-            (account_types::PPF, ACTIVITY_TYPE_DEPOSIT)
-                if in_year && a.subtype.as_deref() != Some(PF_OPENING_BALANCE_SUBTYPE) =>
-            {
-                summary.ppf_deposits += amount;
+            (account_types::PPF, ACTIVITY_TYPE_DEPOSIT) if in_year && !is_opening(a) => {
+                ppf_deposits += amount;
             }
-            (account_types::PPF, ACTIVITY_TYPE_INTEREST) if in_year => {
+            (account_types::PPF, ACTIVITY_TYPE_TRANSFER_IN)
+                if in_year && !is_opening(a) && !from_another_ppf(a) =>
+            {
+                ppf_deposits += amount;
+            }
+            (account_types::PPF, ACTIVITY_TYPE_INTEREST) if credit_fy(*date) == fy => {
                 summary.ppf_interest_exempt += amount;
             }
-            (account_types::EPF, ACTIVITY_TYPE_DEPOSIT) => match a.subtype.as_deref() {
-                Some(EPF_EMPLOYEE_SUBTYPE) | Some(EPF_VPF_SUBTYPE) => {
-                    *employee_by_month.entry(month_end(*date)).or_default() += amount;
-                    if in_year {
-                        summary.epf_employee_contributions += amount;
+            (account_types::EPF, activity_type) => {
+                match activity_type {
+                    ACTIVITY_TYPE_DEPOSIT => match a.subtype.as_deref() {
+                        Some(EPF_EMPLOYEE_SUBTYPE) | Some(EPF_VPF_SUBTYPE) => {
+                            *employee_by_month.entry(month_end(*date)).or_default() += amount;
+                            if in_year {
+                                summary.epf_employee_contributions += amount;
+                            }
+                        }
+                        Some(EPF_EMPLOYER_SUBTYPE) => {
+                            employer_years.insert(fy_start_year(*date));
+                            if in_year {
+                                summary.epf_employer_contributions += amount;
+                            }
+                        }
+                        Some(PF_OPENING_BALANCE_SUBTYPE) => {}
+                        _ => {
+                            if in_year {
+                                summary.epf_unsplit_deposits += amount;
+                            }
+                        }
+                    },
+                    ACTIVITY_TYPE_INTEREST => {
+                        *epf_interest_by_fy.entry(credit_fy(*date)).or_default() += amount;
                     }
+                    _ => {}
                 }
-                Some(EPF_EMPLOYER_SUBTYPE) => {
-                    employer_years.insert(fy_start_year(*date));
-                    if in_year {
-                        summary.epf_employer_contributions += amount;
+                let signed = match activity_type {
+                    ACTIVITY_TYPE_DEPOSIT | ACTIVITY_TYPE_TRANSFER_IN | ACTIVITY_TYPE_INTEREST => {
+                        amount
                     }
+                    ACTIVITY_TYPE_WITHDRAWAL | ACTIVITY_TYPE_TRANSFER_OUT => -amount,
+                    _ => Decimal::ZERO,
+                };
+                if !signed.is_zero() {
+                    epf_movements.push((*date, signed, signed < Decimal::ZERO));
                 }
-                Some(PF_OPENING_BALANCE_SUBTYPE) => {}
-                _ => {
-                    if in_year {
-                        summary.epf_unsplit_deposits += amount;
-                    }
-                }
-            },
-            (account_types::EPF, ACTIVITY_TYPE_INTEREST) if in_year => {
-                epf_interest_credited += amount;
             }
             _ => {}
         }
     }
 
+    // PPF takes at most ₹1.5 lakh a year; more earns nothing and isn't 80C.
+    summary.ppf_deposits = ppf_deposits.min(PPF_YEARLY_LIMIT);
     summary.sec80c_eligible = summary.ppf_deposits + summary.epf_employee_contributions;
     summary.sec80c_capped = summary.sec80c_eligible.min(SEC_80C_LIMIT);
 
+    // A withdrawal takes the same share of the taxable account as of the
+    // whole EPF balance just before it.
+    epf_movements.sort_by_key(|(date, amount, _)| (*date, *amount < Decimal::ZERO));
+    let mut withdrawn_share_by_month: BTreeMap<NaiveDate, Decimal> = BTreeMap::new();
+    let mut balance = Decimal::ZERO;
+    for (date, amount, is_withdrawal) in &epf_movements {
+        if *is_withdrawal {
+            let share = if balance > Decimal::ZERO {
+                (-*amount / balance).min(Decimal::ONE)
+            } else {
+                Decimal::ONE
+            };
+            let kept = withdrawn_share_by_month
+                .entry(month_end(*date))
+                .or_insert(Decimal::ONE);
+            *kept *= Decimal::ONE - share;
+        }
+        balance += *amount;
+    }
+
     // Rule 9D taxable account, from FY 2021-22 up to this year.
     let mut taxable_balance = Decimal::ZERO;
-    let mut year_interest = Decimal::ZERO;
     for year in EPF_TAXABLE_FROM_FY..=fy {
         let limit = if employer_years.contains(&year) {
             EPF_LIMIT_WITH_EMPLOYER
@@ -205,15 +271,24 @@ pub fn summarize_provident_fund(
         let rate = epf_rate(year).rate_pct;
         let mut contributed = Decimal::ZERO;
         let mut excess_this_year = Decimal::ZERO;
-        let mut interest = Decimal::ZERO;
+        // Interest earned in the year, and the part still in the account
+        // (a withdrawal pays out its share of the interest so far).
+        let mut earned = Decimal::ZERO;
+        let mut pending = Decimal::ZERO;
         let mut month = fy_start(year);
         while month <= fy_end(year) {
+            let end = month_end(month);
+            // Withdrawals in the month come off before its interest, as EPFO
+            // works it out.
+            if let Some(kept) = withdrawn_share_by_month.get(&end) {
+                taxable_balance *= *kept;
+                pending *= *kept;
+            }
             // Earns on the balance at the end of the previous month.
-            interest += taxable_balance * rate / Decimal::from(1200);
-            let paid = employee_by_month
-                .get(&month_end(month))
-                .copied()
-                .unwrap_or_default();
+            let interest = taxable_balance * rate / Decimal::from(1200);
+            earned += interest;
+            pending += interest;
+            let paid = employee_by_month.get(&end).copied().unwrap_or_default();
             let before = contributed;
             contributed += paid;
             let excess =
@@ -222,17 +297,22 @@ pub fn summarize_provident_fund(
             taxable_balance += excess;
             month = month + Months::new(1);
         }
-        let interest = round_rupee(interest);
-        taxable_balance += interest;
+        // What EPFO credited for the year caps the taxable part.
+        let credited = epf_interest_by_fy.get(&year).copied();
+        let earned = round_rupee(match credited {
+            Some(c) if c >= Decimal::ZERO => earned.min(c),
+            _ => earned,
+        });
+        let pending = round_rupee(pending).min(earned);
+        taxable_balance += pending;
         if year == fy {
             summary.epf_contribution_limit = limit;
             summary.epf_taxable_contributions = excess_this_year;
-            year_interest = interest;
+            summary.epf_taxable_interest = earned;
+            summary.epf_taxable_interest_estimated = credited.is_none() && earned > Decimal::ZERO;
         }
     }
-    if fy >= EPF_TAXABLE_FROM_FY {
-        summary.epf_taxable_interest = year_interest;
-    }
+    let epf_interest_credited = epf_interest_by_fy.get(&fy).copied().unwrap_or_default();
     summary.epf_interest_exempt =
         (epf_interest_credited - summary.epf_taxable_interest).max(Decimal::ZERO);
 
@@ -240,8 +320,16 @@ pub fn summarize_provident_fund(
         summary.warnings.push(format!(
             "{} of EPF deposits this year don't say whether they are your share, VPF or \
              your employer's, so they aren't counted for Section 80C or the ₹2.5 lakh limit \
-             on tax-free interest. Importing the EPFO passbook splits them.",
+             on tax-free interest. Edit each deposit and pick whose money it is.",
             inr(summary.epf_unsplit_deposits)
+        ));
+    }
+    if ppf_deposits > PPF_YEARLY_LIMIT {
+        summary.warnings.push(format!(
+            "PPF deposits add up to {} this year. PPF takes at most ₹1.5 lakh a year; the \
+             rest earns no interest and isn't deductible. If part of it was a balance carried \
+             in, edit that deposit and mark it as the opening balance.",
+            inr(ppf_deposits)
         ));
     }
     if summary.sec80c_eligible > SEC_80C_LIMIT {
@@ -252,30 +340,42 @@ pub fn summarize_provident_fund(
         ));
     }
 
-    // A withdrawal before five years of service: EPF transfers between
-    // employers keep the service, so count from the first EPF entry.
+    // A final withdrawal before five years of service: EPF transfers between
+    // employers keep the service, so count from the first EPF entry. An
+    // opening balance or a transfer in means service from before, so no
+    // date is known and nothing is flagged.
     let first_epf = rows
         .iter()
         .filter(|(_, kind, _)| *kind == account_types::EPF)
-        .map(|(_, _, date)| *date)
-        .min();
+        .min_by_key(|(_, _, date)| *date);
+    let service_start = first_epf
+        .filter(|(a, _, _)| !is_opening(a) && a.effective_type() != ACTIVITY_TYPE_TRANSFER_IN)
+        .map(|(_, _, date)| *date);
     let early_withdrawal = rows.iter().any(|(a, kind, date)| {
         *kind == account_types::EPF
             && a.effective_type() == ACTIVITY_TYPE_WITHDRAWAL
             && *date >= from
             && *date <= to
-            && first_epf.is_some_and(|first| first + Months::new(12 * EPF_SERVICE_YEARS) > *date)
+            && service_start
+                .is_some_and(|first| first + Months::new(12 * EPF_SERVICE_YEARS) > *date)
     });
     if early_withdrawal {
         summary.warnings.push(
-            "An EPF withdrawal this year came less than five years after your first EPF entry \
-             here. A withdrawal before five years of continuous service is taxable (unless it \
-             was a transfer, or the job ended for ill health or similar reasons), and EPFO \
-             deducts TDS. Check Form 26AS and add it under salary and other sources."
+            "An EPF withdrawal this year came less than five years after your first EPF \
+             contribution here. A final settlement before five years of continuous service is \
+             taxable (unless the job ended for ill health or similar reasons), and EPFO deducts \
+             TDS; advances for a house, illness or education aren't taxed. If it was a final \
+             settlement, check Form 26AS and add it to your income."
                 .to_string(),
         );
     }
     summary
+}
+
+/// The financial year whose interest a credit on `date` is, the same window
+/// the interest estimates use: from 7 days before 31 March to 358 days after.
+fn credit_fy(date: NaiveDate) -> i32 {
+    fy_start_year(date + Days::new(CREDIT_WINDOW_BEFORE_DAYS + 1)) - 1
 }
 
 #[cfg(test)]
@@ -464,5 +564,117 @@ mod tests {
         let rows = monthly(2020, dec!(30000), Some(dec!(1800)));
         let s = summarize_provident_fund(&accounts, &rows, 2020, TZ);
         assert_eq!(s.epf_taxable_interest, Decimal::ZERO);
+    }
+
+    #[test]
+    fn a_full_withdrawal_empties_the_taxable_account() {
+        let accounts = [account("epf", "EPF")];
+        let mut rows = monthly(2024, dec!(30000), Some(dec!(1800)));
+        rows.push(row("epf", "INTEREST", None, (2025, 3, 31), dec!(40000)));
+        // Everything is paid out in April 2025.
+        rows.push(row(
+            "epf",
+            "WITHDRAWAL",
+            None,
+            (2025, 4, 20),
+            dec!(10000000),
+        ));
+        let s = summarize_provident_fund(&accounts, &rows, 2025, TZ);
+        assert_eq!(s.epf_taxable_interest, Decimal::ZERO);
+    }
+
+    #[test]
+    fn a_partial_withdrawal_takes_its_share_of_the_taxable_account() {
+        let accounts = [account("epf", "EPF")];
+        let mut rows = monthly(2024, dec!(30000), Some(dec!(1800)));
+        rows.push(row("epf", "INTEREST", None, (2025, 3, 31), dec!(40000)));
+        // Balance before: 360,000 + 21,600 + 40,000 = 421,600; half goes.
+        rows.push(row("epf", "WITHDRAWAL", None, (2025, 4, 20), dec!(210800)));
+        let s = summarize_provident_fund(&accounts, &rows, 2025, TZ);
+        // Half of 111,031 earning 8.25% for the year.
+        assert_eq!(s.epf_taxable_interest, dec!(4580));
+    }
+
+    #[test]
+    fn interest_credited_late_belongs_to_the_year_it_was_for() {
+        let accounts = [account("epf", "EPF"), account("ppf", "PPF")];
+        let rows = vec![
+            row(
+                "epf",
+                "DEPOSIT",
+                Some(EPF_EMPLOYEE_SUBTYPE),
+                (2024, 6, 15),
+                dec!(10000),
+            ),
+            row("epf", "INTEREST", None, (2025, 8, 15), dec!(500)),
+            row("ppf", "INTEREST", None, (2025, 3, 31), dec!(700)),
+        ];
+        let year_before = summarize_provident_fund(&accounts, &rows, 2024, TZ);
+        assert_eq!(year_before.epf_interest_exempt, dec!(500));
+        assert_eq!(year_before.ppf_interest_exempt, dec!(700));
+        let year_after = summarize_provident_fund(&accounts, &rows, 2025, TZ);
+        assert_eq!(year_after.epf_interest_exempt, Decimal::ZERO);
+        assert_eq!(year_after.ppf_interest_exempt, Decimal::ZERO);
+        assert_eq!(
+            super::credit_fy(NaiveDate::from_ymd_opt(2026, 3, 23).unwrap()),
+            2024
+        );
+        assert_eq!(
+            super::credit_fy(NaiveDate::from_ymd_opt(2026, 3, 24).unwrap()),
+            2025
+        );
+    }
+
+    #[test]
+    fn credited_interest_caps_the_taxable_part() {
+        let accounts = [account("epf", "EPF")];
+        let mut rows = monthly(2024, dec!(30000), Some(dec!(1800)));
+        rows.extend(monthly(2025, dec!(10000), Some(dec!(1800))));
+        rows.push(row("epf", "INTEREST", None, (2026, 3, 31), dec!(5000)));
+        let s = summarize_provident_fund(&accounts, &rows, 2025, TZ);
+        assert_eq!(s.epf_taxable_interest, dec!(5000));
+        assert!(!s.epf_taxable_interest_estimated);
+        assert_eq!(s.epf_interest_exempt, Decimal::ZERO);
+    }
+
+    #[test]
+    fn ppf_counts_transfers_from_outside_and_stops_at_the_yearly_limit() {
+        let accounts = [account("ppf", "PPF"), account("ppf2", "PPF")];
+        let mut from_bank = row("ppf", "TRANSFER_IN", None, (2025, 5, 1), dec!(40000));
+        from_bank.source_group_id = Some("g-bank".into());
+        let mut out = row("ppf2", "TRANSFER_OUT", None, (2025, 6, 1), dec!(90000));
+        out.source_group_id = Some("g-ppf".into());
+        let mut into = row("ppf", "TRANSFER_IN", None, (2025, 6, 1), dec!(90000));
+        into.source_group_id = Some("g-ppf".into());
+        let rows = vec![
+            from_bank,
+            out,
+            into,
+            row("ppf", "DEPOSIT", None, (2025, 7, 1), dec!(60000)),
+        ];
+        let s = summarize_provident_fund(&accounts, &rows, 2025, TZ);
+        assert_eq!(s.ppf_deposits, dec!(100000));
+
+        let rows = vec![row("ppf", "DEPOSIT", None, (2025, 4, 1), dec!(400000))];
+        let s = summarize_provident_fund(&accounts, &rows, 2025, TZ);
+        assert_eq!(s.ppf_deposits, dec!(150000));
+        assert!(s.warnings.iter().any(|w| w.contains("opening balance")));
+    }
+
+    #[test]
+    fn no_early_withdrawal_warning_when_service_started_before_the_app() {
+        let accounts = [account("epf", "EPF")];
+        let rows = vec![
+            row(
+                "epf",
+                "DEPOSIT",
+                Some(PF_OPENING_BALANCE_SUBTYPE),
+                (2024, 4, 1),
+                dec!(500000),
+            ),
+            row("epf", "WITHDRAWAL", None, (2025, 9, 1), dec!(50000)),
+        ];
+        let s = summarize_provident_fund(&accounts, &rows, 2025, TZ);
+        assert!(s.warnings.iter().all(|w| !w.contains("five years")));
     }
 }

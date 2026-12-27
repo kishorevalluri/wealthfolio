@@ -718,7 +718,14 @@
     "err_enter_received_quantity": "請輸入收到數量。",
     "err_enter_income_or_fmv": "請輸入收入金額或每單位公允市值。",
     "err_enter_sent_amount": "請輸入轉出金額。",
-    "err_demerger_cost_share": "請輸入 0 到 100 之間的百分比。"
+    "err_demerger_cost_share": "請輸入 0 到 100 之間的百分比。",
+    "pf_share_label": "資金歸屬",
+    "pf_share_employee": "本人繳納部分",
+    "pf_share_vpf": "VPF（自願）",
+    "pf_share_employer": "雇主繳納部分",
+    "pf_share_opening": "期初餘額（結轉）",
+    "pf_share_unknown": "不確定",
+    "pf_share_deposit": "存入"
   },
   "datagrid": {
     "pagination": {

@@ -483,7 +483,14 @@
     "warn_sell_while_short": "لديك بالفعل مركز مكشوف في هذا السهم. استخدم «البيع على المكشوف» لزيادته؛ ولا تُدخل عملية «بيع» عادية إلا عندما يكون لديك مركز شراء لإغلاقه.",
     "warn_selling_more_contracts": "أنت تبيع عقودًا ({{selling}}) أكثر من حيازاتك المتاحة ({{available}}). قد يؤدي ذلك إلى إنشاء مركز خيارات مكشوف أو توسيعه.",
     "warn_selling_more_shares": "أنت تبيع أسهمًا ({{selling}}) أكثر من حيازاتك المتاحة ({{available}}). افصل الفائض في نشاط «بيع على المكشوف» منفصل.",
-    "err_demerger_cost_share": "أدخل نسبة بين 0 و100."
+    "err_demerger_cost_share": "أدخل نسبة بين 0 و100.",
+    "pf_share_label": "لمن هذا المال",
+    "pf_share_employee": "حصتك",
+    "pf_share_vpf": "VPF (طوعي)",
+    "pf_share_employer": "حصة صاحب العمل",
+    "pf_share_opening": "الرصيد الافتتاحي (مُرحّل)",
+    "pf_share_unknown": "غير متأكد",
+    "pf_share_deposit": "إيداع"
   },
   "form_renderer": {
     "not_editable": "لا يمكن تعديل نوع النشاط هذا هنا.",

@@ -329,6 +329,8 @@ export const ACTIVITY_FORM_CONFIG: Record<
     getDefaults: (activity, accounts) => ({
       ...getBaseDefaults(activity, accounts),
       amount: absNum(activity?.amount),
+      // Whose money an EPF/PPF deposit is; editing keeps "not sure" as NONE.
+      subtype: activity?.id ? (activity.subtype ?? "NONE") : null,
       // Advanced options
       currency: activity?.currency,
       fxRate: activity?.fxRate == null ? undefined : Number(activity.fxRate),
@@ -342,6 +344,7 @@ export const ACTIVITY_FORM_CONFIG: Record<
         comment: d.comment,
         currency: d.currency,
         fxRate: d.fxRate,
+        ...(d.subtype !== undefined && { subtype: d.subtype }),
       };
     },
   },

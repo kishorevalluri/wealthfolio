@@ -615,7 +615,14 @@
     "err_enter_received_quantity": "Bitte geben Sie die erhaltene Menge ein.",
     "err_enter_income_or_fmv": "Bitte geben Sie den Ertragsbetrag oder den Marktwert pro Einheit ein.",
     "err_enter_sent_amount": "Bitte geben Sie einen gesendeten Betrag ein.",
-    "err_demerger_cost_share": "Geben Sie einen Prozentsatz zwischen 0 und 100 ein."
+    "err_demerger_cost_share": "Geben Sie einen Prozentsatz zwischen 0 und 100 ein.",
+    "pf_share_label": "Wessen Geld",
+    "pf_share_employee": "Ihr Anteil",
+    "pf_share_vpf": "VPF (freiwillig)",
+    "pf_share_employer": "Arbeitgeberanteil",
+    "pf_share_opening": "Anfangssaldo (übertragen)",
+    "pf_share_unknown": "Nicht sicher",
+    "pf_share_deposit": "Einzahlung"
   },
   "datagrid": {
     "pagination": {

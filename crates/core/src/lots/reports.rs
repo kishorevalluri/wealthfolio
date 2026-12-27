@@ -418,7 +418,7 @@ fn write_summary(ws: &mut Worksheet, r: &IndianReport, f: &Formats) -> Result<()
     let s112a = super::tax_export::section_label(super::IndianTaxSection::Sec112a, r.fy_start_year);
     let s112a_gain = format!("  {s112a} long-term gain");
     let s112a_used = format!("  {s112a} exemption used");
-    let rows: [(&str, Option<Decimal>); 19] = [
+    let mut rows: Vec<(String, Option<Decimal>)> = [
         ("Holdings", None),
         ("Cost of holdings", Some(r.total_cost)),
         ("Value of holdings", Some(r.total_value)),
@@ -450,9 +450,45 @@ fn write_summary(ws: &mut Worksheet, r: &IndianReport, f: &Formats) -> Result<()
         ("TDS on dividends", Some(os.dividends_tds)),
         ("Interest (before TDS)", Some(os.interest_gross)),
         ("TDS on interest", Some(os.interest_tds)),
-    ];
+    ]
+    .into_iter()
+    .map(|(label, value)| (label.to_string(), value))
+    .collect();
+    let pf = &t.provident_fund;
+    if pf.has_epf || pf.has_ppf {
+        let s80c = if r.fy_start_year >= super::INCOME_TAX_ACT_2025_FIRST_YEAR {
+            "Section 123 (formerly 80C)"
+        } else {
+            "Section 80C"
+        };
+        rows.extend([
+            (
+                "EPF interest on contributions above the limit".to_string(),
+                Some(pf.epf_taxable_interest),
+            ),
+            ("EPF and PPF".to_string(), None),
+            ("PPF deposits".to_string(), Some(pf.ppf_deposits)),
+            (
+                "Your EPF and VPF contributions".to_string(),
+                Some(pf.epf_employee_contributions),
+            ),
+            (
+                format!("{s80c} (old regime, capped at 1.5 lakh)"),
+                Some(pf.sec80c_capped),
+            ),
+            (
+                "PPF interest, tax-free".to_string(),
+                Some(pf.ppf_interest_exempt),
+            ),
+            (
+                "EPF interest, tax-free".to_string(),
+                Some(pf.epf_interest_exempt),
+            ),
+        ]);
+    }
     let mut row = 3;
     for (label, value) in rows {
+        let label = label.as_str();
         match value {
             None => {
                 row += 1;
