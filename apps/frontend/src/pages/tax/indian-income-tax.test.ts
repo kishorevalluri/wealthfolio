@@ -85,6 +85,8 @@ describe("sectionNumber", () => {
     expect(sectionNumber("111A", 2026)).toBe("196");
     expect(sectionNumber("112A", 2026)).toBe("198");
     expect(sectionNumber("87A", 2026)).toBe("156");
+    expect(sectionNumber("80C", 2025)).toBe("80C");
+    expect(sectionNumber("80C", 2026)).toBe("123");
     expect(sectionNumber("50AA", 2026)).toBe("50AA");
   });
 });

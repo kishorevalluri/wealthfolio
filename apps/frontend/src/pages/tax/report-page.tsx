@@ -110,6 +110,20 @@ export function ReportView({ report }: { report: IndianReport }) {
     ["Interest (before TDS)", inr(os?.interestGross)],
     ["TDS on dividends and interest", inr(num(os?.dividendsTds) + num(os?.interestTds))],
   ];
+  const pf = t.providentFund;
+  if (pf && (pf.hasEpf || pf.hasPpf)) {
+    summaryRows.push(
+      [
+        `PPF and EPF for Section ${sectionNumber("80C", fy)} (old regime, capped)`,
+        inr(pf.sec80cCapped),
+      ],
+      ["EPF interest taxed as other income", inr(pf.epfTaxableInterest)],
+      [
+        "PPF and EPF interest, tax-free",
+        inr(num(pf.ppfInterestExempt) + num(pf.epfInterestExempt)),
+      ],
+    );
+  }
 
   const th = "border-b px-2 py-1 text-start font-medium";
   const thEnd = "border-b px-2 py-1 text-end font-medium";

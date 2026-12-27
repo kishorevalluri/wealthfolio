@@ -3306,9 +3306,34 @@ export interface IndianSpeculativeTrade {
   profit: string;
 }
 
+/** EPF and PPF for one year: Section 80C, taxable EPF interest, exempt interest. */
+export interface IndianProvidentFundSummary {
+  hasEpf: boolean;
+  hasPpf: boolean;
+  ppfDeposits: string;
+  /** Employee EPF + VPF contributions. */
+  epfEmployeeContributions: string;
+  epfEmployerContributions: string;
+  /** EPF deposits that don't say whose they are (not counted). */
+  epfUnsplitDeposits: string;
+  /** PPF deposits + employee EPF/VPF, before the ₹1.5 lakh cap. */
+  sec80cEligible: string;
+  sec80cCapped: string;
+  /** Employee contributions above the year's limit. */
+  epfTaxableContributions: string;
+  epfContributionLimit: string;
+  /** Interest on the taxable contributions: Schedule OS. */
+  epfTaxableInterest: string;
+  ppfInterestExempt: string;
+  epfInterestExempt: string;
+  warnings: string[];
+}
+
 export interface IndianTaxYearSummary {
   /** Dividends and interest of the year, for Schedule OS. */
   otherSources?: IndianOtherSourcesSummary;
+  /** EPF and PPF accounts in scope. */
+  providentFund?: IndianProvidentFundSummary;
   /** Net intraday profit: speculative business income (Section 43(5)). */
   speculativeIncome?: string;
   /** Same-day trades, left out of `calculations`. */
