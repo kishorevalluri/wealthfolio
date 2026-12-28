@@ -428,6 +428,54 @@ fn join_line(mut cells: Vec<Piece>) -> String {
     line
 }
 
+/// Every string the pages show, one a line, in the order the content streams
+/// draw them. A string that shows nothing (the CRA draws a blank table cell
+/// as `()`) gives a line of its own, [`BLANK_CELL`](crate::activities::parsers::nps_statement::BLANK_CELL),
+/// so a table's columns stay in step.
+fn extract_shown_strings(doc: &Document) -> String {
+    use crate::activities::parsers::nps_statement::BLANK_CELL;
+    let mut out = String::new();
+    for &page_id in doc.get_pages().values() {
+        let fonts = doc.get_page_fonts(page_id).unwrap_or_default();
+        let encodings: std::collections::BTreeMap<Vec<u8>, lopdf::Encoding> = fonts
+            .iter()
+            .filter_map(|(name, font)| font.get_font_encoding(doc).ok().map(|e| (name.clone(), e)))
+            .collect();
+        let Ok(content) = lopdf::content::Content::decode(&doc.get_page_content(page_id)) else {
+            continue;
+        };
+        let mut font: Option<Vec<u8>> = None;
+        for op in &content.operations {
+            let ops = &op.operands;
+            match op.operator.as_str() {
+                "Tf" => {
+                    font = ops
+                        .first()
+                        .and_then(|o| o.as_name().ok())
+                        .map(<[u8]>::to_vec);
+                }
+                "Tj" | "TJ" | "'" | "\"" => {
+                    let Some(encoding) = font.as_ref().and_then(|f| encodings.get(f)) else {
+                        continue;
+                    };
+                    let shown = match op.operator.as_str() {
+                        "\"" => ops.get(2).map(std::slice::from_ref).unwrap_or(&[]),
+                        "'" => ops.first().map(std::slice::from_ref).unwrap_or(&[]),
+                        _ => ops.as_slice(),
+                    };
+                    let mut text = String::new();
+                    shown_text(encoding, shown, &mut text);
+                    let text = text.trim();
+                    out.push_str(if text.is_empty() { BLANK_CELL } else { text });
+                    out.push('\n');
+                }
+                _ => {}
+            }
+        }
+    }
+    out
+}
+
 /// Text of each page in reading order: every piece of text where the page
 /// draws it, grouped into lines from the top of the page down and left to
 /// right within a line. Some statements (KFintech's CAS) draw a page's
@@ -884,6 +932,13 @@ pub fn parse_pdf(content: &[u8], password: Option<&str>) -> Result<ParsedPdfResu
                 positioned
             }
         }
+        // The CRA's older monthly layout (schemes side by side) needs its
+        // blank cells to tell which scheme a number belongs to.
+        StatementType::NpsStatement
+            if crate::activities::parsers::nps_statement::is_side_by_side_layout(&full_text) =>
+        {
+            extract_shown_strings(&doc)
+        }
         _ => full_text,
     };
 
@@ -1076,6 +1131,86 @@ Depository Participant of CDSL.: IN-DP-289-2016";
             StatementType::ContractNote.default_template_id(),
             Some(CONTRACT_NOTE_TEMPLATE_ID)
         );
+    }
+
+    /// A made-up NPS monthly statement in the CRA's older side-by-side
+    /// layout, drawn the way the CRA draws it: standard fonts (no widths),
+    /// one text block per cell, `()` for a blank cell, locked with RC4 and a
+    /// password.
+    #[test]
+    fn reads_a_locked_side_by_side_nps_statement() {
+        use crate::activities::parsers::nps_statement::tests::SIDE_BY_SIDE_PDF_TEXT;
+        use crate::activities::parsers::nps_statement::BLANK_CELL;
+        use lopdf::{dictionary, EncryptionState, EncryptionVersion, Object, Permissions, Stream};
+
+        let mut content = String::new();
+        for (i, line) in SIDE_BY_SIDE_PDF_TEXT.lines().enumerate() {
+            let text = if line == BLANK_CELL { "" } else { line };
+            let text = text.replace('(', "\\(").replace(')', "\\)");
+            let y = 800 - (i % 130) * 6;
+            content.push_str(&format!("BT /F1 6 Tf 40 {y} Td ({text}) Tj ET\n"));
+        }
+        let mut doc = Document::with_version("1.4");
+        let pages_id = doc.new_object_id();
+        let font_id = doc.add_object(dictionary! {
+            "Type" => "Font",
+            "Subtype" => "Type1",
+            "BaseFont" => "Helvetica",
+            "Encoding" => "WinAnsiEncoding",
+        });
+        let content_id = doc.add_object(Stream::new(dictionary! {}, content.into_bytes()));
+        let page_id = doc.add_object(dictionary! {
+            "Type" => "Page",
+            "Parent" => Object::Reference(pages_id),
+            "MediaBox" => vec![0.into(), 0.into(), 595.into(), 842.into()],
+            "Contents" => Object::Reference(content_id),
+            "Resources" => dictionary! {
+                "Font" => dictionary! { "F1" => Object::Reference(font_id) },
+            },
+        });
+        doc.objects.insert(
+            pages_id,
+            Object::Dictionary(dictionary! {
+                "Type" => "Pages",
+                "Kids" => vec![Object::Reference(page_id)],
+                "Count" => 1,
+            }),
+        );
+        let catalog_id = doc.add_object(dictionary! {
+            "Type" => "Catalog",
+            "Pages" => Object::Reference(pages_id),
+        });
+        doc.trailer.set("Root", Object::Reference(catalog_id));
+        let id = vec![0x24u8; 16];
+        doc.trailer.set(
+            "ID",
+            Object::Array(vec![
+                Object::String(id.clone(), lopdf::StringFormat::Literal),
+                Object::String(id, lopdf::StringFormat::Literal),
+            ]),
+        );
+        let state = EncryptionState::try_from(EncryptionVersion::V2 {
+            document: &doc,
+            owner_password: "owner-sample",
+            user_password: "SAMP0101",
+            key_length: 40,
+            permissions: Permissions::all(),
+        })
+        .unwrap();
+        doc.encrypt(&state).unwrap();
+        let mut bytes = Vec::new();
+        doc.save_to(&mut bytes).unwrap();
+
+        let result = parse_pdf(&bytes, Some("samp0101")).unwrap();
+        assert_eq!(result.statement_type, StatementType::NpsStatement);
+        let rows = &result.parsed.rows;
+        let holdings: Vec<_> = rows
+            .iter()
+            .filter(|r| r[1] == "HOLDING BALANCE")
+            .map(|r| (r[4].as_str(), r[5].as_str()))
+            .collect();
+        assert_eq!(holdings, vec![("30", "26"), ("100", "23"), ("20", "12.5")]);
+        assert_eq!(rows.iter().filter(|r| r[1] == "SELL").count(), 6);
     }
 
     // A made-up CAMS statement drawn the way macOS Preview re-saves one: the

@@ -29,6 +29,11 @@ use super::cdsl_cas::{
 /// opening units at the first NAV of the statement.
 pub const NPS_OPENING_PARTICULARS: &str = "Opening balance (estimated cost)";
 
+/// A line of PDF text that stands for a blank table cell. Only the older
+/// monthly layout (schemes side by side, see [`is_side_by_side_layout`]) is
+/// read with these; elsewhere they are dropped.
+pub const BLANK_CELL: &str = "[blank cell]";
+
 /// Whether the text is an NPS transaction statement.
 pub fn is_nps_statement(text: &str) -> bool {
     let head: String = text.chars().take(4000).collect::<String>().to_uppercase();
@@ -304,6 +309,184 @@ fn transaction_tables(cells: &[String]) -> Vec<(String, Vec<TableRow>)> {
     tables
 }
 
+/// Whether the monthly PDF uses the CRA's older layout (statements up to
+/// about August 2026): one transaction table with the schemes side by side,
+/// each with its own amount, NAV and units columns, and a scheme-wise summary
+/// with one column per scheme. The table starts with its `Date` and
+/// `Particulars` headings, where the newer layout starts with a scheme name.
+pub fn is_side_by_side_layout(text: &str) -> bool {
+    side_by_side(&cells(text, false))
+}
+
+fn side_by_side(cells: &[String]) -> bool {
+    let Some(start) = cells
+        .iter()
+        .position(|c| c.trim().eq_ignore_ascii_case("TRANSACTION DETAILS"))
+    else {
+        return false;
+    };
+    let mut next = cells[start + 1..].iter().filter(|c| *c != BLANK_CELL);
+    matches!(
+        (next.next(), next.next()),
+        (Some(a), Some(b)) if a.eq_ignore_ascii_case("DATE") && b.eq_ignore_ascii_case("PARTICULARS")
+    )
+}
+
+/// Headings over each scheme's columns in the side-by-side layout.
+fn is_column_heading(upper: &str) -> bool {
+    upper.starts_with("AMOUNT") || upper.starts_with("NAV") || upper == "UNITS" || upper == "(RS)"
+}
+
+/// Each scheme's transaction rows from the side-by-side layout, in the order
+/// the schemes first appear. A scheme switch starts a second table, with the
+/// headings again and the new schemes; a scheme in both keeps one list.
+///
+/// A row is the date, the description, then each scheme's cells, blank ones
+/// as [`BLANK_CELL`]. A statement with an intermediary-charges column has one
+/// more cell before the schemes'.
+fn side_by_side_tables(cells: &[String]) -> Vec<(String, Vec<TableRow>)> {
+    let Some(start) = cells
+        .iter()
+        .position(|c| c.trim().eq_ignore_ascii_case("TRANSACTION DETAILS"))
+    else {
+        return Vec::new();
+    };
+    let mut tables: Vec<(String, Vec<TableRow>)> = Vec::new();
+    let mut schemes: Vec<String> = Vec::new();
+    let mut extra_columns = 0;
+    let mut i = start + 1;
+    while i < cells.len() {
+        let cell = cells[i].as_str();
+        let upper = cell.trim().to_uppercase();
+        if upper.starts_with("NOTE:") || upper.starts_with("NOTES") {
+            break;
+        }
+        if upper == "DATE" {
+            // Headings: the schemes' names, each followed by its columns'
+            // headings, up to the first row's date.
+            schemes.clear();
+            extra_columns = 0;
+            let mut name: Vec<&str> = Vec::new();
+            i += 1;
+            while i < cells.len() && !is_date(&cells[i]) {
+                let heading = cells[i].trim();
+                let upper = heading.to_uppercase();
+                if heading == BLANK_CELL || upper == "PARTICULARS" {
+                } else if upper.contains("INTERMEDIARY CHARGES") {
+                    extra_columns = 1;
+                    name.clear();
+                } else if is_column_heading(&upper) {
+                    if !name.is_empty() {
+                        schemes.push(nps_scheme_name(&name.join(" ")));
+                        name.clear();
+                    }
+                } else {
+                    name.push(heading);
+                }
+                i += 1;
+            }
+            continue;
+        }
+        let Some(date) = statement_date(cell) else {
+            i += 1;
+            continue;
+        };
+        // The description, then one cell per column.
+        let mut description: Vec<&str> = Vec::new();
+        let mut values: Vec<Option<Decimal>> = Vec::new();
+        let mut j = i + 1;
+        while j < cells.len() {
+            let next = cells[j].trim();
+            if is_date(next) || next.eq_ignore_ascii_case("DATE") {
+                break;
+            }
+            if next == BLANK_CELL {
+                values.push(None);
+            } else if let Some(n) = number(next) {
+                values.push(Some(n));
+            } else if values.is_empty() {
+                description.push(next);
+            } else {
+                break;
+            }
+            j += 1;
+        }
+        i = j;
+        // Each scheme's cells end with its units. A row with amounts has
+        // three (amount, NAV, units); a balance row two (the amount and NAV
+        // cell left blank, drawn once) or three. The charges column, when
+        // the table has one, comes first.
+        let count = schemes.len();
+        let fits = |n: usize| count > 0 && (n == 2 * count || n == 3 * count);
+        let columns: &[Option<Decimal>] =
+            if values.len() >= extra_columns && fits(values.len() - extra_columns) {
+                &values[extra_columns..]
+            } else if fits(values.len()) {
+                &values[..]
+            } else {
+                continue;
+            };
+        let width = columns.len() / count;
+        let description = description.join(" ");
+        for (scheme, cells) in schemes.iter().zip(columns.chunks(width)) {
+            let (amount, nav, units) = match *cells {
+                [amount, nav, units] => (amount, nav, units),
+                [other, units] => (other, None, units),
+                _ => continue,
+            };
+            let Some(units) = units else {
+                continue;
+            };
+            let numbers = [amount, nav, Some(units)].into_iter().flatten().collect();
+            let row = TableRow {
+                date: date.clone(),
+                description: description.clone(),
+                numbers,
+            };
+            match tables.iter_mut().find(|(name, _)| name == scheme) {
+                Some((_, rows)) => rows.push(row),
+                None => tables.push((scheme.clone(), vec![row])),
+            }
+        }
+    }
+    tables
+}
+
+/// Units and NAV of each scheme from the side-by-side scheme-wise summary:
+/// the schemes' values, then their units, then their NAVs, each in scheme
+/// order. The names are left out (they wrap onto lines shared with the next
+/// scheme's); a scheme is matched by its closing units instead.
+fn side_by_side_summary(cells: &[String]) -> Vec<(Decimal, Decimal)> {
+    let Some(start) = cells
+        .iter()
+        .position(|c| c.to_uppercase().contains("SCHEME WISE SUMMARY"))
+    else {
+        return Vec::new();
+    };
+    let mut numbers = Vec::new();
+    for cell in &cells[start + 1..] {
+        let upper = cell.to_uppercase();
+        if upper.starts_with("CHANGES MADE")
+            || upper.starts_with("CONTRIBUTION/REDEMPTION")
+            || upper.starts_with("TRANSACTION DETAILS")
+        {
+            break;
+        }
+        if let Some(n) = number(cell) {
+            numbers.push(n);
+        }
+    }
+    if numbers.is_empty() || numbers.len() % 3 != 0 {
+        return Vec::new();
+    }
+    let count = numbers.len() / 3;
+    numbers[count..2 * count]
+        .iter()
+        .copied()
+        .zip(numbers[2 * count..].iter().copied())
+        .collect()
+}
+
 /// A scheme's name reduced to its letters and digits, to match the
 /// scheme-wise summary with a transaction table.
 fn scheme_key(name: &str) -> String {
@@ -391,13 +574,29 @@ fn row(
 ///   the scheme-wise summary.
 pub fn parse_nps_statement(text: &str, csv: bool) -> (Vec<String>, Vec<Vec<String>>) {
     let headers = CDSL_HEADERS.iter().map(|h| h.to_string()).collect();
-    let cells = cells(text, csv);
-    let summary = scheme_summary(&cells);
+    let mut cells = cells(text, csv);
+    let wide = side_by_side(&cells);
+    if !wide {
+        cells.retain(|c| c != BLANK_CELL);
+    }
+    let (summary, units_summary, tables) = if wide {
+        (
+            Vec::new(),
+            side_by_side_summary(&cells),
+            side_by_side_tables(&cells),
+        )
+    } else {
+        (
+            scheme_summary(&cells),
+            Vec::new(),
+            transaction_tables(&cells),
+        )
+    };
     let mut transactions = Vec::new();
     let mut openings = Vec::new();
     let mut holdings = Vec::new();
 
-    for (scheme, rows) in transaction_tables(&cells) {
+    for (scheme, rows) in tables {
         let full_rows = || {
             rows.iter()
                 .filter(|r| r.numbers.len() == 3 && !r.numbers[1].is_zero())
@@ -411,6 +610,18 @@ pub fn parse_nps_statement(text: &str, csv: bool) -> (Vec<String>, Vec<Vec<Strin
             .iter()
             .find(|(name, _, _)| scheme_key(name) == key)
             .map(|(_, _, nav)| *nav)
+            .or_else(|| {
+                // The side-by-side summary has no names: the scheme whose
+                // units are this table's closing units.
+                let closing = rows
+                    .iter()
+                    .rfind(|r| r.description.to_lowercase().contains("closing balance"))
+                    .and_then(|r| r.numbers.last())?;
+                units_summary
+                    .iter()
+                    .find(|(units, _)| units == closing)
+                    .map(|(_, nav)| *nav)
+            })
             .filter(|nav| !nav.is_zero());
         let mut nav_so_far = first_nav.or(summary_nav);
         for r in &rows {
@@ -477,7 +688,7 @@ pub fn parse_nps_statement(text: &str, csv: bool) -> (Vec<String>, Vec<Vec<Strin
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     // Made-up statements in the CRA layouts; no real subscriber's data.
@@ -580,6 +791,172 @@ Billing for Q2 2025-2026\n\
 31-Oct-25\n\
 Closing Balance\n\
 1,234.4600\n\
+Note:\n\
+1\n\
+The 'Investment Details' section gives an overall status\n";
+
+    /// Text of a made-up monthly PDF in the older side-by-side layout, as
+    /// the PDF reader gives it with blank cells kept: a charges column, a
+    /// scheme switch (Kotak E and G into ICICI E and LIC G) that starts a
+    /// second table, and balance rows whose blank amount and NAV cell is
+    /// drawn once or twice.
+    pub(crate) const SIDE_BY_SIDE_PDF_TEXT: &str = "NPS TRANSACTION STATEMENT\n\
+May 01, 2026 To May 31, 2026\n\
+NPS Transaction Statement for Tier I Account\n\
+PRAN\n\
+999900003333\n\
+Investment Details - Scheme Wise Summary\n\
+Particulars\n\
+References\n\
+Scheme wise Value of your\n\
+Holdings (Investments) (in Rs)\n\
+E=U*N\n\
+NAV as on 29-May-26\n\
+N\n\
+Total Units\n\
+U\n\
+ICICI PRUDENTIAL PENSION FUND\n\
+SCHEME E - TIER I POP\n\
+NPS TRUST- A/C HDFC PENSION FUND\n\
+MANAGEMENT LIMITED SCHEME C - TIER\n\
+I POP\n\
+LIC PENSION FUND SCHEME G - TIER I\n\
+POP\n\
+2300.00\n\
+780.00\n\
+250.00\n\
+100.0000\n\
+30.0000\n\
+20.0000\n\
+23.0000\n\
+26.0000\n\
+12.5000\n\
+Changes made during the selected period\n\
+Date\n\
+Tier Type\n\
+Transaction Type\n\
+19-May-26\n\
+Tier-1\n\
+Change in scheme preference\n\
+Transaction Details\n\
+Date\n\
+Particulars\n\
+Withdrawal/ deduction\n\
+in units towards\n\
+intermediary charges\n\
+(Rs)\n\
+KOTAK PENSION FUND SCHEME\n\
+E - TIER I POP\n\
+Amount (Rs)\n\
+NAV (Rs)\n\
+Units\n\
+NPS TRUST- A/C HDFC\n\
+PENSION FUND MANAGEMENT\n\
+LIMITED SCHEME C - TIER I\n\
+POP\n\
+Amount (Rs)\n\
+NAV (Rs)\n\
+Units\n\
+KOTAK PENSION FUND SCHEME\n\
+G - TIER I POP\n\
+Amount (Rs)\n\
+NAV (Rs)\n\
+Units\n\
+01-May-26\n\
+Opening Balance\n\
+[blank cell]\n\
+[blank cell]\n\
+[blank cell]\n\
+100.0000\n\
+[blank cell]\n\
+[blank cell]\n\
+50.0000\n\
+[blank cell]\n\
+[blank cell]\n\
+20.0000\n\
+04-May-26\n\
+By Contribution for April,2026\n\
+[blank cell]\n\
+200.00\n\
+20.0000\n\
+10.0000\n\
+100.00\n\
+25.0000\n\
+4.0000\n\
+50.00\n\
+10.0000\n\
+5.0000\n\
+10-May-26\n\
+Billing for Q1, 2026-2027\n\
+(3.00)\n\
+(1.00)\n\
+20.0000\n\
+(0.0500)\n\
+(1.00)\n\
+25.0000\n\
+(0.0400)\n\
+(1.00)\n\
+10.0000\n\
+(0.1000)\n\
+19-May-26\n\
+To Withdrawal On Account of Subscriber Initiated Scheme\n\
+Preference Change\n\
+[blank cell]\n\
+(2199.00)\n\
+20.0000\n\
+(109.9500)\n\
+(599.00)\n\
+25.0000\n\
+(23.9600)\n\
+(249.00)\n\
+10.0000\n\
+(24.9000)\n\
+Date\n\
+Particulars\n\
+Withdrawal/ deduction\n\
+in units towards\n\
+intermediary charges\n\
+(Rs)\n\
+ICICI PRUDENTIAL PENSION\n\
+FUND SCHEME E - TIER I\n\
+POP\n\
+Amount (Rs)\n\
+NAV (Rs)\n\
+Units\n\
+NPS TRUST- A/C HDFC\n\
+PENSION FUND MANAGEMENT\n\
+LIMITED SCHEME C - TIER I\n\
+POP\n\
+Amount (Rs)\n\
+NAV (Rs)\n\
+Units\n\
+LIC PENSION FUND SCHEME G\n\
+- TIER I POP\n\
+Amount (Rs)\n\
+NAV (Rs)\n\
+Units\n\
+21-May-26\n\
+By Contribution On Account of Subscriber Initiated\n\
+Scheme Preference Change\n\
+[blank cell]\n\
+2200.00\n\
+22.0000\n\
+100.0000\n\
+0.00\n\
+[blank cell]\n\
+0.0000\n\
+249.00\n\
+12.4500\n\
+20.0000\n\
+31-May-26\n\
+Closing Balance\n\
+[blank cell]\n\
+[blank cell]\n\
+100.0000\n\
+[blank cell]\n\
+30.0000\n\
+[blank cell]\n\
+20.0000\n\
 Note:\n\
 1\n\
 The 'Investment Details' section gives an overall status\n";
@@ -861,6 +1238,125 @@ Date,Description,Amount (in Rs),NAV,Units\n\
                 "1".to_string(),
                 "say \"hi\"".to_string()
             ]
+        );
+    }
+
+    #[test]
+    fn tells_the_side_by_side_layout() {
+        assert!(is_side_by_side_layout(SIDE_BY_SIDE_PDF_TEXT));
+        assert!(!is_side_by_side_layout(MONTHLY_PDF_TEXT));
+        assert!(!is_side_by_side_layout(YEARLY_CSV));
+    }
+
+    #[test]
+    fn reads_the_side_by_side_layout() {
+        let (_, rows) = parse_nps_statement(SIDE_BY_SIDE_PDF_TEXT, false);
+        let kotak_e = "KOTAK PENSION FUND SCHEME E - TIER I";
+        let hdfc_c = "HDFC PENSION FUND SCHEME C - TIER I";
+        let icici_e = "ICICI PENSION FUND SCHEME E - TIER I";
+
+        let openings: Vec<_> = rows
+            .iter()
+            .filter(|r| r[10] == NPS_OPENING_PARTICULARS)
+            .collect();
+        assert_eq!(openings.len(), 3);
+        assert_eq!(openings[0][2], kotak_e);
+        assert_eq!(openings[0][4], "100");
+        assert_eq!(openings[0][5], "20");
+        assert_eq!(openings[1][2], hdfc_c);
+        assert_eq!(openings[1][4], "50");
+
+        let of = |scheme: &str, label: &str| -> Vec<Vec<String>> {
+            rows.iter()
+                .filter(|r| r[2] == scheme && r[1] == label && r[10] != NPS_OPENING_PARTICULARS)
+                .cloned()
+                .collect()
+        };
+        // Contribution, then the charges and the switch out, per scheme.
+        let buys = of(kotak_e, LABEL_BUY);
+        assert_eq!(buys.len(), 1);
+        assert_eq!(buys[0][0], "04-May-2026");
+        assert_eq!(
+            (
+                buys[0][4].as_str(),
+                buys[0][5].as_str(),
+                buys[0][6].as_str()
+            ),
+            ("10", "20", "200")
+        );
+        assert_eq!(buys[0][10], "By Contribution for April,2026");
+        let sells = of(kotak_e, LABEL_SELL);
+        assert_eq!(sells.len(), 2);
+        assert_eq!((sells[0][4].as_str(), sells[0][6].as_str()), ("0.05", "1"));
+        assert_eq!(sells[0][10], "Billing for Q1, 2026-2027");
+        assert_eq!(sells[1][4], "109.95");
+        assert_eq!(
+            sells[1][10],
+            "To Withdrawal On Account of Subscriber Initiated Scheme Preference Change"
+        );
+
+        // The switch in; a scheme in both tables keeps one list, and its
+        // zero row in the second table adds nothing.
+        let icici = of(icici_e, LABEL_BUY);
+        assert_eq!(icici.len(), 1);
+        assert_eq!((icici[0][4].as_str(), icici[0][5].as_str()), ("100", "22"));
+        assert_eq!(of(hdfc_c, LABEL_BUY).len(), 1);
+        assert_eq!(of(hdfc_c, LABEL_SELL).len(), 2);
+
+        // Closing balances only for the schemes held at the end, at the
+        // summary's NAV (matched by units).
+        let holdings = col(&rows, HOLDING_BALANCE);
+        let held: Vec<_> = holdings
+            .iter()
+            .map(|r| (r[2].as_str(), r[4].as_str(), r[5].as_str()))
+            .collect();
+        assert_eq!(
+            held,
+            vec![
+                (hdfc_c, "30", "26"),
+                (icici_e, "100", "23"),
+                ("LIC PENSION FUND SCHEME G - TIER I", "20", "12.5"),
+            ]
+        );
+        assert_eq!(holdings[0][0], "31-May-2026");
+    }
+
+    #[test]
+    fn side_by_side_units_add_up() {
+        let (_, rows) = parse_nps_statement(SIDE_BY_SIDE_PDF_TEXT, false);
+        let units = |scheme: &str, label: &str| -> Decimal {
+            rows.iter()
+                .filter(|r| r[2] == scheme && r[1] == label)
+                .map(|r| r[4].parse::<Decimal>().unwrap())
+                .sum()
+        };
+        let schemes: std::collections::BTreeSet<_> = rows.iter().map(|r| r[2].clone()).collect();
+        for scheme in schemes {
+            let closing = units(&scheme, HOLDING_BALANCE);
+            assert_eq!(
+                units(&scheme, LABEL_BUY) - units(&scheme, LABEL_SELL),
+                closing,
+                "{scheme}"
+            );
+        }
+    }
+
+    #[test]
+    fn blank_cells_do_not_disturb_the_newer_layout() {
+        let with_blanks: String = MONTHLY_PDF_TEXT
+            .lines()
+            .flat_map(|l| {
+                if is_date(l) {
+                    vec![l, BLANK_CELL]
+                } else {
+                    vec![l]
+                }
+            })
+            .map(|l| format!("{l}\n"))
+            .collect();
+        assert_eq!(
+            parse_nps_statement(&with_blanks, false),
+            parse_nps_statement(MONTHLY_PDF_TEXT, false)
         );
     }
 }
