@@ -45,6 +45,17 @@ fn tolerance() -> Decimal {
     Decimal::new(5, 4)
 }
 
+/// Whether a statement lists shares (`INE` ISINs), which makes it a demat
+/// account's. Demat accounts hold whole units in the main: fractions left by
+/// bonus issues or daily dividend units are settled in cash, so a gap of less
+/// than one unit there is not worth a flag. A statement of fund folios only
+/// is compared to the third decimal.
+pub fn holds_shares<'a>(isins: impl IntoIterator<Item = &'a str>) -> bool {
+    isins
+        .into_iter()
+        .any(|isin| isin.trim().to_uppercase().starts_with("INE"))
+}
+
 /// One security's closing balance on a depository statement.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -187,9 +198,20 @@ pub struct StatementGap {
     pub statement_date: NaiveDate,
     pub statement_quantity: Decimal,
     pub app_quantity: Decimal,
+    /// The statement is a demat account's ([`holds_shares`]).
+    pub demat: bool,
 }
 
 impl StatementGap {
+    /// Whether `units` of difference are too few to flag.
+    fn negligible(&self, units: Decimal) -> bool {
+        if self.demat {
+            units < Decimal::ONE
+        } else {
+            units <= tolerance()
+        }
+    }
+
     /// Units the app holds beyond the statement (negative: fewer).
     fn surplus(&self) -> Decimal {
         self.app_quantity - self.statement_quantity
@@ -315,7 +337,7 @@ pub fn suggest_from_statement_gaps(
 ) -> Vec<PossibleTransfer> {
     let mut groups: BTreeMap<(String, NaiveDate), Vec<&StatementGap>> = BTreeMap::new();
     for gap in gaps {
-        if gap.surplus().abs() > tolerance() {
+        if !gap.negligible(gap.surplus().abs()) {
             groups
                 .entry((gap.share_key.clone(), gap.statement_date))
                 .or_default()
@@ -338,7 +360,7 @@ pub fn suggest_from_statement_gaps(
                     .sum();
                 (*g, (g.surplus() - already).max(Decimal::ZERO))
             })
-            .filter(|(_, left)| *left > tolerance())
+            .filter(|(g, left)| !g.negligible(*left))
             .collect();
         let mut deficits: Vec<(&StatementGap, Decimal)> = group
             .iter()
@@ -384,12 +406,12 @@ pub fn suggest_from_statement_gaps(
         }
 
         for (gap, left) in surpluses {
-            if left > tolerance() {
+            if !gap.negligible(left) {
                 suggestions.push(one_sided(gap, left, date, true));
             }
         }
         for (gap, left) in deficits {
-            if left > tolerance() {
+            if !gap.negligible(left) {
                 suggestions.push(one_sided(gap, left, date, false));
             }
         }
@@ -821,6 +843,7 @@ mod tests {
             statement_date: day(2026, 11, 30),
             statement_quantity: statement,
             app_quantity: app,
+            demat: true,
         }
     }
 
@@ -963,6 +986,39 @@ mod tests {
     fn matching_balances_raise_nothing() {
         let gaps = vec![gap("broker-a", dec!(29), dec!(29.0001))];
         assert!(suggest_from_statement_gaps(&gaps, &[]).is_empty());
+    }
+
+    #[test]
+    fn a_fraction_of_a_share_in_a_demat_account_is_not_flagged() {
+        // A bonus fraction the app still holds, and dividend units only the
+        // statement shows.
+        let gaps = vec![
+            gap("broker-a", dec!(20), dec!(20.5)),
+            gap("broker-b", dec!(0.25), dec!(0)),
+        ];
+        assert!(suggest_from_statement_gaps(&gaps, &[]).is_empty());
+        let whole = vec![gap("broker-a", dec!(20), dec!(21))];
+        assert_eq!(suggest_from_statement_gaps(&whole, &[]).len(), 1);
+    }
+
+    #[test]
+    fn a_fraction_left_after_pairing_demat_gaps_is_not_flagged() {
+        let gaps = vec![
+            gap("broker-a", dec!(0), dec!(10.5)),
+            gap("broker-b", dec!(10), dec!(0)),
+        ];
+        let found = suggest_from_statement_gaps(&gaps, &[]);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].quantity, dec!(10));
+    }
+
+    #[test]
+    fn fund_folios_are_compared_to_the_third_decimal() {
+        let mut units = gap("funds", dec!(12.345), dec!(12.5));
+        units.demat = false;
+        assert_eq!(suggest_from_statement_gaps(&[units], &[]).len(), 1);
+        assert!(holds_shares(["INF000A01AA1", "ine000a01020"]));
+        assert!(!holds_shares(["INF000A01AA1"]));
     }
 
     #[test]

@@ -1094,6 +1094,7 @@ fn gather_possible_transfer_issues(
                 })
                 .map(|(key, _)| key.clone()),
         );
+        let demat = own_transfers::holds_shares(statement.balances.iter().map(|b| b.isin.as_str()));
         for key in keys {
             let (asset_id, app_quantity) = match held.get(&key) {
                 Some((asset_id, qty)) => (asset_id.clone(), *qty),
@@ -1110,6 +1111,7 @@ fn gather_possible_transfer_issues(
                 statement_date: statement.statement_date,
                 statement_quantity: stated.get(&key).copied().unwrap_or_default(),
                 app_quantity,
+                demat,
             });
         }
     }

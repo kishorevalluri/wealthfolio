@@ -312,6 +312,12 @@ export function findBalanceMismatches({
     stated.set(key, seen ? { ...b, quantity: seen.quantity + b.quantity } : { ...b });
   }
 
+  // A statement that lists shares is a demat account's. Fractions left by
+  // bonus issues or daily dividend units are settled in cash there, so a gap
+  // under one unit is not a mismatch. Fund folios are compared exactly.
+  const demat = balances.some((b) => b.isin.toUpperCase().startsWith("INE"));
+  const differs = (gap: number) => (demat ? gap >= 1 - TOLERANCE : gap > TOLERANCE);
+
   return [...stated.values()]
     .map((b) => ({
       isin: b.isin,
@@ -319,7 +325,7 @@ export function findBalanceMismatches({
       statement: b.quantity,
       account: held.get(shareOf(balanceKey(b))) ?? 0,
     }))
-    .filter((m) => Math.abs(m.statement - m.account) > TOLERANCE);
+    .filter((m) => differs(Math.abs(m.statement - m.account)));
 }
 
 /**
