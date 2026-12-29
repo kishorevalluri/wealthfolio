@@ -4371,6 +4371,113 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
+    async fn stated_total_within_printed_rounding_is_not_flagged() {
+        // (quantity, price, stated total, fee, flagged). A statement prints
+        // rounded units and NAV beside the exact total; share counts are exact.
+        let cases = [
+            // 40.1234 × 62.5432 = 2509.4457...
+            (dec!(40.1234), dec!(62.5432), dec!(2509.45), dec!(0), false),
+            // 52.3188 × 57.4419 = 3005.2913...
+            (dec!(52.3188), dec!(57.4419), dec!(3005.30), dec!(0), false),
+            // Three-decimal units at a four-figure NAV: 2.345 × 4321.9876.
+            (dec!(2.345), dec!(4321.9876), dec!(10135.00), dec!(0), false),
+            // A real mismatch on fractional units.
+            (dec!(52.3188), dec!(57.4419), dec!(3005.80), dec!(0), true),
+            // A high price does not widen the allowance past one rupee.
+            (dec!(0.512), dec!(700000.55), dec!(358402.00), dec!(0), true),
+            // Whole shares at a paise price match exactly or are flagged.
+            (dec!(100), dec!(12.35), dec!(1235.00), dec!(0), false),
+            (dec!(100), dec!(12.35), dec!(1235.01), dec!(0), true),
+        ];
+        for (quantity, price, stated, fee, flagged) in cases {
+            let activity_service =
+                final_total_service("INR", vec![create_test_asset("FUND", "INR")], None);
+            let mut buy = statement_buy("buy-rounded", Some(stated), fee);
+            buy.currency = "INR".to_string();
+            buy.quantity = Some(quantity);
+            buy.unit_price = Some(price);
+
+            let created = activity_service
+                .create_activity(buy)
+                .await
+                .expect("statement total should be created");
+
+            assert_eq!(created.amount, Some(stated), "{quantity} × {price}");
+            assert_eq!(created.needs_review, flagged, "{quantity} × {price}");
+        }
+    }
+
+    #[tokio::test]
+    async fn rounded_total_with_charges_is_kept_only_when_it_includes_them() {
+        // 52.3188 × 57.4419 = 3005.2913. The allowance never rewrites a total,
+        // and one that looks like the pre-charge value stays flagged.
+        for (stated, flagged) in [(dec!(3006.80), false), (dec!(3005.30), true)] {
+            let activity_service =
+                final_total_service("INR", vec![create_test_asset("FUND", "INR")], None);
+            let mut buy = statement_buy("buy-charged", Some(stated), dec!(1.50));
+            buy.currency = "INR".to_string();
+            buy.quantity = Some(dec!(52.3188));
+            buy.unit_price = Some(dec!(57.4419));
+
+            let created = activity_service
+                .create_activity(buy)
+                .await
+                .expect("statement total should be created");
+
+            assert_eq!(created.amount, Some(stated));
+            assert_eq!(created.needs_review, flagged, "{stated}");
+        }
+    }
+
+    #[tokio::test]
+    async fn repricing_a_total_short_by_a_small_fee_flags_it() {
+        // 5000.123 × 10.1234 = 50618.2452: the confirmed 50618.25 leaves the
+        // 0.20 fee out, so it is a custom total even within printed rounding.
+        let mut existing = create_stored_activity("buy-edit", "acc-final", Some("FUND"));
+        existing.quantity = Some(dec!(5000.123));
+        existing.unit_price = Some(dec!(10.1234));
+        existing.currency = "INR".to_string();
+        existing.fee = Some(dec!(0.20));
+        existing.amount = Some(dec!(50618.25));
+        existing.needs_review = false;
+        let activity_service = final_total_service(
+            "INR",
+            vec![create_test_asset("FUND", "INR")],
+            Some(existing),
+        );
+
+        let updated = activity_service
+            .update_activity(ActivityUpdate {
+                unlink_transfer_pair_id: None,
+                split_review: None,
+                id: "buy-edit".to_string(),
+                account_id: "acc-final".to_string(),
+                asset: Some(AssetResolutionInput {
+                    id: Some("FUND".to_string()),
+                    ..Default::default()
+                }),
+                activity_type: "BUY".to_string(),
+                subtype: None,
+                activity_date: "2024-01-15".to_string(),
+                quantity: Some(Some(dec!(5000.123))),
+                unit_price: Some(Some(dec!(10.5))),
+                currency: "INR".to_string(),
+                fee: Some(Some(dec!(0.20))),
+                tax: None,
+                amount: None,
+                status: None,
+                needs_review: None,
+                notes: None,
+                fx_rate: None,
+                metadata: None,
+            })
+            .await
+            .expect("price edit should succeed");
+
+        assert!(updated.needs_review);
+    }
+
+    #[tokio::test]
     async fn calculated_crypto_total_stays_exact() {
         // Exchanges settle crypto trades past the cent (Binance USDT to 8
         // places, Kraken USD to 4), so the derived total is not rounded.

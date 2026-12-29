@@ -344,6 +344,62 @@ impl ActivityService {
         Decimal::new(5, Self::currency_cash_scale(currency) + 1)
     }
 
+    /// How far a trade's calculated value may drift because a statement
+    /// rounded the units and the price it printed: half a unit of the last
+    /// decimal of each, carried through the product. Fund statements quote
+    /// units to at least 3 decimals and NAV to 4, and trailing zeros may have
+    /// been dropped, so neither is read as coarser than that. A whole number
+    /// of units is a share count, which is exact: no allowance. Crypto gets
+    /// none either (callers skip it): exchanges state totals past the cent.
+    fn printed_rounding_allowance(inputs: ActivityCashInputs<'_>) -> Decimal {
+        let (Some(quantity), Some(price)) = (inputs.quantity, inputs.unit_price) else {
+            return Decimal::ZERO;
+        };
+        let (quantity, price) = (quantity.abs().normalize(), price.abs().normalize());
+        if quantity.scale() == 0 {
+            return Decimal::ZERO;
+        }
+        let half_unit = |decimals: u32| Decimal::new(5, decimals.min(27) + 1);
+        let multiplier = if inputs.unit_multiplier > Decimal::ZERO {
+            inputs.unit_multiplier
+        } else {
+            Decimal::ONE
+        };
+        price
+            .checked_mul(half_unit(quantity.scale().max(3)))
+            .zip(quantity.checked_mul(half_unit(price.scale().max(4))))
+            .and_then(|(from_units, from_price)| from_units.checked_add(from_price))
+            .and_then(|drift| drift.checked_mul(multiplier))
+            .unwrap_or(Decimal::ZERO)
+    }
+
+    /// Whether a stated total is consistent with the calculated final cash:
+    /// within half a minor unit or, for fractional units, within the printed
+    /// rounding, capped at one major unit so a high price cannot widen it
+    /// without limit. A total nearer the pre-charge value than the final one
+    /// gets no allowance: it is short by the charges.
+    fn total_matches_calculation(
+        currency: &str,
+        amount: Decimal,
+        expected: Decimal,
+        inputs: ActivityCashInputs<'_>,
+        is_crypto: bool,
+    ) -> bool {
+        let tolerance = Self::half_minor_unit(currency);
+        let difference = (amount.abs() - expected).abs();
+        if difference <= tolerance {
+            return true;
+        }
+        if is_crypto {
+            return false;
+        }
+        let cap = tolerance * Decimal::from(200);
+        let allowance = Self::printed_rounding_allowance(inputs).min(cap);
+        difference <= tolerance + allowance
+            && ActivityEconomicsResolver::derived_positive_gross(inputs)
+                .is_none_or(|gross| difference <= (amount.abs() - gross).abs())
+    }
+
     /// Rounds a derived value half away from zero. A non-zero value that would
     /// round to zero stays exact: a zero trade total means units received for
     /// free.
@@ -452,6 +508,7 @@ impl ActivityService {
         amount: Decimal,
         inputs: ActivityCashInputs<'_>,
         allow_gross_conversion: bool,
+        is_crypto: bool,
     ) -> (Decimal, bool) {
         if let Some(expected) = ActivityEconomicsResolver::calculate_trade_final_cash(inputs) {
             // Half a minor unit: a statement rounds the trade this calculation
@@ -476,6 +533,10 @@ impl ActivityService {
                 ) {
                     return (final_cash, false);
                 }
+            }
+            // This only clears the flag, never rewrites the total.
+            if Self::total_matches_calculation(currency, amount, expected, inputs, is_crypto) {
+                return (amount.abs(), false);
             }
             return (amount.abs(), true);
         }
@@ -529,6 +590,7 @@ impl ActivityService {
                     amount,
                     inputs,
                     !attested,
+                    cash_scale.is_none(),
                 );
                 activity.amount = Some(canonical);
                 if needs_review
@@ -885,7 +947,22 @@ impl ActivityService {
                                 ),
                             )
                             .is_none_or(|expected| {
-                                (stored - expected).abs() > Self::half_minor_unit(&cash_currency)
+                                !Self::total_matches_calculation(
+                                    &cash_currency,
+                                    stored,
+                                    expected,
+                                    Self::activity_cash_inputs(
+                                        existing.effective_type(),
+                                        &cash_currency,
+                                        existing.quantity,
+                                        existing.unit_price,
+                                        None,
+                                        existing.fee,
+                                        existing.tax,
+                                        trade_facts.existing_unit_multiplier,
+                                    ),
+                                    trade_facts.existing_is_crypto,
+                                )
                             })
                         });
                     if replaces_custom_total && activity.needs_review != Some(false) {
@@ -912,6 +989,7 @@ impl ActivityService {
                     current_amount,
                     inputs,
                     activity.needs_review != Some(false),
+                    cash_scale.is_none(),
                 );
                 if explicit_amount.is_some() || should_recalculate {
                     activity.amount = Some(Some(canonical));
