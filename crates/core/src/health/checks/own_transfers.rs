@@ -45,6 +45,27 @@ fn tolerance() -> Decimal {
     Decimal::new(5, 4)
 }
 
+/// Whether a security is held in whole units: an Indian share (`INE`), or an
+/// ETF by any of its names (an ETF fund of funds is an ordinary fund).
+/// Fractions of these, left by bonus issues or dividend units, are settled in
+/// cash, so a gap under one unit is not worth a flag. Fund and NPS units are
+/// compared to the third decimal.
+pub fn trades_in_whole_units<'a>(isin: &str, names: impl IntoIterator<Item = &'a str>) -> bool {
+    let isin = isin.trim().to_uppercase();
+    if isin.starts_with("INE") {
+        return true;
+    }
+    isin.starts_with("INF")
+        && names.into_iter().any(|name| {
+            let name = name.to_uppercase();
+            let fund_of_funds = name.contains("FOF") || name.contains("FUND OF FUND");
+            !fund_of_funds
+                && name
+                    .split(|c: char| !c.is_ascii_alphanumeric())
+                    .any(|word| word == "ETF" || word.ends_with("BEES"))
+        })
+}
+
 /// One security's closing balance on a depository statement.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -187,9 +208,20 @@ pub struct StatementGap {
     pub statement_date: NaiveDate,
     pub statement_quantity: Decimal,
     pub app_quantity: Decimal,
+    /// Held in whole units ([`trades_in_whole_units`]).
+    pub whole_units: bool,
 }
 
 impl StatementGap {
+    /// Whether `units` of difference are too few to flag.
+    fn negligible(&self, units: Decimal) -> bool {
+        if self.whole_units {
+            units < Decimal::ONE - tolerance()
+        } else {
+            units <= tolerance()
+        }
+    }
+
     /// Units the app holds beyond the statement (negative: fewer).
     fn surplus(&self) -> Decimal {
         self.app_quantity - self.statement_quantity
@@ -315,7 +347,7 @@ pub fn suggest_from_statement_gaps(
 ) -> Vec<PossibleTransfer> {
     let mut groups: BTreeMap<(String, NaiveDate), Vec<&StatementGap>> = BTreeMap::new();
     for gap in gaps {
-        if gap.surplus().abs() > tolerance() {
+        if !gap.negligible(gap.surplus().abs()) {
             groups
                 .entry((gap.share_key.clone(), gap.statement_date))
                 .or_default()
@@ -338,7 +370,7 @@ pub fn suggest_from_statement_gaps(
                     .sum();
                 (*g, (g.surplus() - already).max(Decimal::ZERO))
             })
-            .filter(|(_, left)| *left > tolerance())
+            .filter(|(g, left)| !g.negligible(*left))
             .collect();
         let mut deficits: Vec<(&StatementGap, Decimal)> = group
             .iter()
@@ -356,10 +388,10 @@ pub fn suggest_from_statement_gaps(
 
         for (surplus_gap, surplus_left) in surpluses.iter_mut() {
             for (deficit_gap, deficit_left) in deficits.iter_mut() {
-                if *surplus_left <= tolerance() {
+                if surplus_gap.negligible(*surplus_left) {
                     break;
                 }
-                if *deficit_left <= tolerance() {
+                if deficit_gap.negligible(*deficit_left) {
                     continue;
                 }
                 let moved = (*surplus_left).min(*deficit_left);
@@ -384,12 +416,12 @@ pub fn suggest_from_statement_gaps(
         }
 
         for (gap, left) in surpluses {
-            if left > tolerance() {
+            if !gap.negligible(left) {
                 suggestions.push(one_sided(gap, left, date, true));
             }
         }
         for (gap, left) in deficits {
-            if left > tolerance() {
+            if !gap.negligible(left) {
                 suggestions.push(one_sided(gap, left, date, false));
             }
         }
@@ -821,6 +853,7 @@ mod tests {
             statement_date: day(2026, 11, 30),
             statement_quantity: statement,
             app_quantity: app,
+            whole_units: true,
         }
     }
 
@@ -963,6 +996,61 @@ mod tests {
     fn matching_balances_raise_nothing() {
         let gaps = vec![gap("broker-a", dec!(29), dec!(29.0001))];
         assert!(suggest_from_statement_gaps(&gaps, &[]).is_empty());
+    }
+
+    #[test]
+    fn a_fraction_of_a_share_is_not_flagged() {
+        // A bonus fraction the app still holds, and dividend units only the
+        // statement shows.
+        let gaps = vec![
+            gap("broker-a", dec!(20), dec!(20.5)),
+            gap("broker-b", dec!(0.25), dec!(0)),
+        ];
+        assert!(suggest_from_statement_gaps(&gaps, &[]).is_empty());
+        let whole = vec![gap("broker-a", dec!(20), dec!(21))];
+        assert_eq!(suggest_from_statement_gaps(&whole, &[]).len(), 1);
+    }
+
+    #[test]
+    fn a_fraction_left_after_pairing_is_not_flagged_or_moved() {
+        let gaps = vec![
+            gap("broker-a", dec!(0), dec!(10.5)),
+            gap("broker-b", dec!(10), dec!(0)),
+            gap("broker-c", dec!(3), dec!(0)),
+        ];
+        let found = suggest_from_statement_gaps(&gaps, &[]);
+        assert_eq!(found.len(), 2);
+        assert_eq!(found[0].quantity, dec!(10));
+        assert_eq!(found[1].to_account_id.as_deref(), Some("broker-c"));
+        assert_eq!(found[1].from_account_id, None);
+    }
+
+    #[test]
+    fn only_shares_and_etfs_are_held_in_whole_units() {
+        let mut units = gap("funds", dec!(12.345), dec!(12.5));
+        units.whole_units = false;
+        assert_eq!(suggest_from_statement_gaps(&[units], &[]).len(), 1);
+        assert!(trades_in_whole_units("ine000a01020", []));
+        assert!(trades_in_whole_units(
+            "INF000A01AA1",
+            ["Example Liquid BeES"]
+        ));
+        assert!(trades_in_whole_units(
+            "INF000A01AA1",
+            ["", "Example Nifty ETF"]
+        ));
+        assert!(!trades_in_whole_units(
+            "INF000A01AA1",
+            ["Example Flexi Cap Fund"]
+        ));
+        assert!(!trades_in_whole_units(
+            "INF000A01AA1",
+            ["Example Gold ETF FoF"]
+        ));
+        assert!(!trades_in_whole_units(
+            "",
+            ["EXAMPLE PENSION FUND SCHEME E"]
+        ));
     }
 
     #[test]

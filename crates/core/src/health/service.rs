@@ -1103,6 +1103,20 @@ fn gather_possible_transfer_issues(
                     None => continue,
                 },
             };
+            let asset_name = assets
+                .iter()
+                .find(|a| a.id == asset_id)
+                .and_then(|a| a.name.as_deref());
+            let whole_units = own_transfers::trades_in_whole_units(
+                // A share's key is the start of its ISIN, so this holds for it too.
+                &key,
+                statement
+                    .balances
+                    .iter()
+                    .filter(|b| own_transfers::share_key(&b.isin) == key)
+                    .map(|b| b.name.as_str())
+                    .chain(asset_name),
+            );
             gaps.push(StatementGap {
                 account_id: statement.account_id.clone(),
                 asset_id,
@@ -1110,6 +1124,7 @@ fn gather_possible_transfer_issues(
                 statement_date: statement.statement_date,
                 statement_quantity: stated.get(&key).copied().unwrap_or_default(),
                 app_quantity,
+                whole_units,
             });
         }
     }
