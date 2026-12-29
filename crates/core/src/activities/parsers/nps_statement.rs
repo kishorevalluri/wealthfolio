@@ -318,6 +318,16 @@ pub fn is_side_by_side_layout(text: &str) -> bool {
     side_by_side(&cells(text, false))
 }
 
+/// Rows of a side-by-side statement that could not be split into the
+/// schemes' columns, as `date description`. Empty for the newer layout.
+pub fn side_by_side_unread_rows(text: &str) -> Vec<String> {
+    let cells = cells(text, false);
+    if !side_by_side(&cells) {
+        return Vec::new();
+    }
+    side_by_side_tables(&cells).unread
+}
+
 fn side_by_side(cells: &[String]) -> bool {
     let Some(start) = cells
         .iter()
@@ -344,14 +354,15 @@ fn is_column_heading(upper: &str) -> bool {
 /// A row is the date, the description, then each scheme's cells, blank ones
 /// as [`BLANK_CELL`]. A statement with an intermediary-charges column has one
 /// more cell before the schemes'.
-fn side_by_side_tables(cells: &[String]) -> Vec<(String, Vec<TableRow>)> {
+fn side_by_side_tables(cells: &[String]) -> SideBySide {
+    let mut tables: Vec<(String, Vec<TableRow>)> = Vec::new();
+    let mut unread: Vec<String> = Vec::new();
     let Some(start) = cells
         .iter()
         .position(|c| c.trim().eq_ignore_ascii_case("TRANSACTION DETAILS"))
     else {
-        return Vec::new();
+        return SideBySide { tables, unread };
     };
-    let mut tables: Vec<(String, Vec<TableRow>)> = Vec::new();
     let mut schemes: Vec<String> = Vec::new();
     let mut extra_columns = 0;
     let mut i = start + 1;
@@ -392,7 +403,7 @@ fn side_by_side_tables(cells: &[String]) -> Vec<(String, Vec<TableRow>)> {
             continue;
         };
         // The description, then one cell per column.
-        let mut description: Vec<&str> = Vec::new();
+        let mut description: Vec<String> = Vec::new();
         let mut values: Vec<Option<Decimal>> = Vec::new();
         let mut j = i + 1;
         while j < cells.len() {
@@ -400,40 +411,35 @@ fn side_by_side_tables(cells: &[String]) -> Vec<(String, Vec<TableRow>)> {
             if is_date(next) || next.eq_ignore_ascii_case("DATE") {
                 break;
             }
-            if next == BLANK_CELL {
+            if values.is_empty() && is_year(next) && ends_with_month(&description) {
+                // The year of "for April,2026", wrapped onto its own line.
+                if let Some(last) = description.last_mut() {
+                    *last = format!("{},{}", last.trim_end_matches(','), next);
+                }
+            } else if next == BLANK_CELL || is_dash(next) {
                 values.push(None);
             } else if let Some(n) = number(next) {
                 values.push(Some(n));
             } else if values.is_empty() {
-                description.push(next);
+                description.push(next.to_string());
             } else {
                 break;
             }
             j += 1;
         }
         i = j;
-        // Each scheme's cells end with its units. A row with amounts has
-        // three (amount, NAV, units); a balance row two (the amount and NAV
-        // cell left blank, drawn once) or three. The charges column, when
-        // the table has one, comes first.
-        let count = schemes.len();
-        let fits = |n: usize| count > 0 && (n == 2 * count || n == 3 * count);
-        let columns: &[Option<Decimal>] =
-            if values.len() >= extra_columns && fits(values.len() - extra_columns) {
-                &values[extra_columns..]
-            } else if fits(values.len()) {
-                &values[..]
-            } else {
-                continue;
-            };
-        let width = columns.len() / count;
         let description = description.join(" ");
-        for (scheme, cells) in schemes.iter().zip(columns.chunks(width)) {
-            let (amount, nav, units) = match *cells {
-                [amount, nav, units] => (amount, nav, units),
-                [other, units] => (other, None, units),
-                _ => continue,
-            };
+        // The charges column, when the table has one, comes first.
+        let split = values
+            .get(extra_columns..)
+            .and_then(|cells| split_schemes(cells, schemes.len()));
+        let Some(per_scheme) = split else {
+            if !values.is_empty() {
+                unread.push(format!("{date} {description}").trim().to_string());
+            }
+            continue;
+        };
+        for (scheme, (amount, nav, units)) in schemes.iter().zip(per_scheme) {
             let Some(units) = units else {
                 continue;
             };
@@ -449,7 +455,58 @@ fn side_by_side_tables(cells: &[String]) -> Vec<(String, Vec<TableRow>)> {
             }
         }
     }
-    tables
+    SideBySide { tables, unread }
+}
+
+/// The side-by-side transaction tables, and the rows that could not be split
+/// into the schemes' columns (`date description`), which the caller reports
+/// rather than import a statement whose units won't add up.
+struct SideBySide {
+    tables: Vec<(String, Vec<TableRow>)>,
+    unread: Vec<String>,
+}
+
+/// One scheme's amount, NAV and units in a row.
+type SchemeCells = (Option<Decimal>, Option<Decimal>, Option<Decimal>);
+
+/// A dash the CRA may print for an empty cell.
+fn is_dash(text: &str) -> bool {
+    !text.is_empty() && text.chars().all(|c| c == '-')
+}
+
+/// Split one row's cells into each scheme's amount, NAV and units. Each
+/// scheme's cells end with its units: three (amount, NAV, units) when it has
+/// a transaction, and for a balance row two or three (its blank amount and
+/// NAV cell drawn once or twice). Reading left to right, a scheme takes three
+/// cells when the rest must be all threes, two when the rest must be all
+/// twos, and otherwise by its cells: a blank then a number is a balance's
+/// two. Two cells must start with the blank. `None` when the cells don't
+/// split exactly.
+fn split_schemes(values: &[Option<Decimal>], count: usize) -> Option<Vec<SchemeCells>> {
+    if count == 0 || values.len() < 2 * count || values.len() > 3 * count {
+        return None;
+    }
+    let mut out = Vec::with_capacity(count);
+    let mut at = 0;
+    for left in (1..=count).rev() {
+        let rest = values.len() - at;
+        let balance = values.get(at).is_some_and(Option::is_none)
+            && values.get(at + 1).is_some_and(Option::is_some);
+        let width = if rest == 3 * left || (rest != 2 * left && !balance) {
+            3
+        } else {
+            2
+        };
+        let cells = values.get(at..at + width)?;
+        out.push(match *cells {
+            [amount, nav, units] => (amount, nav, units),
+            // Two cells only for a balance: the blank, then the units.
+            [None, units] => (None, None, units),
+            _ => return None,
+        });
+        at += width;
+    }
+    (at == values.len()).then_some(out)
 }
 
 /// Units and NAV of each scheme from the side-by-side scheme-wise summary:
@@ -480,11 +537,22 @@ fn side_by_side_summary(cells: &[String]) -> Vec<(Decimal, Decimal)> {
         return Vec::new();
     }
     let count = numbers.len() / 3;
-    numbers[count..2 * count]
+    let (values, rest) = numbers.split_at(count);
+    let (units, navs) = rest.split_at(count);
+    // Each value is units × NAV; anything else means the numbers were not
+    // the three rows of the summary, and they are left out.
+    let adds_up = values
         .iter()
-        .copied()
-        .zip(numbers[2 * count..].iter().copied())
-        .collect()
+        .zip(units)
+        .zip(navs)
+        .all(|((value, units), nav)| {
+            let product = (units * nav).round_dp(2);
+            (product - value).abs() <= Decimal::ONE.max(value.abs() / Decimal::from(1000))
+        });
+    if !adds_up {
+        return Vec::new();
+    }
+    units.iter().copied().zip(navs.iter().copied()).collect()
 }
 
 /// A scheme's name reduced to its letters and digits, to match the
@@ -575,7 +643,9 @@ fn row(
 pub fn parse_nps_statement(text: &str, csv: bool) -> (Vec<String>, Vec<Vec<String>>) {
     let headers = CDSL_HEADERS.iter().map(|h| h.to_string()).collect();
     let mut cells = cells(text, csv);
-    let wide = side_by_side(&cells);
+    // The yearly CSV drops its empty fields, so its columns can't be told
+    // apart: only the PDF is read side by side.
+    let wide = !csv && side_by_side(&cells);
     if !wide {
         cells.retain(|c| c != BLANK_CELL);
     }
@@ -583,7 +653,7 @@ pub fn parse_nps_statement(text: &str, csv: bool) -> (Vec<String>, Vec<Vec<Strin
         (
             Vec::new(),
             side_by_side_summary(&cells),
-            side_by_side_tables(&cells),
+            side_by_side_tables(&cells).tables,
         )
     } else {
         (
@@ -617,10 +687,12 @@ pub fn parse_nps_statement(text: &str, csv: bool) -> (Vec<String>, Vec<Vec<Strin
                     .iter()
                     .rfind(|r| r.description.to_lowercase().contains("closing balance"))
                     .and_then(|r| r.numbers.last())?;
-                units_summary
-                    .iter()
-                    .find(|(units, _)| units == closing)
-                    .map(|(_, nav)| *nav)
+                let mut same = units_summary.iter().filter(|(units, _)| units == closing);
+                match (same.next(), same.next()) {
+                    // Two schemes with these units: no telling which NAV.
+                    (Some((_, nav)), None) => Some(*nav),
+                    _ => None,
+                }
             })
             .filter(|nav| !nav.is_zero());
         let mut nav_so_far = first_nav.or(summary_nav);
@@ -820,7 +892,7 @@ SCHEME E - TIER I POP\n\
 NPS TRUST- A/C HDFC PENSION FUND\n\
 MANAGEMENT LIMITED SCHEME C - TIER\n\
 I POP\n\
-LIC PENSION FUND SCHEME G - TIER I\n\
+SBI PENSION FUND SCHEME G - TIER I\n\
 POP\n\
 2300.00\n\
 780.00\n\
@@ -930,7 +1002,7 @@ POP\n\
 Amount (Rs)\n\
 NAV (Rs)\n\
 Units\n\
-LIC PENSION FUND SCHEME G\n\
+SBI PENSION FUND SCHEME G\n\
 - TIER I POP\n\
 Amount (Rs)\n\
 NAV (Rs)\n\
@@ -1315,7 +1387,7 @@ Date,Description,Amount (in Rs),NAV,Units\n\
             vec![
                 (hdfc_c, "30", "26"),
                 (icici_e, "100", "23"),
-                ("LIC PENSION FUND SCHEME G - TIER I", "20", "12.5"),
+                ("SBI PENSION FUND SCHEME G - TIER I", "20", "12.5"),
             ]
         );
         assert_eq!(holdings[0][0], "31-May-2026");
@@ -1358,5 +1430,76 @@ Date,Description,Amount (in Rs),NAV,Units\n\
             parse_nps_statement(&with_blanks, false),
             parse_nps_statement(MONTHLY_PDF_TEXT, false)
         );
+    }
+
+    /// The side-by-side fixture with one row's lines replaced.
+    fn side_by_side_with(from: &str, to: &str) -> String {
+        assert!(SIDE_BY_SIDE_PDF_TEXT.contains(from), "{from}");
+        SIDE_BY_SIDE_PDF_TEXT.replacen(from, to, 1)
+    }
+
+    #[test]
+    fn side_by_side_joins_a_wrapped_year() {
+        let text = side_by_side_with(
+            "By Contribution for April,2026\n",
+            "By Contribution for April,\n2026\n",
+        );
+        assert!(side_by_side_unread_rows(&text).is_empty());
+        assert_eq!(
+            parse_nps_statement(&text, false),
+            parse_nps_statement(SIDE_BY_SIDE_PDF_TEXT, false)
+        );
+    }
+
+    #[test]
+    fn side_by_side_splits_mixed_balance_cells_and_dashes() {
+        // Closing balance with one scheme's blank drawn twice, another's once,
+        // and a dash for a blank.
+        let blank = BLANK_CELL;
+        let text = side_by_side_with(
+            &format!("Closing Balance\n{blank}\n{blank}\n100.0000\n{blank}\n30.0000\n{blank}\n20.0000\n"),
+            &format!("Closing Balance\n{blank}\n{blank}\n{blank}\n100.0000\n--\n30.0000\n{blank}\n{blank}\n20.0000\n"),
+        );
+        assert!(side_by_side_unread_rows(&text).is_empty());
+        assert_eq!(
+            parse_nps_statement(&text, false),
+            parse_nps_statement(SIDE_BY_SIDE_PDF_TEXT, false)
+        );
+    }
+
+    #[test]
+    fn side_by_side_reports_rows_it_cannot_split() {
+        // A contribution missing one cell.
+        let text = side_by_side_with(
+            "200.00\n20.0000\n10.0000\n100.00\n25.0000\n4.0000\n",
+            "200.00\n20.0000\n10.0000\n100.00\n4.0000\n",
+        );
+        assert_eq!(
+            side_by_side_unread_rows(&text),
+            vec!["04-May-2026 By Contribution for April,2026".to_string()]
+        );
+        assert!(side_by_side_unread_rows(SIDE_BY_SIDE_PDF_TEXT).is_empty());
+        assert!(side_by_side_unread_rows(MONTHLY_PDF_TEXT).is_empty());
+    }
+
+    #[test]
+    fn side_by_side_summary_must_add_up() {
+        // A stray number makes the summary unusable; the closing NAV then
+        // comes from the table.
+        let text = side_by_side_with("12.5000\nChanges made", "12.5000\n7\nChanges made");
+        let (_, rows) = parse_nps_statement(&text, false);
+        let hdfc = col(&rows, HOLDING_BALANCE)
+            .into_iter()
+            .find(|r| r[2] == "HDFC PENSION FUND SCHEME C - TIER I")
+            .unwrap();
+        assert_eq!(hdfc[5], "25");
+    }
+
+    #[test]
+    fn the_yearly_csv_is_never_read_side_by_side() {
+        let csv = "NPS Transaction Statement for Tier I Account\nPRAN,'999900004444\n\
+Transaction Details\nDate,Particulars,SCHEME E - TIER I,,\n\
+01-Apr-2024,Opening balance,,,100.0000\n";
+        assert!(parse_nps_statement(csv, true).1.is_empty());
     }
 }

@@ -430,7 +430,7 @@ fn join_line(mut cells: Vec<Piece>) -> String {
 
 /// Every string the pages show, one a line, in the order the content streams
 /// draw them. A string that shows nothing (the CRA draws a blank table cell
-/// as `()`) gives a line of its own, [`BLANK_CELL`](crate::activities::parsers::nps_statement::BLANK_CELL),
+/// as `()`) gives a line of its own (a string of only spaces is left out), [`BLANK_CELL`](crate::activities::parsers::nps_statement::BLANK_CELL),
 /// so a table's columns stay in step.
 fn extract_shown_strings(doc: &Document) -> String {
     use crate::activities::parsers::nps_statement::BLANK_CELL;
@@ -465,8 +465,15 @@ fn extract_shown_strings(doc: &Document) -> String {
                     };
                     let mut text = String::new();
                     shown_text(encoding, shown, &mut text);
-                    let text = text.trim();
-                    out.push_str(if text.is_empty() { BLANK_CELL } else { text });
+                    if text.is_empty() {
+                        // `()`: a blank cell.
+                        out.push_str(BLANK_CELL);
+                    } else if text.trim().is_empty() {
+                        // Only spaces: a separator, not a cell.
+                        continue;
+                    } else {
+                        out.push_str(text.trim());
+                    }
                     out.push('\n');
                 }
                 _ => {}
@@ -937,7 +944,12 @@ pub fn parse_pdf(content: &[u8], password: Option<&str>) -> Result<ParsedPdfResu
         StatementType::NpsStatement
             if crate::activities::parsers::nps_statement::is_side_by_side_layout(&full_text) =>
         {
-            extract_shown_strings(&doc)
+            let shown = extract_shown_strings(&doc);
+            if crate::activities::parsers::nps_statement::is_side_by_side_layout(&shown) {
+                shown
+            } else {
+                full_text
+            }
         }
         _ => full_text,
     };
@@ -950,6 +962,16 @@ pub fn parse_pdf(content: &[u8], password: Option<&str>) -> Result<ParsedPdfResu
         StatementType::NsdlCas => crate::activities::parsers::parse_nsdl_cas(&full_text),
         StatementType::ContractNote => crate::activities::parsers::parse_contract_note(&full_text),
         StatementType::NpsStatement => {
+            // A row that can't be split into the schemes' columns would leave
+            // units that don't add up: say which, rather than import the rest.
+            let unread =
+                crate::activities::parsers::nps_statement::side_by_side_unread_rows(&full_text);
+            if !unread.is_empty() {
+                return Err(Error::Validation(ValidationError::InvalidInput(format!(
+                    "Some rows of this NPS statement could not be read: {}. Nothing was imported from it, so its units don't come out wrong.",
+                    unread.join("; ")
+                ))));
+            }
             crate::activities::parsers::parse_nps_statement(&full_text, false)
         }
         StatementType::UpstoxTradebook | StatementType::Unknown => {
