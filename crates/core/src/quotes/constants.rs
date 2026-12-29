@@ -16,6 +16,9 @@ pub const DATA_SOURCE_MOEX: &str = "MOEX";
 pub const DATA_SOURCE_NSE_BHAVCOPY: &str = "NSE_BHAVCOPY";
 pub const DATA_SOURCE_NPS_TRUST: &str = "NPS_TRUST";
 pub const DATA_SOURCE_BROKER: &str = "BROKER";
+
+/// Purchase cost standing in for a price before an asset's first quote.
+pub const DATA_SOURCE_COST: &str = "COST";
 pub use wealthfolio_market_data::provider::DATA_SOURCE_CUSTOM_SCRAPER;
 pub const MARKET_DATA_PROVIDER_IDS: [&str; 13] = [
     DATA_SOURCE_YAHOO,

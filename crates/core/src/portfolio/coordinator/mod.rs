@@ -376,20 +376,44 @@ impl PortfolioCoordinator {
         }
     }
 
-    /// See [`cost_quotes`]; the accounts that got a quote are revalued.
+    /// See [`cost_quotes`]. The accounts are marked for revaluing before the
+    /// quotes change, so a failure leaves the change to the next sync.
     async fn price_holdings_before_first_quote(&self) -> Result<()> {
         let account_ids = self.non_archived_account_ids()?;
-        let changed = cost_quotes::fill_cost_quotes(
+        let changes = cost_quotes::plan_cost_quotes(
             self.deps.snapshot_service.as_ref(),
             self.deps.sources.quotes.as_ref(),
+            self.deps.sources.assets.as_ref(),
+            self.deps.sources.activities.as_ref(),
             &account_ids,
-        )
-        .await?;
-        for account_id in changed {
+        )?;
+        for change in changes {
+            if let Err(error) = self.apply_cost_quotes(change).await {
+                warn!("Failed to update cost quotes: {error}");
+            }
+        }
+        Ok(())
+    }
+
+    async fn apply_cost_quotes(&self, change: cost_quotes::CostQuoteChange) -> Result<()> {
+        if change.accounts.is_empty() {
+            self.deps
+                .projections
+                .invalidate(MarkerScope::All, GENESIS)
+                .await?;
+        }
+        for account_id in change.accounts {
             self.deps
                 .projections
                 .invalidate(MarkerScope::Account(account_id), GENESIS)
                 .await?;
+        }
+        let quotes = self.deps.sources.quotes.as_ref();
+        for id in &change.deletes {
+            quotes.delete_quote(id).await?;
+        }
+        if !change.upserts.is_empty() {
+            quotes.bulk_upsert_quotes(change.upserts).await?;
         }
         Ok(())
     }

@@ -419,6 +419,11 @@ pub trait QuoteServiceTrait: Send + Sync {
     /// Get all historical quotes for a symbol.
     fn get_historical_quotes(&self, symbol: &str) -> Result<Vec<Quote>>;
 
+    /// Every quote saved under `source`.
+    fn get_quotes_by_source(&self, _source: &str) -> Result<Vec<Quote>> {
+        Ok(Vec::new())
+    }
+
     /// Get all historical quotes grouped by symbol.
     fn get_all_historical_quotes(&self) -> Result<HashMap<String, Vec<(NaiveDate, Quote)>>>;
 
@@ -1232,6 +1237,10 @@ where
         }
 
         Ok(pairs)
+    }
+
+    fn get_quotes_by_source(&self, source: &str) -> Result<Vec<Quote>> {
+        self.quote_store.get_quotes_by_source(source)
     }
 
     fn get_historical_quotes(&self, symbol: &str) -> Result<Vec<Quote>> {

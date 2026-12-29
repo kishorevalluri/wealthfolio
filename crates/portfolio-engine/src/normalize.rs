@@ -494,6 +494,7 @@ fn source_rank(source: &str) -> u8 {
     match source.trim().to_ascii_uppercase().as_str() {
         "MANUAL" => 0,
         "BROKER" => 2,
+        "COST" => 3,
         _ => 1,
     }
 }

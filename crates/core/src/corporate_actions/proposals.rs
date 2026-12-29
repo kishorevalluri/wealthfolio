@@ -361,7 +361,7 @@ fn is_bse(asset: &Asset) -> bool {
 
 /// The symbol to ask NSE about. A BSE ticker (not a scrip code) is asked too,
 /// when the asset has an ISIN to tell whether NSE's symbol is the same company.
-fn action_symbol(asset: &Asset) -> Option<String> {
+pub(crate) fn action_symbol(asset: &Asset) -> Option<String> {
     if !is_bse(asset) {
         return nse_symbol(asset);
     }

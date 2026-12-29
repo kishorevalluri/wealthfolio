@@ -29,17 +29,18 @@ use wealthfolio_core::Result;
 // provider quote for the same day.
 // Unqualified column form — for use inside diesel typed queries.
 const SOURCE_PRIORITY_CASE: &str =
-    "CASE source WHEN 'MANUAL' THEN 1 WHEN 'BROKER' THEN 3 ELSE 2 END";
+    "CASE source WHEN 'MANUAL' THEN 1 WHEN 'BROKER' THEN 3 WHEN 'COST' THEN 4 ELSE 2 END";
 // Same expression qualified with table alias `q` — for use inside raw window
 // function SQL (`ROW_NUMBER() OVER (... ORDER BY ...)`).
 const SOURCE_PRIORITY_CASE_Q: &str =
-    "CASE q.source WHEN 'MANUAL' THEN 1 WHEN 'BROKER' THEN 3 ELSE 2 END";
+    "CASE q.source WHEN 'MANUAL' THEN 1 WHEN 'BROKER' THEN 3 WHEN 'COST' THEN 4 ELSE 2 END";
 
 /// `SOURCE_PRIORITY_CASE` for rows already read.
 fn source_priority(source: &str) -> u8 {
     match source {
         "MANUAL" => 1,
         "BROKER" => 3,
+        "COST" => 4,
         _ => 2,
     }
 }
@@ -109,6 +110,7 @@ fn reset_context(conn: &mut SqliteConnection, id: &str) -> Result<ProviderHistor
         .filter(quotes_dsl::asset_id.eq(id))
         .filter(quotes_dsl::source.ne("MANUAL"))
         .filter(quotes_dsl::source.ne("BROKER"))
+        .filter(quotes_dsl::source.ne("COST"))
         .select(diesel::dsl::min(quotes_dsl::day))
         .first(conn)
         .map_err(StorageError::QueryFailed)?;
@@ -1125,6 +1127,16 @@ impl QuoteStore for MarketDataRepository {
             .into_core()?;
 
         Ok(result.map(Quote::from))
+    }
+
+    fn get_quotes_by_source(&self, source: &str) -> Result<Vec<Quote>> {
+        let mut conn = get_connection(&self.pool)?;
+        let results = quotes_dsl::quotes
+            .filter(quotes_dsl::source.eq(source))
+            .select(QuoteDB::as_select())
+            .load::<QuoteDB>(&mut conn)
+            .into_core()?;
+        Ok(results.into_iter().map(Quote::from).collect())
     }
 
     fn get_historical_quotes(&self, symbol: &str) -> Result<Vec<Quote>> {

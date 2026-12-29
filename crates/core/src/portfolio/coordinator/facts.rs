@@ -493,7 +493,9 @@ fn split_evidence<'a>(
         while from <= as_of {
             let to = (from + chrono::Duration::days(span)).min(as_of);
             let found = window_quotes(deps, asset, from, to)?;
-            let after = found.iter().any(|q| q.day >= day && usable(q));
+            let after = found
+                .iter()
+                .any(|q| q.day >= day && q.source != crate::quotes::DATA_SOURCE_COST && usable(q));
             quotes.extend(found);
             if after {
                 break;
@@ -502,6 +504,8 @@ fn split_evidence<'a>(
             span *= 4;
         }
     }
+    // Purchase costs say nothing about whether closes were split-adjusted.
+    quotes.retain(|q| q.source != crate::quotes::DATA_SOURCE_COST);
     Ok(quotes)
 }
 
