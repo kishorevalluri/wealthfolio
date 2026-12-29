@@ -261,9 +261,9 @@ describe("parseStatementDate", () => {
 });
 
 describe("findBalanceMismatches", () => {
-  const balance = (isin: string, quantity: number) => ({
+  const balance = (isin: string, quantity: number, name = "") => ({
     isin,
-    name: "",
+    name,
     account: "",
     quantity,
     date: "2026-08-31",
@@ -276,16 +276,26 @@ describe("findBalanceMismatches", () => {
       drafts: [],
     }).map((m) => m.isin);
 
-  it("ignores a gap under one unit on a demat statement", () => {
-    const balances = [balance("INE000A01020", 20), balance("INF000000AA1", 0.25)];
+  it("ignores a gap under one unit of a share or an ETF", () => {
+    const balances = [
+      balance("INE000A01020", 20),
+      balance("INF000000AA1", 0.25, "EXAMPLE LIQUID BEES"),
+    ];
     expect(check(balances, [["INE000A01020", 20.5]])).toEqual([]);
     expect(check(balances, [["INE000A01020", 21]])).toEqual(["INE000A01020"]);
   });
 
-  it("compares fund folios to the third decimal", () => {
-    expect(check([balance("INF000000CC1", 12.345)], [["INF000000CC1", 12.5]])).toEqual([
-      "INF000000CC1",
-    ]);
+  it("compares fund units to the third decimal, also beside shares", () => {
+    const balances = [
+      balance("INE000A01020", 20),
+      balance("INF000000CC1", 12.345, "EXAMPLE FLEXI CAP FUND"),
+    ];
+    expect(
+      check(balances, [
+        ["INE000A01020", 20],
+        ["INF000000CC1", 12.5],
+      ]),
+    ).toEqual(["INF000000CC1"]);
   });
 
   const balances = [

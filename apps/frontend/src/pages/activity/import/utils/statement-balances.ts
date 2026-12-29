@@ -260,6 +260,23 @@ function willImport(draft: DraftActivity): boolean {
 const shareOf = (isin: string) => shareKey(isin) ?? isin;
 
 /**
+ * Whether a security is held in whole units: an Indian share (INE), or an ETF
+ * by any of its names (an ETF fund of funds is an ordinary fund). Fractions of
+ * these are settled in cash, so a gap under one unit is not a mismatch. Fund
+ * and NPS units are compared to the third decimal.
+ */
+function tradesInWholeUnits(isin: string, names: (string | null | undefined)[]): boolean {
+  const code = isin.toUpperCase();
+  if (code.startsWith("INE")) return true;
+  if (!code.startsWith("INF")) return false;
+  return names.some((name) => {
+    const upper = (name ?? "").toUpperCase();
+    if (upper.includes("FOF") || upper.includes("FUND OF FUND")) return false;
+    return upper.split(/[^A-Z0-9]+/).some((word) => word === "ETF" || word.endsWith("BEES"));
+  });
+}
+
+/**
  * Compares each statement balance with the account: today's holdings, less
  * activity after the statement date, plus the rows this import adds.
  */
@@ -277,12 +294,14 @@ export function findBalanceMismatches({
   // Securities are keyed by ISIN, or by NPS scheme name for NPS.
   const isinByAsset = new Map<string, string>();
   const held = new Map<string, number>();
+  const heldNames = new Map<string, string>();
   const draftKey = (d: DraftActivity) =>
     d.isin?.trim().toUpperCase() || npsSchemeKey(d.symbol) || npsSchemeKey(d.symbolName);
   for (const h of holdings) {
     const isin = h.isin?.trim().toUpperCase() || npsSchemeKey(h.name) || npsSchemeKey(h.symbol);
     if (!isin) continue;
     if (h.assetId) isinByAsset.set(h.assetId, isin);
+    if (h.name) heldNames.set(shareOf(isin), h.name);
     held.set(shareOf(isin), (held.get(shareOf(isin)) ?? 0) + h.quantity);
   }
   for (const d of drafts) {
@@ -312,12 +331,6 @@ export function findBalanceMismatches({
     stated.set(key, seen ? { ...b, quantity: seen.quantity + b.quantity } : { ...b });
   }
 
-  // A statement that lists shares is a demat account's. Fractions left by
-  // bonus issues or daily dividend units are settled in cash there, so a gap
-  // under one unit is not a mismatch. Fund folios are compared exactly.
-  const demat = balances.some((b) => b.isin.toUpperCase().startsWith("INE"));
-  const differs = (gap: number) => (demat ? gap >= 1 - TOLERANCE : gap > TOLERANCE);
-
   return [...stated.values()]
     .map((b) => ({
       isin: b.isin,
@@ -325,7 +338,11 @@ export function findBalanceMismatches({
       statement: b.quantity,
       account: held.get(shareOf(balanceKey(b))) ?? 0,
     }))
-    .filter((m) => differs(Math.abs(m.statement - m.account)));
+    .filter((m) => {
+      const names = [m.name, heldNames.get(shareOf(m.isin))];
+      const least = tradesInWholeUnits(m.isin, names) ? 1 - TOLERANCE : TOLERANCE;
+      return Math.abs(m.statement - m.account) > least;
+    });
 }
 
 /**
