@@ -22,6 +22,7 @@ use crate::activities::{
     ACTIVITY_TYPE_SELL, ACTIVITY_TYPE_TRANSFER_IN,
 };
 use crate::assets::{Asset, AssetKind, AssetServiceTrait, QuoteMode};
+use crate::corporate_actions::{confirmed_bonus_credits, FreeCredit};
 use crate::errors::Result;
 use crate::lots::LotRepositoryTrait;
 use crate::portfolio::economic_events::{ActivityEconomicsResolver, BasisStatus};
@@ -430,6 +431,12 @@ impl HealthService {
                             exchange_mic: instrument.exchange_mic.clone(),
                             market_value: market_value_f64,
                             uses_market_pricing,
+                            // AMFI publishes a fund's NAV that night, or a
+                            // day later for funds holding overseas shares.
+                            publication_lag_days: match instrument.preferred_provider.as_deref() {
+                                Some("AMFI") => 2,
+                                _ => 0,
+                            },
                         });
                 }
             }
@@ -719,6 +726,12 @@ impl HealthService {
                 effective_timezone,
             )
             .await;
+            // Without a settings store there is no live app, so no NSE calls.
+            let incomplete_basis_trades = if settings.is_some() {
+                without_confirmed_bonus_credits(incomplete_basis_trades).await
+            } else {
+                incomplete_basis_trades
+            };
             consistency_issues.extend(incomplete_basis_trades);
             consistency_issues.extend(missing_currency_activities_from_data(
                 &accounts,
@@ -758,7 +771,8 @@ impl HealthService {
                     Err(error) => warn!("Failed to check projection freshness: {}", error),
                 }
                 match freshness.activity_issues() {
-                    Ok(issues) => {
+                    Ok(mut issues) => {
+                        issues.retain(|issue| !is_rounding_shortfall(issue, &health_activities));
                         oversold_engine_issues = issues
                             .iter()
                             .filter(|i| i.kind == ActivityIssueKind::Oversold)
@@ -832,6 +846,10 @@ impl HealthService {
                 .filter_map(|action| action.payload.get("activityId"))
                 .filter_map(|id| id.as_str().map(str::to_owned))
                 .collect();
+            let traded_asset_ids: HashSet<String> = health_activities
+                .iter()
+                .filter_map(|a| a.asset_id.clone())
+                .collect();
             consistency_issues.retain(|issue| {
                 issue.issue_type != ConsistencyIssueType::OversoldActivity
                     || !flagged.contains(&issue.record_id)
@@ -843,6 +861,7 @@ impl HealthService {
                 invalid_transfer_groups,
                 fx_conflicts,
                 own_transfer_issues,
+                traded_asset_ids,
             ))
         };
         let (
@@ -851,7 +870,15 @@ impl HealthService {
             invalid_transfer_groups,
             fx_conflicts,
             own_transfer_issues,
+            traded_asset_ids,
         ) = blocking(move || handle.block_on(gather_history)).await?;
+
+        // A price that can't be fetched for something sold out matters to
+        // nobody. A benchmark or watched asset, never traded, still counts.
+        let mut quote_sync_errors = quote_sync_errors;
+        quote_sync_errors.retain(|e| {
+            holding_mv_map.contains_key(&e.asset_id) || !traded_asset_ids.contains(&e.asset_id)
+        });
 
         // Run checks with gathered data
         self.run_checks_with_stale_valuations(
@@ -903,6 +930,24 @@ impl HealthService {
 
         Ok(filtered)
     }
+}
+
+/// A sale short by a sliver of a unit (under one unit and at most 0.1% of the
+/// sale): statements round fund units, so this is not a missing purchase.
+fn is_rounding_shortfall(issue: &ActivityIssue, activities: &[Activity]) -> bool {
+    if issue.kind != ActivityIssueKind::Oversold {
+        return false;
+    }
+    let Some(quantity) = activities
+        .iter()
+        .find(|a| a.id == issue.activity_id)
+        .and_then(|a| a.quantity)
+        .map(|q| q.abs())
+    else {
+        return false;
+    };
+    let short = quantity - own_transfers::held_units_from_message(&issue.message);
+    short < Decimal::ONE && short <= quantity * Decimal::new(1, 3)
 }
 
 /// Possible moves between the user's own accounts (transactions-mode,
@@ -1621,6 +1666,41 @@ async fn gather_incomplete_basis_trade_activities(
     incomplete_basis_trade_activities_from_data(accounts, activities, &assets_by_id, timezone)
 }
 
+/// Drops the buys NSE's announcements show to be bonus shares (cost 0).
+/// Only NSE-style tickers are asked about.
+async fn without_confirmed_bonus_credits(
+    issues: Vec<ConsistencyIssueInfo>,
+) -> Vec<ConsistencyIssueInfo> {
+    let credits: Vec<FreeCredit> = issues
+        .iter()
+        .filter(|issue| issue.account_currency.as_deref() == Some("INR"))
+        .filter_map(|issue| {
+            let symbol = issue.asset_symbol.clone()?;
+            if symbol.chars().all(|c| c.is_ascii_digit()) || symbol.contains(' ') {
+                return None;
+            }
+            Some(FreeCredit {
+                activity_id: issue.activity_id.clone()?,
+                symbol,
+                date: issue.activity_date?,
+            })
+        })
+        .collect();
+    if credits.is_empty() {
+        return issues;
+    }
+    let confirmed = confirmed_bonus_credits(&credits).await;
+    issues
+        .into_iter()
+        .filter(|issue| {
+            issue
+                .activity_id
+                .as_ref()
+                .is_none_or(|id| !confirmed.contains(id))
+        })
+        .collect()
+}
+
 fn incomplete_basis_trade_activities_from_data(
     accounts: &[Account],
     activities: &[Activity],
@@ -2028,6 +2108,11 @@ fn value_asset_issues_from_snapshots<S: SnapshotHistoryView>(
                 .positions
                 .values()
                 .filter(|position| !position.is_alternative && !position.quantity.is_zero())
+                // Valued at cost until its first quote, so nothing is missing.
+                .filter(|position| {
+                    position.total_cost_basis <= Decimal::ZERO
+                        || !quote_bounds.contains_key(&position.asset_id)
+                })
                 .map(|position| position.asset_id.clone())
                 .collect::<HashSet<_>>();
             keyframes.push((date, asset_ids));
@@ -3245,6 +3330,21 @@ mod tests {
     }
 
     #[test]
+    fn only_a_sliver_short_of_a_unit_sale_counts_as_rounding() {
+        let mut sale = sell_activity("sale", "acc", "asset");
+        sale.quantity = Some(dec!(150.036));
+        let activities = [sale];
+        let short = |held: &str| ActivityIssue {
+            activity_id: "sale".to_string(),
+            kind: ActivityIssueKind::Oversold,
+            message: format!("sells 150.036 with only {held} held; rest ignored"),
+        };
+        assert!(is_rounding_shortfall(&short("150"), &activities));
+        assert!(!is_rounding_shortfall(&short("149"), &activities));
+        assert!(!is_rounding_shortfall(&short("140"), &activities));
+    }
+
+    #[test]
     fn incomplete_basis_buy_without_price_is_flagged_and_deep_links_to_activity() {
         // Transaction-tracked acquisitions with no unit price yield zero-cost lots.
         let accounts = vec![health_account(
@@ -3897,6 +3997,7 @@ mod tests {
             exchange_mic: None,
             market_value: 10_000.0,
             uses_market_pricing: true,
+            publication_lag_days: 0,
         }];
 
         // No quotes = stale
@@ -3939,6 +4040,7 @@ mod tests {
             exchange_mic: None,
             market_value: 10_000.0,
             uses_market_pricing: true,
+            publication_lag_days: 0,
         }];
         let quote_times = HashMap::new();
 

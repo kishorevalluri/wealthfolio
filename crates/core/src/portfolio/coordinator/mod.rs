@@ -8,6 +8,7 @@
 //! refolds the accounts whose facts changed and revalues those whose prices
 //! changed or whose day moved, one window at a time.
 
+mod cost_quotes;
 mod facts;
 mod persist;
 pub mod rows;
@@ -354,6 +355,9 @@ impl PortfolioCoordinator {
             Some(sync_mode) => self.deps.sources.quotes.sync(sync_mode, asset_ids).await,
             None => Ok(SyncResult::default()),
         };
+        if let Err(error) = self.price_holdings_before_first_quote().await {
+            warn!("Failed to price holdings before their first quote: {error}");
+        }
         // Whatever the provider did, the FX converter sees the latest rates.
         if let Err(error) = self.deps.fx_service.initialize() {
             warn!("Failed to initialize FX service after market sync: {error}");
@@ -370,6 +374,24 @@ impl PortfolioCoordinator {
                 Err(message)
             }
         }
+    }
+
+    /// See [`cost_quotes`]; the accounts that got a quote are revalued.
+    async fn price_holdings_before_first_quote(&self) -> Result<()> {
+        let account_ids = self.non_archived_account_ids()?;
+        let changed = cost_quotes::fill_cost_quotes(
+            self.deps.snapshot_service.as_ref(),
+            self.deps.sources.quotes.as_ref(),
+            &account_ids,
+        )
+        .await?;
+        for account_id in changed {
+            self.deps
+                .projections
+                .invalidate(MarkerScope::Account(account_id), GENESIS)
+                .await?;
+        }
+        Ok(())
     }
 
     /// Plans every account the markers or the day make stale, refolds and
