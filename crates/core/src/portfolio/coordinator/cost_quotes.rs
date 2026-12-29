@@ -1,0 +1,349 @@
+//! Prices for the days before a security's first quote.
+//!
+//! Shares held between allotment (or a demerger) and listing, and funds older
+//! than the price feed's history, have no quote for those days, so the days
+//! have no value. Until the first quote the holding is worth what was paid for
+//! it, so its cost per unit is saved as a quote of its own source. Those
+//! quotes are worked out afresh on every market sync: an edited or deleted
+//! buy changes or removes them, and a real quote for the day replaces them.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+
+use chrono::{NaiveDate, TimeZone, Utc};
+use log::warn;
+use rust_decimal::Decimal;
+
+use crate::activities::ActivityRepositoryTrait;
+use crate::assets::{Asset, AssetRepositoryTrait};
+use crate::errors::Result;
+use crate::portfolio::snapshot::{Position, SnapshotServiceTrait};
+use crate::quotes::{Quote, QuoteServiceTrait, DATA_SOURCE_COST};
+
+/// One account's position in an asset from each keyframe on; `None` once it
+/// is no longer held.
+type History<'a> = BTreeMap<&'a str, BTreeMap<NaiveDate, Option<Position>>>;
+
+/// What has to change for one asset.
+#[derive(Debug)]
+pub(super) struct CostQuoteChange {
+    /// Accounts to revalue; empty when no account holds the asset any more.
+    pub accounts: BTreeSet<String>,
+    pub upserts: Vec<Quote>,
+    /// Ids of quotes that no longer hold.
+    pub deletes: Vec<String>,
+}
+
+fn cost_quote(asset_id: &str, date: NaiveDate, price: Decimal, currency: &str) -> Option<Quote> {
+    let timestamp = Utc.from_utc_datetime(&date.and_hms_opt(12, 0, 0)?);
+    Some(Quote {
+        id: format!("{asset_id}_{}_{DATA_SOURCE_COST}", date.format("%Y-%m-%d")),
+        asset_id: asset_id.to_string(),
+        timestamp,
+        open: price,
+        high: price,
+        low: price,
+        close: price,
+        adjclose: price,
+        volume: Decimal::ZERO,
+        currency: currency.to_string(),
+        data_source: DATA_SOURCE_COST.to_string(),
+        created_at: Utc::now(),
+        notes: Some("Purchase cost, used before the first market price".to_string()),
+    })
+}
+
+/// The cost quotes an asset should have: one on each day a holding of it
+/// changes before `first_quote`. None at all when the cost per unit can't
+/// stand for every holder: accounts that paid differently, a position without
+/// a cost, an option multiplier, a short, or a cost in another currency than
+/// the asset is quoted in. Days before a split are left out, since a quote of
+/// that time would be read through the split.
+fn wanted_quotes(
+    asset_id: &str,
+    history: &History<'_>,
+    first_quote: NaiveDate,
+    last_split: Option<NaiveDate>,
+    quote_ccy: &str,
+) -> Vec<Quote> {
+    let days: BTreeSet<NaiveDate> = history
+        .values()
+        .flat_map(|h| h.keys().copied())
+        .filter(|day| *day < first_quote)
+        .collect();
+    let mut wanted = Vec::new();
+    for day in days {
+        let mut quantity = Decimal::ZERO;
+        let mut cost = Decimal::ZERO;
+        let mut units: Vec<Decimal> = Vec::new();
+        for account in history.values() {
+            let Some((_, Some(position))) = account.range(..=day).next_back() else {
+                continue;
+            };
+            if position.quantity.is_zero() {
+                continue;
+            }
+            if position.is_alternative
+                || position.contract_multiplier != Decimal::ONE
+                || position.quantity < Decimal::ZERO
+                || position.total_cost_basis <= Decimal::ZERO
+                || position.currency != quote_ccy
+            {
+                return Vec::new();
+            }
+            let Some(unit) = position.total_cost_basis.checked_div(position.quantity) else {
+                return Vec::new();
+            };
+            units.push(unit);
+            quantity += position.quantity;
+            cost += position.total_cost_basis;
+        }
+        let (Some(low), Some(high)) = (units.iter().min(), units.iter().max()) else {
+            continue;
+        };
+        if *high - *low > *low * Decimal::new(1, 2) {
+            return Vec::new();
+        }
+        if last_split.is_some_and(|split| split > day) {
+            continue;
+        }
+        wanted.extend(
+            cost.checked_div(quantity)
+                .and_then(|price| cost_quote(asset_id, day, price.round_dp(6), quote_ccy)),
+        );
+    }
+    wanted
+}
+
+/// The difference between the cost quotes stored and those wanted.
+fn difference(existing: &[Quote], wanted: Vec<Quote>) -> (Vec<Quote>, Vec<String>) {
+    let stored: HashMap<&str, &Quote> = existing.iter().map(|q| (q.id.as_str(), q)).collect();
+    let kept: BTreeSet<String> = wanted.iter().map(|q| q.id.clone()).collect();
+    let upserts = wanted
+        .into_iter()
+        .filter(|q| {
+            stored
+                .get(q.id.as_str())
+                .is_none_or(|old| old.close != q.close || old.currency != q.currency)
+        })
+        .collect();
+    let deletes = existing
+        .iter()
+        .filter(|q| !kept.contains(&q.id))
+        .map(|q| q.id.clone())
+        .collect();
+    (upserts, deletes)
+}
+
+/// Compares what is stored with what today's holdings call for. An account
+/// whose history can't be read is skipped, and then nothing is deleted, since
+/// its holdings might be what a stored quote stands for.
+pub(super) fn plan_cost_quotes(
+    snapshots: &dyn SnapshotServiceTrait,
+    quotes: &dyn QuoteServiceTrait,
+    assets: &dyn AssetRepositoryTrait,
+    activities: &dyn ActivityRepositoryTrait,
+    account_ids: &[String],
+) -> Result<Vec<CostQuoteChange>> {
+    let mut histories: BTreeMap<String, History<'_>> = BTreeMap::new();
+    let mut unread = false;
+    for account_id in account_ids {
+        let timeline = match snapshots.get_holdings_timeline(account_id, None, None) {
+            Ok(timeline) => timeline,
+            Err(error) => {
+                warn!("Failed to read holdings of {account_id} for cost quotes: {error}");
+                unread = true;
+                continue;
+            }
+        };
+        let mut held: BTreeSet<String> = BTreeSet::new();
+        for snapshot in timeline.keyframes() {
+            let date = snapshot.snapshot_date;
+            let now: BTreeSet<String> = snapshot.positions.keys().cloned().collect();
+            for gone in held.difference(&now) {
+                if let Some(history) = histories.get_mut(gone) {
+                    history
+                        .entry(account_id.as_str())
+                        .or_default()
+                        .insert(date, None);
+                }
+            }
+            for (asset_id, position) in &snapshot.positions {
+                histories
+                    .entry(asset_id.clone())
+                    .or_default()
+                    .entry(account_id.as_str())
+                    .or_default()
+                    .insert(date, Some(position.clone()));
+            }
+            held = now;
+        }
+    }
+
+    let mut stored: BTreeMap<String, Vec<Quote>> = BTreeMap::new();
+    for quote in quotes.get_quotes_by_source(DATA_SOURCE_COST)? {
+        stored
+            .entry(quote.asset_id.clone())
+            .or_default()
+            .push(quote);
+    }
+
+    let asset_ids: Vec<String> = histories.keys().cloned().collect();
+    let bounds = quotes.get_quote_bounds_for_assets(&asset_ids)?;
+    let mut candidates: BTreeSet<String> = stored.keys().cloned().collect();
+    candidates.extend(histories.iter().filter_map(|(asset_id, history)| {
+        let (first, _) = bounds.get(asset_id)?;
+        history
+            .values()
+            .filter_map(|h| h.keys().next())
+            .any(|day| day < first)
+            .then(|| asset_id.clone())
+    }));
+    if candidates.is_empty() {
+        return Ok(Vec::new());
+    }
+    let candidate_ids: Vec<String> = candidates.iter().cloned().collect();
+    let assets_by_id: HashMap<String, Asset> = assets
+        .list_by_asset_ids(&candidate_ids)?
+        .into_iter()
+        .map(|a| (a.id.clone(), a))
+        .collect();
+    let mut splits: HashMap<String, NaiveDate> = HashMap::new();
+    for split in activities.get_split_activities_by_asset_ids(&candidate_ids)? {
+        if let Some(asset_id) = split.asset_id {
+            let day = split.activity_date.date_naive();
+            let last = splits.entry(asset_id).or_insert(day);
+            *last = (*last).max(day);
+        }
+    }
+
+    let mut changes = Vec::new();
+    for asset_id in candidates {
+        // The first quote that is not one of ours. An asset with none is left
+        // unpriced: that is a price feed problem the user should see.
+        let first_quote = quotes
+            .get_historical_quotes(&asset_id)?
+            .iter()
+            .filter(|q| q.data_source != DATA_SOURCE_COST)
+            .map(|q| q.timestamp.date_naive())
+            .min();
+        let history = histories.get(&asset_id);
+        let wanted = match (history, first_quote, assets_by_id.get(&asset_id)) {
+            (Some(history), Some(first), Some(asset)) => wanted_quotes(
+                &asset_id,
+                history,
+                first,
+                splits.get(&asset_id).copied(),
+                &asset.quote_ccy,
+            ),
+            _ => Vec::new(),
+        };
+        let existing = stored.get(&asset_id).map(Vec::as_slice).unwrap_or_default();
+        let (upserts, mut deletes) = difference(existing, wanted);
+        if unread {
+            deletes.clear();
+        }
+        if upserts.is_empty() && deletes.is_empty() {
+            continue;
+        }
+        changes.push(CostQuoteChange {
+            accounts: history
+                .map(|h| h.keys().map(|a| a.to_string()).collect())
+                .unwrap_or_default(),
+            upserts,
+            deletes,
+        });
+    }
+    Ok(changes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rust_decimal_macros::dec;
+
+    fn day(m: u32, d: u32) -> NaiveDate {
+        NaiveDate::from_ymd_opt(2025, m, d).expect("valid date")
+    }
+
+    fn position(quantity: Decimal, cost: Decimal) -> Option<Position> {
+        Some(Position {
+            asset_id: "SHARE-X".to_string(),
+            quantity,
+            total_cost_basis: cost,
+            currency: "INR".to_string(),
+            contract_multiplier: Decimal::ONE,
+            ..Position::default()
+        })
+    }
+
+    fn wanted(history: &History<'_>) -> Vec<(NaiveDate, Decimal)> {
+        wanted_quotes("SHARE-X", history, day(3, 1), None, "INR")
+            .into_iter()
+            .map(|q| (q.timestamp.date_naive(), q.close))
+            .collect()
+    }
+
+    #[test]
+    fn a_holding_before_the_first_quote_is_priced_at_its_cost_of_the_day() {
+        let history = History::from([(
+            "a",
+            BTreeMap::from([
+                (day(1, 1), position(dec!(10), dec!(1005))),
+                (day(2, 1), position(dec!(20), dec!(2205))),
+                (day(4, 1), position(dec!(30), dec!(9000))),
+            ]),
+        )]);
+        assert_eq!(
+            wanted(&history),
+            [(day(1, 1), dec!(100.5)), (day(2, 1), dec!(110.25))]
+        );
+    }
+
+    #[test]
+    fn accounts_that_paid_differently_get_no_cost_quote() {
+        let mut history = History::from([
+            (
+                "a",
+                BTreeMap::from([(day(1, 1), position(dec!(10), dec!(1000)))]),
+            ),
+            (
+                "b",
+                BTreeMap::from([(day(1, 1), position(dec!(5), dec!(750)))]),
+            ),
+        ]);
+        assert!(wanted(&history).is_empty());
+        history.insert(
+            "b",
+            BTreeMap::from([(day(1, 1), position(dec!(5), dec!(500)))]),
+        );
+        assert_eq!(wanted(&history), [(day(1, 1), dec!(100))]);
+    }
+
+    #[test]
+    fn no_cost_no_quote_and_none_before_a_split() {
+        let history = History::from([(
+            "a",
+            BTreeMap::from([(day(1, 1), position(dec!(10), Decimal::ZERO))]),
+        )]);
+        assert!(wanted(&history).is_empty());
+        let history = History::from([(
+            "a",
+            BTreeMap::from([(day(1, 1), position(dec!(10), dec!(1000)))]),
+        )]);
+        let split = wanted_quotes("SHARE-X", &history, day(3, 1), Some(day(2, 1)), "INR");
+        assert!(split.is_empty());
+    }
+
+    #[test]
+    fn an_edited_buy_replaces_its_quote_and_a_deleted_one_removes_it() {
+        let old = cost_quote("SHARE-X", day(1, 1), dec!(10000), "INR").expect("quote");
+        let new = cost_quote("SHARE-X", day(1, 1), dec!(100), "INR").expect("quote");
+        let (upserts, deletes) = difference(std::slice::from_ref(&old), vec![new.clone()]);
+        assert_eq!(upserts.len(), 1);
+        assert!(deletes.is_empty());
+        let (upserts, deletes) = difference(std::slice::from_ref(&new), vec![new.clone()]);
+        assert!(upserts.is_empty() && deletes.is_empty());
+        let (_, deletes) = difference(std::slice::from_ref(&old), Vec::new());
+        assert_eq!(deletes, [old.id]);
+    }
+}

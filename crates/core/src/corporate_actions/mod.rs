@@ -7,6 +7,7 @@
 //! activities and the exchange's announcements. [`NseClient`] fetches the
 //! announcements from NSE's website.
 
+mod bonus_check;
 mod known_events;
 mod nse;
 mod proposals;
@@ -15,7 +16,9 @@ pub use known_events::{
     merger_for, rename_for, KnownMerger, KnownRename, KNOWN_MERGERS, KNOWN_RENAMES,
 };
 
+pub use bonus_check::{confirmed_bonus_credits, FreeCredit};
 pub use nse::{NseClient, NSE_SOURCE};
+pub(crate) use proposals::action_symbol;
 
 pub use proposals::{
     parse_subject, propose_corporate_actions, propose_known_mergers, symbols_to_check, ActionKind,

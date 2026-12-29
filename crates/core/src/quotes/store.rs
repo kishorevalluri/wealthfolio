@@ -45,6 +45,11 @@ use crate::errors::Result;
 /// - `*_batch` - Operate on multiple assets efficiently
 #[async_trait]
 pub trait QuoteStore: Send + Sync {
+    /// Every quote saved under `source`.
+    fn get_quotes_by_source(&self, _source: &str) -> Result<Vec<Quote>> {
+        Ok(Vec::new())
+    }
+
     fn provider_history_reset_context(
         &self,
         _asset_id: &str,

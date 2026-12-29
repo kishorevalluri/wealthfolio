@@ -32,6 +32,8 @@ pub struct AssetHoldingInfo {
     pub market_value: f64,
     /// Whether this asset uses market pricing (vs manual)
     pub uses_market_pricing: bool,
+    /// Weekdays the price source takes to publish a day's price.
+    pub publication_lag_days: i64,
 }
 
 /// Health check that detects stale market prices.
@@ -175,7 +177,8 @@ impl PriceStalenessCheck {
                             holding.exchange_mic.as_deref(),
                             false,
                         );
-                        let days_stale = trading_days_since(*quote_time, effective_today);
+                        let days_stale = trading_days_since(*quote_time, effective_today)
+                            - holding.publication_lag_days;
 
                         if days_stale >= critical_trading_days {
                             error_assets.push(holding);
@@ -756,6 +759,7 @@ mod tests {
             exchange_mic: None,
             market_value: 10_000.0,
             uses_market_pricing: true,
+            publication_lag_days: 0,
         }];
 
         // Quote from Monday Jan 15 (2 trading days ago: Tue, Wed)
@@ -785,6 +789,7 @@ mod tests {
             exchange_mic: None,
             market_value: 10_000.0,
             uses_market_pricing: true,
+            publication_lag_days: 0,
         }];
 
         // Quote from Friday Jan 19 - should NOT be stale on Saturday
@@ -815,6 +820,7 @@ mod tests {
             exchange_mic: None,
             market_value: 10_000.0,
             uses_market_pricing: true,
+            publication_lag_days: 0,
         }];
 
         // Quote from Friday Jan 19 - should NOT be stale on Sunday
@@ -844,6 +850,7 @@ mod tests {
             exchange_mic: None,
             market_value: 10_000.0,
             uses_market_pricing: true,
+            publication_lag_days: 0,
         }];
 
         // Quote from Friday Jan 19 - only 1 trading day (Monday) has passed
@@ -871,6 +878,7 @@ mod tests {
             exchange_mic: None,
             market_value: 10_000.0,
             uses_market_pricing: true,
+            publication_lag_days: 0,
         }];
 
         // No quote at all
@@ -897,6 +905,7 @@ mod tests {
             exchange_mic: None,
             market_value: 10_000.0,
             uses_market_pricing: true,
+            publication_lag_days: 0,
         }];
 
         // Quote from 1 hour ago on the same day (0 trading days stale).
@@ -919,6 +928,7 @@ mod tests {
             exchange_mic: None,
             market_value: 500_000.0,
             uses_market_pricing: false, // Manual pricing
+            publication_lag_days: 0,
         }];
 
         // No quote (but it's manual, so should be OK)
@@ -940,6 +950,7 @@ mod tests {
             exchange_mic: None,
             market_value: 0.0,
             uses_market_pricing: false,
+            publication_lag_days: 0,
         }];
         let quote_times = HashMap::new();
 
@@ -967,6 +978,7 @@ mod tests {
             exchange_mic: None,
             market_value: 10_000.0,
             uses_market_pricing: true,
+            publication_lag_days: 0,
         }];
 
         // Quote from Friday Jan 19 (5 trading days ago: Mon, Tue, Wed, Thu, Fri)
@@ -1057,5 +1069,28 @@ mod tests {
             .unwrap()
             .iter()
             .any(|item| item.name == "car"));
+    }
+
+    #[test]
+    fn a_fund_price_is_allowed_to_arrive_late() {
+        let check = PriceStalenessCheck::new();
+        let quote = Utc.with_ymd_and_hms(2026, 12, 24, 12, 0, 0).unwrap();
+        let now = Utc.with_ymd_and_hms(2026, 12, 29, 12, 0, 0).unwrap();
+        let ctx = HealthContext::with_timestamp(HealthConfig::default(), "INR", 1000.0, now);
+        let mut fund = AssetHoldingInfo {
+            asset_id: "FUND-X".to_string(),
+            symbol: "FUNDX".to_string(),
+            name: None,
+            exchange_mic: None,
+            market_value: 1000.0,
+            uses_market_pricing: true,
+            publication_lag_days: 2,
+        };
+        let times = HashMap::from([("FUND-X".to_string(), quote)]);
+        assert!(check
+            .analyze(std::slice::from_ref(&fund), &times, &ctx)
+            .is_empty());
+        fund.publication_lag_days = 0;
+        assert_eq!(check.analyze(&[fund], &times, &ctx).len(), 1);
     }
 }
