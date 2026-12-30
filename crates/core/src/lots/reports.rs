@@ -147,6 +147,7 @@ pub async fn compute_indian_report(
     base_currency: &str,
     fy_start_year: i32,
     today: NaiveDate,
+    earlier_losses: Option<&super::EarlierYearLosses>,
 ) -> Result<IndianReport> {
     let account_ids: Vec<String> = accounts.iter().map(|a| a.id.clone()).collect();
     let mut report = IndianReport {
@@ -165,6 +166,7 @@ pub async fn compute_indian_report(
         account_service,
         &account_ids,
         fy_start_year,
+        earlier_losses,
     )
     .await?;
     let plan = compute_indian_harvest_plan(
@@ -175,6 +177,7 @@ pub async fn compute_indian_report(
         quote_service,
         &account_ids,
         today,
+        earlier_losses,
     )
     .await?;
     let tax_view: HashMap<(&str, &str), _> = plan

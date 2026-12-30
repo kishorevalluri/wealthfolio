@@ -7,8 +7,9 @@ use serde_json::Value;
 
 use super::{
     calculate_indian_capital_gains, summarize_other_sources, IndianAssetTaxClassification,
-    IndianDisposalCharges, IndianLossesBroughtForward, IndianTaxAssetInfo, IndianTaxYearSummary,
-    LotDisposal, LotFmv2018, LotRecord, LotRepositoryTrait,
+    IndianDisposalCharges, IndianLossCarriedForward, IndianLossesBroughtForward,
+    IndianTaxAssetInfo, IndianTaxYearSummary, LotDisposal, LotFmv2018, LotRecord,
+    LotRepositoryTrait,
 };
 use crate::accounts::{account_types, Account, AccountServiceTrait, TrackingMode};
 use crate::activities::{
@@ -527,14 +528,39 @@ pub fn is_lot_carried_on(activity: &Activity) -> bool {
     activity.effective_type().trim() == ACTIVITY_TYPE_TRANSFER_OUT || is_conversion_row(activity)
 }
 
-/// Years a capital loss can be carried forward (Section 74).
-const LOSS_CARRY_YEARS: i32 = 8;
+use super::earlier_losses::{EarlierYearLosses, LOSS_CARRY_YEARS};
 
 /// Capital loss of one financial year not yet set off.
 struct LossYear {
     year: i32,
     stcl: Decimal,
     ltcl: Decimal,
+    /// Typed in from the user's return rather than worked out here.
+    from_return: bool,
+}
+
+/// The year of the chain (which runs over the eight years before
+/// `fy_start_year` and that year) whose losses brought forward are the ones
+/// typed in from the return: the year after the return, or the chain's first
+/// year when the return is older.
+fn return_losses_seed_year(earlier: &EarlierYearLosses, fy_start_year: i32) -> i32 {
+    (earlier.return_fy_start_year + 1).max(fy_start_year - LOSS_CARRY_YEARS)
+}
+
+/// The losses typed in from a return, as the chain's losses for the year
+/// after it.
+fn losses_from_return(earlier: &EarlierYearLosses) -> Vec<LossYear> {
+    earlier
+        .losses
+        .iter()
+        .filter(|l| !l.short_term.is_zero() || !l.long_term.is_zero())
+        .map(|l| LossYear {
+            year: l.loss_fy_start_year,
+            stcl: l.short_term.max(Decimal::ZERO),
+            ltcl: l.long_term.max(Decimal::ZERO),
+            from_return: true,
+        })
+        .collect()
 }
 
 /// Takes the brought-forward losses `summary` set off from the oldest years
@@ -556,7 +582,12 @@ fn carry_losses_forward(losses: &mut Vec<LossYear>, summary: &IndianTaxYearSumma
     let ltcl = (summary.ltcl_carried_forward - lt_left_before).max(Decimal::ZERO);
     losses.retain(|l| !l.stcl.is_zero() || !l.ltcl.is_zero());
     if !stcl.is_zero() || !ltcl.is_zero() {
-        losses.push(LossYear { year, stcl, ltcl });
+        losses.push(LossYear {
+            year,
+            stcl,
+            ltcl,
+            from_return: false,
+        });
     }
 }
 
@@ -772,6 +803,7 @@ pub async fn compute_indian_tax_summary(
     account_service: &dyn AccountServiceTrait,
     account_ids: &[String],
     fy_start_year: i32,
+    earlier_losses: Option<&EarlierYearLosses>,
 ) -> Result<IndianTaxYearSummary> {
     let empty = || IndianTaxYearSummary {
         fy_start_year,
@@ -845,10 +877,20 @@ pub async fn compute_indian_tax_summary(
 
     // Section 74: a loss is carried forward for eight years. Work through the
     // earlier years in order, so each year's unabsorbed loss reaches this one.
+    // Losses typed in from a return replace the chain's own the year after
+    // that return: the sales recorded here may not reach back that far.
+    let first_year = fy_start_year - LOSS_CARRY_YEARS;
+    let from_return = earlier_losses.filter(|e| e.return_fy_start_year < fy_start_year);
+    let seed_year = from_return.map(|e| return_losses_seed_year(e, fy_start_year));
     let mut losses: Vec<LossYear> = Vec::new();
     let mut disposals = Vec::new();
     let mut summary = empty();
-    for year in (fy_start_year - LOSS_CARRY_YEARS)..=fy_start_year {
+    for year in first_year..=fy_start_year {
+        if let (Some(earlier), Some(seed)) = (from_return, seed_year) {
+            if year == seed {
+                losses = losses_from_return(earlier);
+            }
+        }
         let (Some(start_date_exclusive), Some(end_date_inclusive)) = (
             NaiveDate::from_ymd_opt(year, 3, 31),
             NaiveDate::from_ymd_opt(year + 1, 3, 31),
@@ -915,6 +957,17 @@ pub async fn compute_indian_tax_summary(
     losses.retain(|l| l.year > fy_start_year - LOSS_CARRY_YEARS);
     summary.stcl_carried_forward = losses.iter().map(|l| l.stcl).sum();
     summary.ltcl_carried_forward = losses.iter().map(|l| l.ltcl).sum();
+    summary.losses_from_return_fy = from_return.map(|e| e.return_fy_start_year);
+    summary.losses_by_year = losses
+        .iter()
+        .map(|l| IndianLossCarriedForward {
+            loss_fy_start_year: l.year,
+            short_term: l.stcl,
+            long_term: l.ltcl,
+            last_fy_start_year: l.year + LOSS_CARRY_YEARS,
+            from_return: l.from_return,
+        })
+        .collect();
     let scope_accounts = account_service.get_accounts_by_ids(account_ids)?;
     let taxable_income_rows = without_provident_fund_rows(&activities, &scope_accounts);
     // India's tax dates: EPF/PPF rows are read as Indian calendar days.
@@ -1533,6 +1586,68 @@ mod tests {
         assert_eq!(kept, vec!["savings".to_string()]);
     }
 
+    fn typed_in(return_fy: i32, losses: Vec<(i32, Decimal, Decimal)>) -> EarlierYearLosses {
+        EarlierYearLosses {
+            scope_key: "all".into(),
+            return_fy_start_year: return_fy,
+            losses: losses
+                .into_iter()
+                .map(|(y, st, lt)| crate::lots::EarlierYearLoss {
+                    loss_fy_start_year: y,
+                    short_term: st,
+                    long_term: lt,
+                })
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn typed_in_losses_start_the_year_after_the_return() {
+        let earlier = typed_in(2024, vec![(2022, dec!(100), dec!(0))]);
+        assert_eq!(return_losses_seed_year(&earlier, 2026), 2025);
+        // A return older than the chain's first year starts the chain.
+        let old = typed_in(2015, vec![(2014, dec!(1), dec!(0))]);
+        assert_eq!(return_losses_seed_year(&old, 2025), 2017);
+    }
+
+    // The chain after a typed-in return: the return's losses are used
+    // oldest first, this year's own loss joins them, and each lasts eight
+    // years from the year it arose in.
+    #[test]
+    fn typed_in_losses_flow_through_later_years() {
+        let earlier = typed_in(
+            2023,
+            vec![(2016, dec!(40), dec!(0)), (2022, dec!(60), dec!(25))],
+        );
+        let mut losses = losses_from_return(&earlier);
+        assert!(losses.iter().all(|l| l.from_return));
+
+        // FY 2024-25: 50 of short-term loss set off, a long-term loss of 10.
+        losses.retain(|l| l.year >= 2024 - LOSS_CARRY_YEARS);
+        let fy2024 = IndianTaxYearSummary {
+            stcl_brought_forward_set_off: dec!(50),
+            stcl_carried_forward: dec!(50),
+            ltcl_carried_forward: dec!(35),
+            ..Default::default()
+        };
+        carry_losses_forward(&mut losses, &fy2024, 2024);
+        let left: Vec<_> = losses
+            .iter()
+            .map(|l| (l.year, l.stcl, l.ltcl, l.from_return))
+            .collect();
+        assert_eq!(
+            left,
+            vec![
+                (2022, dec!(50), dec!(25), true),
+                (2024, dec!(0), dec!(10), false),
+            ]
+        );
+
+        // The FY 2016-17 loss would have run out after FY 2024-25 anyway.
+        losses.retain(|l| l.year >= 2025 - LOSS_CARRY_YEARS);
+        assert_eq!(losses.len(), 2);
+    }
+
     #[test]
     fn losses_are_used_oldest_first_and_new_ones_added() {
         let mut losses = vec![
@@ -1540,11 +1655,13 @@ mod tests {
                 year: 2017,
                 stcl: dec!(10),
                 ltcl: dec!(5),
+                from_return: true,
             },
             LossYear {
                 year: 2020,
                 stcl: dec!(20),
                 ltcl: Decimal::ZERO,
+                from_return: false,
             },
         ];
         let summary = IndianTaxYearSummary {

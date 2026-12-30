@@ -59,6 +59,7 @@ import {
   missingPurchasePayload,
 } from "../health/components/add-purchase-dialog";
 import { AisReconciliationCard } from "./components/ais-reconciliation-card";
+import { EarlierLossesCard } from "./components/earlier-losses-card";
 import { DualRegimeOptimizer } from "./components/dual-regime-optimizer";
 import { HarvestCard } from "./components/harvest-card";
 import { SalesWorkingsTable } from "./components/sales-workings-table";
@@ -352,68 +353,6 @@ function IntradayCard({ summary }: { summary: IndianTaxYearSummary }) {
           exports. Charges, including STT, are already deducted. A loss can only be set off against
           speculative income and carried forward for four years (Section 73).
         </p>
-      </CardContent>
-    </Card>
-  );
-}
-
-// ── Carry-Forward Loss Card ───────────────────────────────────────────────────
-
-function CarryForwardCard({ summary }: { summary: IndianTaxYearSummary }) {
-  const stcl = parseFloat(summary.stclCarriedForward) || 0;
-  const ltcl = parseFloat(summary.ltclCarriedForward) || 0;
-  const stclSetOff = parseFloat(summary.stclBroughtForwardSetOff ?? "") || 0;
-  const ltclSetOff = parseFloat(summary.ltclBroughtForwardSetOff ?? "") || 0;
-
-  if (stcl === 0 && ltcl === 0 && stclSetOff === 0 && ltclSetOff === 0) return null;
-
-  return (
-    <Card className="border-warning-subtle-border bg-warning-subtle">
-      <CardHeader className="pb-2">
-        <CardTitle className="flex items-center gap-2 text-sm font-medium">
-          <Icons.AlertTriangle className="text-warning h-4 w-4" />
-          Capital Losses Carried Forward
-        </CardTitle>
-      </CardHeader>
-      <CardContent>
-        <div className="space-y-2 text-sm">
-          {stcl > 0 && (
-            <div className="flex justify-between">
-              <span className="text-muted-foreground">Short-term loss to carry forward</span>
-              <span className="text-loss">
-                <AmountDisplay value={stcl} currency="INR" isHidden={false} />
-              </span>
-            </div>
-          )}
-          {ltcl > 0 && (
-            <div className="flex justify-between">
-              <span className="text-muted-foreground">Long-term loss to carry forward</span>
-              <span className="text-loss">
-                <AmountDisplay value={ltcl} currency="INR" isHidden={false} />
-              </span>
-            </div>
-          )}
-          {stclSetOff > 0 && (
-            <div className="flex justify-between">
-              <span className="text-muted-foreground">
-                Earlier short-term loss set off this year
-              </span>
-              <AmountDisplay value={stclSetOff} currency="INR" isHidden={false} />
-            </div>
-          )}
-          {ltclSetOff > 0 && (
-            <div className="flex justify-between">
-              <span className="text-muted-foreground">
-                Earlier long-term loss set off this year
-              </span>
-              <AmountDisplay value={ltclSetOff} currency="INR" isHidden={false} />
-            </div>
-          )}
-          <p className="text-muted-foreground pt-1 text-xs">
-            Losses are carried forward for up to 8 years. Earlier losses come from the sales
-            recorded here for earlier years; check them against Schedule CFL of your last return.
-          </p>
-        </div>
       </CardContent>
     </Card>
   );
@@ -968,7 +907,7 @@ export default function TaxPage() {
 
         {harvest}
 
-        <CarryForwardCard summary={summary} />
+        <EarlierLossesCard summary={summary} filter={accountFilter} currentFy={currentFY} />
         <ProvidentFundCard summary={summary} />
         <OtherSourcesCard summary={summary} />
 
@@ -1041,7 +980,7 @@ export default function TaxPage() {
       {harvest}
 
       {/* Carry-forward losses */}
-      <CarryForwardCard summary={summary} />
+      <EarlierLossesCard summary={summary} filter={accountFilter} currentFy={currentFY} />
 
       <ProvidentFundCard summary={summary} />
 

@@ -400,6 +400,7 @@ fn taxable_gains(summary: &IndianTaxYearSummary) -> (Decimal, Decimal) {
 
 /// Works out the year's harvesting plan from the open lots of `account_ids`,
 /// valued at each asset's latest price. Only rupee lots are included.
+#[allow(clippy::too_many_arguments)]
 pub async fn compute_indian_harvest_plan(
     lots_repo: &dyn LotRepositoryTrait,
     asset_service: &dyn AssetServiceTrait,
@@ -408,6 +409,7 @@ pub async fn compute_indian_harvest_plan(
     quote_service: &dyn QuoteServiceTrait,
     account_ids: &[String],
     today: NaiveDate,
+    earlier_losses: Option<&super::EarlierYearLosses>,
 ) -> Result<IndianHarvestPlan> {
     let fy = financial_year_of(today);
     let mut plan = IndianHarvestPlan {
@@ -428,6 +430,7 @@ pub async fn compute_indian_harvest_plan(
         account_service,
         account_ids,
         fy,
+        earlier_losses,
     )
     .await?;
     plan.exemption_used = summary.sec_112a_exemption_applied;

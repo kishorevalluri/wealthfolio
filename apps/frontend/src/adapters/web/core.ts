@@ -69,6 +69,8 @@ export const COMMANDS: CommandMap = {
   get_indian_tax_summary: { method: "POST", path: "/tax/indian/summary/query" },
   fill_missing_fmv_2018: { method: "POST", path: "/tax/indian/fmv-2018/fill" },
   get_indian_harvest_plan: { method: "POST", path: "/tax/indian/harvest/query" },
+  get_indian_earlier_losses: { method: "POST", path: "/tax/indian/earlier-losses/query" },
+  save_indian_earlier_losses: { method: "PUT", path: "/tax/indian/earlier-losses" },
   get_indian_report: { method: "POST", path: "/tax/indian/report/query" },
   get_nse_corporate_action_proposals: { method: "POST", path: "/corporate-actions/nse/proposals" },
   get_known_merger_proposals: { method: "POST", path: "/corporate-actions/mergers/proposals" },
@@ -801,9 +803,19 @@ export const invoke = async <T>(command: string, payload?: Record<string, unknow
       body = JSON.stringify({ filter: p?.filter ?? null, financialYear: p?.financialYear ?? null });
       break;
     }
-    case "get_indian_harvest_plan": {
+    case "get_indian_harvest_plan":
+    case "get_indian_earlier_losses": {
       const p = payload as { filter?: unknown };
       body = JSON.stringify({ filter: p?.filter ?? null });
+      break;
+    }
+    case "save_indian_earlier_losses": {
+      const p = payload as { filter?: unknown; returnFyStartYear: number; losses: unknown[] };
+      body = JSON.stringify({
+        filter: p?.filter ?? null,
+        returnFyStartYear: p.returnFyStartYear,
+        losses: p.losses ?? [],
+      });
       break;
     }
     case "get_indian_tax_summary": {

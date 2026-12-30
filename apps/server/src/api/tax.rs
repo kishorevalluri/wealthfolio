@@ -3,7 +3,7 @@ use std::sync::Arc;
 use crate::{error::ApiResult, main_lib::AppState};
 use axum::{
     extract::Query,
-    routing::{get, post},
+    routing::{get, post, put},
     Json, Router,
 };
 use chrono::Datelike;
@@ -17,8 +17,10 @@ use wealthfolio_core::{
     lots::{
         build_cleartax_workbook, build_indian_report_workbook, cleartax_file_name,
         compute_indian_harvest_plan, compute_indian_report, compute_indian_tax_summary,
-        fill_missing_fmv_2018, indian_report_file_name, indian_today, to_schedule_cg_rows,
-        Fmv2018FillResult, IndianHarvestPlan, IndianReport, IndianTaxYearSummary,
+        earlier_year_losses_for_scope, earlier_year_losses_view, fill_missing_fmv_2018,
+        indian_report_file_name, indian_today, save_earlier_year_losses_input, to_schedule_cg_rows,
+        EarlierYearLosses, EarlierYearLossesInput, EarlierYearLossesView, Fmv2018FillResult,
+        IndianHarvestPlan, IndianReport, IndianTaxYearSummary,
     },
     portfolios::AccountScope,
 };
@@ -67,6 +69,17 @@ fn resolve_tax_accounts(
     }
 }
 
+/// The earlier-year losses typed in for a scope (Section 74), if any.
+fn earlier_losses(
+    state: &AppState,
+    filter: Option<&AccountScope>,
+) -> ApiResult<Option<EarlierYearLosses>> {
+    Ok(earlier_year_losses_for_scope(
+        state.settings_service.as_ref(),
+        filter,
+    )?)
+}
+
 fn default_financial_year() -> i32 {
     let now = chrono::Utc::now();
     if now.month() >= 4 {
@@ -82,6 +95,11 @@ async fn get_indian_tax_summary_get(
     Query(q): Query<IndianTaxSummaryQuery>,
 ) -> ApiResult<Json<IndianTaxYearSummary>> {
     let account_ids = resolve_tax_accounts(&state, None, q.account_id.as_deref())?;
+    let scope = q
+        .account_id
+        .clone()
+        .map(|account_id| AccountScope::Account { account_id });
+    let earlier = earlier_losses(&state, scope.as_ref())?;
     if account_ids.is_empty() {
         return Ok(Json(IndianTaxYearSummary::default()));
     }
@@ -94,6 +112,7 @@ async fn get_indian_tax_summary_get(
         state.account_service.as_ref(),
         &account_ids,
         fy,
+        earlier.as_ref(),
     )
     .await?;
 
@@ -106,6 +125,7 @@ async fn get_indian_tax_summary_post(
     Json(body): Json<IndianTaxSummaryBody>,
 ) -> ApiResult<Json<IndianTaxYearSummary>> {
     let account_ids = resolve_tax_accounts(&state, body.filter.as_ref(), None)?;
+    let earlier = earlier_losses(&state, body.filter.as_ref())?;
     if account_ids.is_empty() {
         return Ok(Json(IndianTaxYearSummary::default()));
     }
@@ -118,6 +138,7 @@ async fn get_indian_tax_summary_post(
         state.account_service.as_ref(),
         &account_ids,
         fy,
+        earlier.as_ref(),
     )
     .await?;
 
@@ -133,6 +154,11 @@ async fn export_schedule_cg(
     use axum::response::IntoResponse;
 
     let account_ids = resolve_tax_accounts(&state, None, q.account_id.as_deref())?;
+    let scope = q
+        .account_id
+        .clone()
+        .map(|account_id| AccountScope::Account { account_id });
+    let earlier = earlier_losses(&state, scope.as_ref())?;
     let fy = q.financial_year.unwrap_or_else(default_financial_year);
 
     let summary = compute_indian_tax_summary(
@@ -142,6 +168,7 @@ async fn export_schedule_cg(
         state.account_service.as_ref(),
         &account_ids,
         fy,
+        earlier.as_ref(),
     )
     .await?;
 
@@ -174,6 +201,7 @@ async fn export_schedule_cg_post(
     use axum::response::IntoResponse;
 
     let account_ids = resolve_tax_accounts(&state, body.filter.as_ref(), None)?;
+    let earlier = earlier_losses(&state, body.filter.as_ref())?;
     let fy = body.financial_year.unwrap_or_else(default_financial_year);
 
     let summary = compute_indian_tax_summary(
@@ -183,6 +211,7 @@ async fn export_schedule_cg_post(
         state.account_service.as_ref(),
         &account_ids,
         fy,
+        earlier.as_ref(),
     )
     .await?;
 
@@ -224,6 +253,7 @@ async fn export_cleartax_post(
     use axum::response::IntoResponse;
 
     let account_ids = resolve_tax_accounts(&state, body.filter.as_ref(), None)?;
+    let earlier = earlier_losses(&state, body.filter.as_ref())?;
     let fy = body.financial_year.unwrap_or_else(default_financial_year);
     let summary = compute_indian_tax_summary(
         state.lots_repository.as_ref(),
@@ -232,6 +262,7 @@ async fn export_cleartax_post(
         state.account_service.as_ref(),
         &account_ids,
         fy,
+        earlier.as_ref(),
     )
     .await?;
 
@@ -310,6 +341,7 @@ async fn get_indian_harvest_plan(
 ) -> ApiResult<Json<IndianHarvestPlan>> {
     let body = body.map(|Json(b)| b).unwrap_or_default();
     let account_ids = resolve_tax_accounts(&state, body.filter.as_ref(), None)?;
+    let earlier = earlier_losses(&state, body.filter.as_ref())?;
     let plan = compute_indian_harvest_plan(
         state.lots_repository.as_ref(),
         state.asset_service.as_ref(),
@@ -318,6 +350,7 @@ async fn get_indian_harvest_plan(
         state.quote_service.as_ref(),
         &account_ids,
         indian_today(),
+        earlier.as_ref(),
     )
     .await?;
     Ok(Json(plan))
@@ -325,6 +358,7 @@ async fn get_indian_harvest_plan(
 
 async fn indian_report(state: &AppState, body: IndianTaxSummaryBody) -> ApiResult<IndianReport> {
     let account_ids = resolve_tax_accounts(state, body.filter.as_ref(), None)?;
+    let earlier = earlier_losses(state, body.filter.as_ref())?;
     let accounts = state.account_service.get_accounts_by_ids(&account_ids)?;
     let base = state
         .base_currency
@@ -343,6 +377,7 @@ async fn indian_report(state: &AppState, body: IndianTaxSummaryBody) -> ApiResul
         &base,
         fy,
         indian_today(),
+        earlier.as_ref(),
     )
     .await?)
 }
@@ -397,6 +432,34 @@ async fn fill_fmv_2018(
     Ok(Json(result))
 }
 
+#[derive(serde::Deserialize, Default)]
+pub struct EarlierLossesQueryBody {
+    pub filter: Option<AccountScope>,
+}
+
+/// POST /tax/indian/earlier-losses/query: the losses typed in from a return
+/// for a scope.
+async fn get_earlier_losses(
+    axum::Extension(state): axum::Extension<Arc<AppState>>,
+    body: Option<Json<EarlierLossesQueryBody>>,
+) -> ApiResult<Json<EarlierYearLossesView>> {
+    let body = body.map(|Json(b)| b).unwrap_or_default();
+    Ok(Json(earlier_year_losses_view(
+        state.settings_service.as_ref(),
+        body.filter.as_ref(),
+    )?))
+}
+
+/// PUT /tax/indian/earlier-losses: saves them (no losses clears them).
+async fn save_earlier_losses(
+    axum::Extension(state): axum::Extension<Arc<AppState>>,
+    Json(body): Json<EarlierYearLossesInput>,
+) -> ApiResult<Json<EarlierYearLossesView>> {
+    Ok(Json(
+        save_earlier_year_losses_input(state.settings_service.as_ref(), body).await?,
+    ))
+}
+
 pub fn router<S: Clone + Send + Sync + 'static>() -> Router<S> {
     Router::new()
         .route(
@@ -408,6 +471,8 @@ pub fn router<S: Clone + Send + Sync + 'static>() -> Router<S> {
             post(get_known_merger_proposals),
         )
         .route("/tax/indian/fmv-2018/fill", post(fill_fmv_2018))
+        .route("/tax/indian/earlier-losses/query", post(get_earlier_losses))
+        .route("/tax/indian/earlier-losses", put(save_earlier_losses))
         .route("/tax/indian/summary", get(get_indian_tax_summary_get))
         .route(
             "/tax/indian/summary/query",

@@ -18,6 +18,8 @@ import type {
   SnapshotInfo,
   AssetLotView,
   IndianTaxYearSummary,
+  EarlierYearLoss,
+  EarlierYearLossesView,
   Fmv2018FillResult,
   IndianHarvestPlan,
   IndianReport,
@@ -65,6 +67,26 @@ export const getIndianTaxSummary = async (
 /** Sets missing 31 Jan 2018 values from stored prices; never overwrites one. */
 export const fillMissingFmv2018 = async (): Promise<Fmv2018FillResult> => {
   return invoke<Fmv2018FillResult>("fill_missing_fmv_2018");
+};
+
+/** Capital losses of earlier years typed in from a return (Section 74). */
+export const getIndianEarlierLosses = async (
+  filter?: AccountScope,
+): Promise<EarlierYearLossesView> => {
+  return invoke<EarlierYearLossesView>("get_indian_earlier_losses", { filter });
+};
+
+/** Saves them for the scope; an empty list clears them. */
+export const saveIndianEarlierLosses = async (
+  filter: AccountScope | undefined,
+  returnFyStartYear: number,
+  losses: EarlierYearLoss[],
+): Promise<EarlierYearLossesView> => {
+  return invoke<EarlierYearLossesView>("save_indian_earlier_losses", {
+    filter,
+    returnFyStartYear,
+    losses,
+  });
 };
 
 export const getIndianHarvestPlan = async (filter?: AccountScope): Promise<IndianHarvestPlan> => {
