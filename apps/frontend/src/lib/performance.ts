@@ -40,17 +40,6 @@ export function performanceSummaryReturn(
   return numberOrNull(result.summary.percent);
 }
 
-export function simpleReturnFromNetContribution(
-  returnAmount: number | null | undefined,
-  netContribution: number | null | undefined,
-): number | null {
-  const amount = numberOrNull(returnAmount);
-  const contribution = numberOrNull(netContribution);
-  if (amount == null || contribution == null || contribution <= 0) return null;
-
-  return amount / contribution;
-}
-
 export function shouldDisplayAnnualizedPerformanceReturn(
   result: PerformanceResult | null | undefined,
 ): boolean {
