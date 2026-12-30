@@ -204,7 +204,15 @@ vi.mock("@wealthfolio/ui", async () => {
       Pencil: Icon,
       Plus: Icon,
     },
-    IntervalSelector: () => <div>interval-selector</div>,
+    IntervalSelector: ({
+      onIntervalSelect,
+    }: {
+      onIntervalSelect?: (code: string, description: string, range: undefined) => void;
+    }) => (
+      <button type="button" onClick={() => onIntervalSelect?.("ALL", "All time", undefined)}>
+        interval-all
+      </button>
+    ),
     Page: Passthrough,
     PageContent: Passthrough,
     PageHeader: ({ children }: { children?: React.ReactNode }) => <header>{children}</header>,
@@ -608,6 +616,61 @@ describe("AccountPage", () => {
 
     expect(screen.getByText("snapshot-history")).toBeInTheDocument();
   });
+  it("shows the engine's return for All, not gain divided by net money in", () => {
+    // Made-up account: sales were booked as money out, so net money in fell
+    // to 5 while the account is worth 125. Gain / net money in would be 2400%.
+    mockUseValuationHistory.mockReturnValue({
+      valuationHistory: [createHistoricalValuation({ totalValue: 125, netContribution: 5 })],
+      isLoading: false,
+      error: null,
+    } as unknown as ReturnType<typeof useValuationHistory>);
+    mockUseCurrentValuation.mockReturnValue({
+      currentValuation: {
+        summary: createCurrentSummary({ totalValueBase: 125 }),
+        accounts: [createCurrentAccountValuation({ totalValue: 125 })],
+      },
+      isLoading: false,
+      isFetching: false,
+      error: null,
+    } as unknown as ReturnType<typeof useCurrentValuation>);
+    mockUseCalculatePerformanceHistory.mockReturnValue({
+      data: [createPerformanceResult({ percent: 0.12 })],
+      isLoading: false,
+      hasErrors: false,
+      errorMessages: [],
+    } as unknown as ReturnType<typeof useCalculatePerformanceHistory>);
+
+    render(<AccountPage />);
+    fireEvent.click(screen.getByText("interval-all"));
+
+    const gainRow = screen.getByTestId("account-gain-row");
+    expect(gainRow).toHaveTextContent("gain-amount:120");
+    expect(gainRow).toHaveTextContent("gain-percent:0.12");
+    expect(gainRow).not.toHaveTextContent("gain-percent:24");
+  });
+
+  it("shows no percentage for All when the engine has no return", () => {
+    mockUseValuationHistory.mockReturnValue({
+      valuationHistory: [createHistoricalValuation({ totalValue: 125, netContribution: 5 })],
+      isLoading: false,
+      error: null,
+    } as unknown as ReturnType<typeof useValuationHistory>);
+    mockUseCurrentValuation.mockReturnValue({
+      currentValuation: {
+        summary: createCurrentSummary({ totalValueBase: 125 }),
+        accounts: [createCurrentAccountValuation({ totalValue: 125 })],
+      },
+      isLoading: false,
+      isFetching: false,
+      error: null,
+    } as unknown as ReturnType<typeof useCurrentValuation>);
+
+    render(<AccountPage />);
+    fireEvent.click(screen.getByText("interval-all"));
+
+    expect(screen.getByTestId("account-gain-row")).not.toHaveTextContent("gain-percent:");
+  });
+
   it("uses the configured calendar day for the initial account range", () => {
     vi.useFakeTimers();
     try {
@@ -770,8 +833,25 @@ function createCurrentSummary(overrides: {
   };
 }
 
-function createPerformanceResult(): PerformanceResult {
+function createPerformanceResult(options: { percent?: number } = {}): PerformanceResult {
+  const summary =
+    options.percent == null
+      ? {}
+      : {
+          summary: {
+            amount: null,
+            percent: options.percent,
+            method: "timeWeighted",
+            basis: "marketValue",
+            quality: "ok",
+            amountStatus: "unavailable",
+            percentStatus: "complete",
+            basisStatus: "complete",
+            reasons: [],
+          } as PerformanceResult["summary"],
+        };
   return {
+    ...summary,
     scope: { id: "account-1", currency: "USD" },
     mode: "valueReturn",
     returns: { valueReturn: null },

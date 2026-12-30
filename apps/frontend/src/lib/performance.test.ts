@@ -5,7 +5,6 @@ import {
   performancePeriodPnl,
   performanceSummaryReturn,
   shouldDisplayAnnualizedPerformanceReturn,
-  simpleReturnFromNetContribution,
 } from "./performance";
 
 const baseResult = (): PerformanceResult => ({
@@ -139,17 +138,6 @@ describe("performanceSummaryReturn", () => {
     result.summary!.basisStatus = "partialUnknown";
 
     expect(performanceSummaryReturn(result)).toBe(0.12);
-  });
-});
-
-describe("simpleReturnFromNetContribution", () => {
-  it("divides return amount by net contribution", () => {
-    expect(simpleReturnFromNetContribution(75_000, 188_000)).toBeCloseTo(0.3989, 4);
-  });
-
-  it("returns null when net contribution is not positive", () => {
-    expect(simpleReturnFromNetContribution(75_000, 0)).toBeNull();
-    expect(simpleReturnFromNetContribution(75_000, -100)).toBeNull();
   });
 });
 

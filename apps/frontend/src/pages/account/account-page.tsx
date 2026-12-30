@@ -46,11 +46,7 @@ import {
   HoldingType,
   isLiabilityAccountType,
 } from "@/lib/constants";
-import {
-  performanceSummaryReturn,
-  performancePeriodPnl,
-  simpleReturnFromNetContribution,
-} from "@/lib/performance";
+import { performanceSummaryReturn, performancePeriodPnl } from "@/lib/performance";
 import { getPerformanceDateRangeForRequest } from "@/lib/performance-date-range";
 import { QueryKeys } from "@/lib/query-keys";
 import { useSettingsContext } from "@/lib/settings-provider";
@@ -620,10 +616,6 @@ const AccountPage = () => {
   const allTimeReturnAmount = metricsValuation
     ? metricsValuation.totalValue - metricsValuation.netContribution
     : null;
-  const allTimeSimpleReturn = simpleReturnFromNetContribution(
-    allTimeReturnAmount,
-    metricsValuation?.netContribution,
-  );
   const gainLossAmountToDisplay =
     selectedIntervalCode === "ALL" && !isHoldingsMode
       ? allTimeReturnAmount
@@ -675,25 +667,12 @@ const AccountPage = () => {
     setSelectedIntervalCode(code);
   };
 
-  const percentageToDisplay = useMemo(() => {
-    // Holdings mode has no transaction cash-flow history, so show value return.
-    if (isHoldingsMode) {
-      return frontendSummaryReturn;
-    }
-    if (selectedIntervalCode === "ALL") {
-      return allTimeSimpleReturn;
-    }
-    if (accountPerformance) {
-      return performanceSummaryReturn(accountPerformance);
-    }
-    return null;
-  }, [
-    accountPerformance,
-    selectedIntervalCode,
-    frontendSummaryReturn,
-    allTimeSimpleReturn,
-    isHoldingsMode,
-  ]);
+  // Every period, "All" included, shows the engine's summary return
+  // (time-weighted in transactions mode, value return in holdings mode).
+  // Gain divided by net money in is not used for "All": statement imports
+  // book money out after each sale, which shrinks net money in and inflates
+  // that ratio. The rupee gain above still uses value minus net money in.
+  const percentageToDisplay = frontendSummaryReturn;
 
   const handleAccountSwitch = (selectedAccount: Account) => {
     navigate(`/accounts/${selectedAccount.id}`);
