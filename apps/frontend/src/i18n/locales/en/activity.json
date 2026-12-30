@@ -491,7 +491,7 @@
     "demerger_hint": "Leave empty for a conversion. For a demerger, the original shares stay and this percentage of their cost, as the company announced it, moves to the new shares. Both keep the original purchase dates.",
     "button_estimate_demerger_share": "Estimate from market prices",
     "demerger_estimate": "Estimated from closing prices on {{date}}: {{percent}}% of the cost moves to the new shares. If the company announced a ratio, use that instead.",
-    "demerger_estimate_none": "No stored prices for both shares on or after this date yet. Enter the ratio from the company's announcement.",
+    "demerger_estimate_none": "No usable prices for both shares within 30 days of this date (prices restated for later splits are not used). Enter the ratio from the company's announcement.",
     "button_add_conversion": "Add Fund Conversion",
     "warn_converting_more_than_held": "You are converting {{converting}} units, but this account holds {{available}} today.",
     "err_conversion_same_asset": "Choose a different asset to convert into.",

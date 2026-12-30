@@ -13,8 +13,8 @@ use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 
 use super::{
-    classify_asset_for_indian_tax, extract_fmv_2018, merger_lot_fmv_2018,
-    IndianAssetTaxClassification, LotRecord, LotRepositoryTrait,
+    asset_splits, classify_asset_for_indian_tax, extract_fmv_2018, merger_lot_fmv_2018,
+    splits_after, IndianAssetTaxClassification, LotRecord, LotRepositoryTrait,
 };
 use crate::activities::{
     Activity, ActivityServiceTrait, NewActivity, ACTIVITY_SUBTYPE_BONUS,
@@ -179,6 +179,8 @@ pub fn plan_fmv_2018_fill(
         .filter_map(|a| a.asset_id.as_deref())
         .collect();
 
+    let splits = asset_splits(activities);
+
     let mut plan = Fmv2018FillPlan::default();
     for id in needed {
         let Some(asset) = by_id.get(id.as_str()) else {
@@ -196,8 +198,11 @@ pub fn plan_fmv_2018_fill(
             continue;
         };
         // NSE's daily price files are as traded, so their 31 Jan 2018 price
-        // is the value of a share as then held, whatever happened after.
-        // Other providers fold later splits, bonuses and demergers in.
+        // is the value of a share as then held, whatever happened after; it
+        // is stored per unit after the asset's splits, like every value (a
+        // bonus issue adds new lots and leaves the old shares' value as is,
+        // and a demerger's split of value is worked out per lot). Other
+        // providers fold later splits, bonuses and demergers in.
         let as_traded = quote.data_source == DATA_SOURCE_NSE_BHAVCOPY;
         if rescaled.contains(id.as_str()) && !as_traded {
             plan.skipped.push(skip(
@@ -220,6 +225,11 @@ pub fn plan_fmv_2018_fill(
         let Some(value) = fmv_from_quote(classification, quote.high, quote.close) else {
             plan.skipped.push(skip("the stored price is zero"));
             continue;
+        };
+        let value = if as_traded {
+            (value / splits_after(&splits, &id, cutoff())).round_dp(4)
+        } else {
+            value
         };
         plan.fill.push(Fmv2018Filled {
             asset_id: id.clone(),
@@ -448,8 +458,10 @@ mod tests {
             asset("demerged", serde_json::json!({})),
         ];
         let lots = vec![lot("split", "2017-06-01"), lot("demerged", "2017-06-01")];
+        let mut split = activity("split", "SPLIT", None, "2019-01-01");
+        split.quantity = Some(dec!(2));
         let activities = vec![
-            activity("split", "SPLIT", None, "2019-01-01"),
+            split,
             activity("demerged", "ADJUSTMENT", Some("SPIN_OFF_OUT"), "2021-01-01"),
         ];
         let nse = |id: &str| {
@@ -459,8 +471,15 @@ mod tests {
         };
         let quotes: HashMap<_, _> = [nse("split"), nse("demerged")].into();
         let plan = plan_fmv_2018_fill(&assets, &lots, &activities, &quotes);
-        let filled: Vec<_> = plan.fill.iter().map(|f| f.asset_id.as_str()).collect();
-        assert_eq!(filled, vec!["demerged", "split"]);
+        let filled: Vec<_> = plan
+            .fill
+            .iter()
+            .map(|f| (f.asset_id.as_str(), f.value))
+            .collect();
+        // The value is per unit after the asset's splits: 120 a share as
+        // traded is 60 a share after the 2 for 1 split. A demerger's split
+        // of value is worked out per lot, so the parent keeps its whole value.
+        assert_eq!(filled, vec![("demerged", dec!(120)), ("split", dec!(60))]);
         assert!(plan.skipped.is_empty());
     }
 

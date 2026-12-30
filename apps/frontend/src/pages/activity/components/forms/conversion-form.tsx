@@ -8,7 +8,7 @@ import { Alert, AlertDescription } from "@wealthfolio/ui/components/ui/alert";
 import { Button } from "@wealthfolio/ui/components/ui/button";
 import { Icons } from "@wealthfolio/ui/components/ui/icons";
 import type { TFunction } from "i18next";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { FormProvider, useForm, type Resolver } from "react-hook-form";
 import { useTranslation } from "react-i18next";
 import { z } from "zod";
@@ -222,27 +222,48 @@ export function ConversionForm({
 
   // A demerger's cost share estimated from stored prices, for the user to
   // check against the company's announced ratio.
-  const [estimateNote, setEstimateNote] = useState<string | null>(null);
+  // The note belongs to the inputs it was worked out for: it hides once they
+  // change, and an answer that comes back after a change is dropped.
+  const [estimateResult, setEstimateResult] = useState<{ key: string; note: string } | null>(null);
   const [isEstimating, setIsEstimating] = useState(false);
   const toExistingAssetId = watch("toExistingAssetId");
   const toQuantity = watch("toQuantity");
   const activityDate = watch("activityDate");
+  const estimateDate = activityDate instanceof Date ? activityDate : new Date(activityDate);
+  const estimateDay = Number.isNaN(estimateDate.getTime())
+    ? ""
+    : `${estimateDate.getFullYear()}-${String(estimateDate.getMonth() + 1).padStart(2, "0")}-${String(estimateDate.getDate()).padStart(2, "0")}`;
+  const estimateKey = [
+    fromExistingAssetId,
+    toExistingAssetId,
+    fromQuantity,
+    toQuantity,
+    estimateDay,
+  ].join("|");
+  const latestEstimateKey = useRef(estimateKey);
+  latestEstimateKey.current = estimateKey;
+  const estimateNote = estimateResult?.key === estimateKey ? estimateResult.note : null;
   const canEstimate =
     !!fromExistingAssetId &&
     !!toExistingAssetId &&
     Number(fromQuantity) > 0 &&
-    Number(toQuantity) > 0;
+    Number(toQuantity) > 0 &&
+    !!estimateDay;
   const estimateCostShare = async () => {
     if (!fromExistingAssetId || !toExistingAssetId) return;
+    const key = estimateKey;
+    const day = estimateDay;
+    const setEstimateNote = (note: string) => {
+      if (latestEstimateKey.current === key) setEstimateResult({ key, note });
+    };
     setIsEstimating(true);
-    setEstimateNote(null);
+    setEstimateResult(null);
     try {
       const [parentQuotes, childQuotes] = await Promise.all([
         getQuoteHistory(fromExistingAssetId),
         getQuoteHistory(toExistingAssetId),
       ]);
-      const date = activityDate instanceof Date ? activityDate : new Date(activityDate);
-      const day = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+      if (latestEstimateKey.current !== key) return;
       const estimate = estimateDemergerCostShare(
         parentQuotes,
         childQuotes,

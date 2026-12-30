@@ -3229,6 +3229,8 @@ export interface IndianGainWorkings {
   fmvSourceAssetId?: string | null;
   /** After a demerger, the share of the parent's cost and 31 Jan 2018 value this lot carries. */
   demergerShare?: string | null;
+  /** With a demerger share: the lot is the new company's shares (else the parent's, or came from them). */
+  demergerReceived?: boolean;
 }
 
 /** One line of the year's walk from gains to tax: one section at one rate. */

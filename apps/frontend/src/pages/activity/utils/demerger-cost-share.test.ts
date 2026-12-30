@@ -47,4 +47,17 @@ describe("estimateDemergerCostShare", () => {
       estimateDemergerCostShare(parent, [quote("child", "2024-05-20", 5)], 0, 50, "2024-05-02"),
     ).toBeNull();
   });
+
+  it("skips restated or cost prices, other currencies and days long after", () => {
+    const child = [quote("child", "2024-05-02", 500)];
+    const yahooParent = parent.map((q) => ({ ...q, dataSource: "YAHOO" }));
+    expect(estimateDemergerCostShare(yahooParent, child, 100, 50, "2024-05-02")).toBeNull();
+    const costChild = child.map((q) => ({ ...q, dataSource: "COST" }));
+    expect(estimateDemergerCostShare(parent, costChild, 100, 50, "2024-05-02")).toBeNull();
+    const usdChild = child.map((q) => ({ ...q, currency: "USD" }));
+    expect(estimateDemergerCostShare(parent, usdChild, 100, 50, "2024-05-02")).toBeNull();
+    const late = [quote("child", "2024-07-15", 500)];
+    const lateParent = [...parent, quote("parent", "2024-07-15", 750)];
+    expect(estimateDemergerCostShare(lateParent, late, 100, 50, "2024-05-02")).toBeNull();
+  });
 });

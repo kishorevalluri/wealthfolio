@@ -400,6 +400,10 @@ pub struct IndianGainWorkings {
     /// the parent's own shares).
     #[serde(default)]
     pub demerger_share: Option<Decimal>,
+    /// With a demerger share: true when the lot is the new company's shares
+    /// the demerger gave, false when it is (or came from) the parent's own.
+    #[serde(default)]
+    pub demerger_received: bool,
 }
 
 /// Individual lot disposal tax calculation result
@@ -754,6 +758,9 @@ pub struct LotFmv2018 {
     /// after a demerger (Sections 49(2C), 49(2D)): the cost share for the new
     /// company's shares, the rest for the parent's. `None` without one.
     pub demerger_share: Option<Decimal>,
+    /// Whether the last demerger gave the lot as the new company's shares
+    /// (else it is, or came from, the parent's kept shares).
+    pub demerger_received: bool,
 }
 
 /// Calculates Indian capital gains for one financial year of lot disposals.
@@ -838,18 +845,21 @@ pub fn calculate_indian_capital_gains(
         } else {
             (Decimal::ZERO, Decimal::ZERO)
         };
-        let (fmv_per_unit_2018, fmv_asset_id, demerger_share) = match lot_fmv_2018.get(&d.lot_id) {
-            Some(carried) => (
-                carried.fmv_per_unit,
-                carried.source_asset_id.as_str(),
-                carried.demerger_share,
-            ),
-            None => (
-                asset_fmv_2018_per_unit.get(&d.asset_id).copied(),
-                d.asset_id.as_str(),
-                None,
-            ),
-        };
+        let (fmv_per_unit_2018, fmv_asset_id, demerger_share, demerger_received) =
+            match lot_fmv_2018.get(&d.lot_id) {
+                Some(carried) => (
+                    carried.fmv_per_unit,
+                    carried.source_asset_id.as_str(),
+                    carried.demerger_share,
+                    carried.demerger_received,
+                ),
+                None => (
+                    asset_fmv_2018_per_unit.get(&d.asset_id).copied(),
+                    d.asset_id.as_str(),
+                    None,
+                    false,
+                ),
+            };
 
         let info = asset_info.get(&d.asset_id);
         if acq_date == disp_date
@@ -1034,6 +1044,7 @@ pub fn calculate_indian_capital_gains(
                 }),
                 fmv_source_asset_id: (fmv_asset_id != d.asset_id).then(|| fmv_asset_id.to_string()),
                 demerger_share,
+                demerger_received,
             },
         });
     }

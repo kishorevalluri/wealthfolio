@@ -261,7 +261,7 @@ function holdingLine(lot: IndianCapitalGainCalculation, fyStartYear: number): Wo
     : `This is ${isLong ? "long-term" : "short-term"}.`;
   const w = lot.workings;
   const demerged =
-    w?.demergerShare != null && w.fmvSourceAssetName
+    w?.demergerShare != null && w.demergerReceived && w.fmvSourceAssetName
       ? [
           `Counted from when you bought ${w.fmvSourceAssetName}: shares received in a demerger keep the purchase date of the shares they came from.`,
         ]
@@ -290,9 +290,11 @@ function costLine(lot: IndianCapitalGainCalculation, fyStartYear: number): Worki
   const fromMerger =
     demergerShare != null
       ? [
-          w?.fmvSourceAssetName
+          w?.fmvSourceAssetName && w.demergerReceived
             ? `These shares came from ${w.fmvSourceAssetName} in a demerger. ${sharePercent(demergerShare)} of its cost and of its 31 Jan 2018 value moved to them (${demergerSections}).`
-            : `After a demerger these shares kept ${sharePercent(demergerShare)} of their cost and of their 31 Jan 2018 value; the rest moved to the new company's shares (${demergerSections}).`,
+            : w?.fmvSourceAssetName
+              ? `These units came from ${w.fmvSourceAssetName}, which kept ${sharePercent(demergerShare)} of its cost and of its 31 Jan 2018 value after a demerger (${demergerSections}). That share of its value is used and its cost carries over (${sectionRef("49(2)", fyStartYear)}).`
+              : `After a demerger these shares kept ${sharePercent(demergerShare)} of their cost and of their 31 Jan 2018 value; the rest moved to the new company's shares (${demergerSections}).`,
         ]
       : w?.fmvSourceAssetName
         ? [
@@ -327,7 +329,7 @@ function costLine(lot: IndianCapitalGainCalculation, fyStartYear: number): Worki
         title: "Cost for tax",
         lines: [
           w.fmvSourceAssetName && demergerShare != null
-            ? `Bought on or before 31 Jan 2018 as ${w.fmvSourceAssetName}, which demerged these shares. No 31 Jan 2018 value is set for ${w.fmvSourceAssetName}, so the price paid (${formatInr(paid)}) is used. Setting that value on ${w.fmvSourceAssetName}'s page can lower this gain: ${sharePercent(demergerShare)} of it counts here.`
+            ? `Bought on or before 31 Jan 2018 as ${w.fmvSourceAssetName}, ${w.demergerReceived ? "which demerged these shares" : "which kept part of its value after a demerger"}. No 31 Jan 2018 value is set for ${w.fmvSourceAssetName}, so the price paid (${formatInr(paid)}) is used. Setting that value on ${w.fmvSourceAssetName}'s page can lower this gain: ${sharePercent(demergerShare)} of it counts here.`
             : w.fmvSourceAssetName
               ? `Bought on or before 31 Jan 2018 as ${w.fmvSourceAssetName}, which merged into this asset. No 31 Jan 2018 value is set for ${w.fmvSourceAssetName}, so the price paid (${formatInr(paid)}) is used. Setting that value on ${w.fmvSourceAssetName}'s page can lower this gain.`
               : `Bought on or before 31 Jan 2018, but no 31 Jan 2018 value is set, so the price paid (${formatInr(paid)}) is used. Setting that value on the asset's page can lower this gain.`,

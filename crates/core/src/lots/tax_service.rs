@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::str::FromStr;
 
 use chrono::NaiveDate;
@@ -234,23 +234,80 @@ pub fn extract_fmv_2018(asset: &Asset) -> Option<Decimal> {
     }
 }
 
+/// Each asset's splits, by Indian day: the ratio of new units to old. A split
+/// recorded in several accounts counts once.
+pub fn asset_splits(activities: &[Activity]) -> HashMap<String, BTreeMap<NaiveDate, Decimal>> {
+    let timezone = chrono_tz::Asia::Kolkata;
+    let mut splits: HashMap<String, BTreeMap<NaiveDate, Decimal>> = HashMap::new();
+    for split in activities
+        .iter()
+        .filter(|a| a.is_posted() && a.effective_type().trim() == ACTIVITY_TYPE_SPLIT)
+    {
+        let (Some(asset_id), Some(ratio)) = (
+            split.asset_id.as_deref(),
+            split
+                .amount
+                .map(|r| r.abs())
+                .filter(|r| !r.is_zero())
+                .or_else(|| split.quantity.map(|r| r.abs()))
+                .filter(|r| !r.is_zero()),
+        ) else {
+            continue;
+        };
+        let day = split.activity_date.with_timezone(&timezone).date_naive();
+        splits
+            .entry(asset_id.to_string())
+            .or_default()
+            .insert(day, ratio);
+    }
+    splits
+}
+
+/// The product of an asset's split ratios after `day`: how many of today's
+/// units one unit held at the end of `day` has become.
+pub fn splits_after(
+    splits: &HashMap<String, BTreeMap<NaiveDate, Decimal>>,
+    asset_id: &str,
+    day: NaiveDate,
+) -> Decimal {
+    splits
+        .get(asset_id)
+        .map(|by_day| {
+            by_day
+                .range((std::ops::Bound::Excluded(day), std::ops::Bound::Unbounded))
+                .map(|(_, ratio)| *ratio)
+                .product()
+        })
+        .unwrap_or(Decimal::ONE)
+}
+
 /// The 31 Jan 2018 value of each lot that a conversion dated after that day
 /// (a fund scheme merger, an amalgamation, an ISIN change) carried into
 /// another asset, keyed by lot id.
 ///
 /// The lot's cost is the cost of the old units (Sections 49(2) and 49(2AD)),
 /// and for old units held on 31 Jan 2018 Section 55(2)(ac) takes that cost
-/// from the old asset's value that day. Per unit of the new asset it is the
-/// old value times the old units each new unit stands for: the conversion's
-/// leaving units over its arriving units, less the old asset's splits after
-/// 31 Jan 2018. A conversion on or before 31 Jan 2018 is left out: the new
-/// asset existed then, and its own value applies. Spin-offs are left out too.
+/// from the old asset's value that day. A conversion on or before 31 Jan
+/// 2018 is left out: the new asset existed then, and its own value applies.
+///
+/// Every value here, like an asset's own `fmv20180131`, is per unit as the
+/// asset's units stand after all of its splits (a 2 for 1 split halves it),
+/// so it multiplies the units sold. Per unit of the new asset it is the old
+/// value times the old units each new unit stands for: the conversion's
+/// leaving units (grown by the old asset's later splits) over its arriving
+/// units (grown by the new asset's later splits).
+///
+/// A demerger (Sections 49(2C) and 49(2D)) moves a share of the cost to the
+/// new company's shares and the parent keeps the rest, so the parent's value
+/// is split the same way: the new shares carry the share, the parent's kept
+/// lots (reopened under the leaving row) the rest.
 ///
 /// The value follows the lot, not the asset it left:
-/// - a chain of conversions (an ISIN change, then a merger) goes back to the
-///   asset that held the units on 31 Jan 2018. The old lot is the one the
-///   conversion's leaving account held in the old asset with the same
-///   purchase date; when that lot was itself carried in, its value is used.
+/// - a chain of conversions (an ISIN change, then a merger, or two demergers)
+///   goes back to the asset that held the units on 31 Jan 2018. The old lot
+///   is the one the conversion's leaving row closed with the same purchase
+///   date (else any the leaving account held in the old asset with that
+///   date); when that lot was itself carried in, its value is used.
 /// - a carried lot moved to another account (TRANSFER_IN) keeps its value,
 ///   found the same way in the transfer's source account.
 ///
@@ -274,6 +331,7 @@ pub fn merger_lot_fmv_2018(
         .cloned()
         .collect();
     let resolution = ConversionPairResolution::from_activities(&posted, timezone);
+    let splits = asset_splits(&posted);
 
     // Arriving activity id -> where its units came from and how many old
     // units each new unit stands for.
@@ -292,25 +350,11 @@ pub fn merger_lot_fmv_2018(
         if day <= cutoff || out_qty.is_zero() || in_qty.is_zero() {
             continue;
         }
-        let splits: Decimal = posted
-            .iter()
-            .filter(|a| {
-                a.account_id == leaving.account_id
-                    && a.asset_id.as_deref() == Some(from_asset)
-                    && a.effective_type().trim() == ACTIVITY_TYPE_SPLIT
-            })
-            .filter(|a| {
-                let split_day = local_day(a);
-                split_day > cutoff && split_day <= day
-            })
-            .filter_map(|a| {
-                a.amount
-                    .map(|r| r.abs())
-                    .filter(|r| !r.is_zero())
-                    .or_else(|| a.quantity.map(|r| r.abs()))
-                    .filter(|r| !r.is_zero())
-            })
-            .product();
+        let to_asset = arriving.asset_id.as_deref().unwrap_or_default();
+        // Old units grow by the old asset's later splits, new units by the
+        // new asset's, so both are counted in today's units.
+        let out_now = out_qty * splits_after(&splits, from_asset, day);
+        let in_now = in_qty * splits_after(&splits, to_asset, day);
         match cost_share {
             // A demerger (Sections 49(2C) and 49(2D)): the new company's
             // shares take `share` of the cost and the parent keeps the rest,
@@ -323,8 +367,10 @@ pub fn merger_lot_fmv_2018(
                     CarriedFrom {
                         account_id: Some(leaving.account_id.clone()),
                         asset_id: from_asset.to_string(),
-                        ratio: Some((out_qty * share, in_qty * splits)),
+                        leaving_id: Some(leaving.id.clone()),
+                        ratio: Some((out_now * share, in_now)),
                         demerger_share: Some(share),
+                        demerger_received: Some(true),
                     },
                 );
                 conversions.insert(
@@ -332,8 +378,10 @@ pub fn merger_lot_fmv_2018(
                     CarriedFrom {
                         account_id: Some(leaving.account_id.clone()),
                         asset_id: from_asset.to_string(),
-                        ratio: Some((Decimal::ONE - share, splits)),
+                        leaving_id: Some(leaving.id.clone()),
+                        ratio: Some((Decimal::ONE - share, Decimal::ONE)),
                         demerger_share: Some(Decimal::ONE - share),
+                        demerger_received: Some(false),
                     },
                 );
             }
@@ -343,8 +391,10 @@ pub fn merger_lot_fmv_2018(
                     CarriedFrom {
                         account_id: Some(leaving.account_id.clone()),
                         asset_id: from_asset.to_string(),
-                        ratio: Some((out_qty, in_qty * splits)),
+                        leaving_id: Some(leaving.id.clone()),
+                        ratio: Some((out_now, in_now)),
                         demerger_share: None,
+                        demerger_received: None,
                     },
                 );
             }
@@ -359,23 +409,22 @@ pub fn merger_lot_fmv_2018(
         else {
             continue;
         };
-        let source_account = arriving.source_group_id.as_deref().and_then(|group| {
-            posted
-                .iter()
-                .find(|a| {
-                    a.source_group_id.as_deref() == Some(group)
-                        && a.effective_type().trim() == ACTIVITY_TYPE_TRANSFER_OUT
-                        && a.asset_id.as_deref() == Some(asset_id)
-                })
-                .map(|a| a.account_id.clone())
+        let leaving = arriving.source_group_id.as_deref().and_then(|group| {
+            posted.iter().find(|a| {
+                a.source_group_id.as_deref() == Some(group)
+                    && a.effective_type().trim() == ACTIVITY_TYPE_TRANSFER_OUT
+                    && a.asset_id.as_deref() == Some(asset_id)
+            })
         });
         conversions.insert(
             arriving.id.clone(),
             CarriedFrom {
-                account_id: source_account,
+                account_id: leaving.map(|a| a.account_id.clone()),
                 asset_id: asset_id.to_string(),
+                leaving_id: leaving.map(|a| a.id.clone()),
                 ratio: None,
                 demerger_share: None,
+                demerger_received: None,
             },
         );
     }
@@ -404,6 +453,8 @@ struct CarriedFrom {
     /// not known (any other account is searched).
     account_id: Option<String>,
     asset_id: String,
+    /// The row that took the units out of the old lots, when known.
+    leaving_id: Option<String>,
     /// Old units per new unit for a conversion, as numerator and denominator
     /// (dividing last keeps ₹160 x 100 / 300 x 300 at ₹16,000); `None` for a
     /// move (1 to 1, and the asset's own value is no fallback: the units did
@@ -411,6 +462,9 @@ struct CarriedFrom {
     ratio: Option<(Decimal, Decimal)>,
     /// A demerger's share of the cost and value the lot carries.
     demerger_share: Option<Decimal>,
+    /// For a demerger: whether the lot is the new company's shares (else
+    /// the parent's kept ones).
+    demerger_received: Option<bool>,
 }
 
 struct CarriedResolver<'a, F: Fn(&LotRecord) -> Option<NaiveDate>> {
@@ -454,7 +508,7 @@ impl<'a, F: Fn(&LotRecord) -> Option<NaiveDate>> CarriedResolver<'a, F> {
         // The lots the units left: same purchase date, in the old asset.
         // A lot reopened by the same row (a demerger's parent keeps its lots
         // under the leaving row) is a sibling, not where the units came from.
-        let mut sources = self.lots.iter().filter(|other| {
+        let matching = |other: &&LotRecord| {
             other.id != lot.id
                 && other.open_activity_id != lot.open_activity_id
                 && other.asset_id == from.asset_id
@@ -463,7 +517,25 @@ impl<'a, F: Fn(&LotRecord) -> Option<NaiveDate>> CarriedResolver<'a, F> {
                     None => other.account_id != lot.account_id,
                 }
                 && (self.open_day)(other) == day
-        });
+        };
+        // Best are the lots the leaving row closed: after a demerger the
+        // parent's old lot (closed) and its kept lot (reopened) share the
+        // purchase date, and only one of them gave up these units.
+        let closed_by_leaving: Vec<&'a LotRecord> = match &from.leaving_id {
+            Some(leaving) => self
+                .lots
+                .iter()
+                .filter(matching)
+                .filter(|other| other.close_activity_id.as_deref() == Some(leaving.as_str()))
+                .collect(),
+            None => Vec::new(),
+        };
+        let mut sources: Box<dyn Iterator<Item = &'a LotRecord> + '_> =
+            if closed_by_leaving.is_empty() {
+                Box::new(self.lots.iter().filter(matching))
+            } else {
+                Box::new(closed_by_leaving.into_iter())
+            };
         let carried: Vec<Option<LotFmv2018>> = match day {
             Some(day) if day <= self.cutoff => sources
                 .by_ref()
@@ -485,6 +557,7 @@ impl<'a, F: Fn(&LotRecord) -> Option<NaiveDate>> CarriedResolver<'a, F> {
             (Some(prev), Some(ratio)) => Some(LotFmv2018 {
                 fmv_per_unit: prev.fmv_per_unit.map(|fmv| fmv * ratio.0 / ratio.1),
                 demerger_share: share(prev.demerger_share),
+                demerger_received: from.demerger_received.unwrap_or(prev.demerger_received),
                 source_asset_id: prev.source_asset_id,
             }),
             (Some(prev), None) => Some(prev),
@@ -495,6 +568,7 @@ impl<'a, F: Fn(&LotRecord) -> Option<NaiveDate>> CarriedResolver<'a, F> {
                     .map(|fmv| *fmv * ratio.0 / ratio.1),
                 source_asset_id: from.asset_id.clone(),
                 demerger_share: share(None),
+                demerger_received: from.demerger_received.unwrap_or(false),
             }),
             (None, None) => None,
         }

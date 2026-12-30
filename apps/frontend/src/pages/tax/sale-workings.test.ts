@@ -199,7 +199,7 @@ describe("sale workings", () => {
   it("explains a demerger's split of cost, 31 Jan 2018 value and purchase date", () => {
     const child = calc(
       { assetName: "Example Spinco" },
-      { fmvSourceAssetName: "Example Parent", demergerShare: "0.25" },
+      { fmvSourceAssetName: "Example Parent", demergerShare: "0.25", demergerReceived: true },
     );
     const childText = text(buildSaleWorkings(groupSales([child])[0], 2025));
     expect(childText).toContain(
@@ -222,11 +222,23 @@ describe("sale workings", () => {
         costRule: "grandfathering_no_value",
         fmvSourceAssetName: "Example Parent",
         demergerShare: "0.25",
+        demergerReceived: true,
       },
     );
     expect(text(buildSaleWorkings(groupSales([unset])[0], 2025))).toContain(
       "which demerged these shares",
     );
+
+    // The parent's kept shares, later merged into another company.
+    const merged = calc(
+      { assetName: "Example Newco" },
+      { fmvSourceAssetName: "Example Parent", demergerShare: "0.75", demergerReceived: false },
+    );
+    const mergedText = text(buildSaleWorkings(groupSales([merged])[0], 2025));
+    expect(mergedText).toContain(
+      "These units came from Example Parent, which kept 75% of its cost and of its 31 Jan 2018 value after a demerger",
+    );
+    expect(mergedText).not.toContain("Counted from when you bought");
   });
 
   it("counts whole months held", () => {
