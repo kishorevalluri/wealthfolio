@@ -540,6 +540,20 @@ pub struct IndianLossesBroughtForward {
     pub ltcl: Decimal,
 }
 
+/// One earlier year's capital loss still left to carry forward (Section 74).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IndianLossCarriedForward {
+    /// Financial year the loss arose in.
+    pub loss_fy_start_year: i32,
+    pub short_term: Decimal,
+    pub long_term: Decimal,
+    /// Last financial year it can be set off in (eight years on).
+    pub last_fy_start_year: i32,
+    /// Typed in from the user's return rather than worked out from sales here.
+    pub from_return: bool,
+}
+
 /// Compact asset info used by the Indian tax calculator for export fields.
 pub struct IndianTaxAssetInfo {
     pub name: String,
@@ -586,6 +600,14 @@ pub struct IndianTaxYearSummary {
     pub stcl_carried_forward: Decimal,
     /// Long-term capital loss left to carry forward (Section 74)
     pub ltcl_carried_forward: Decimal,
+    /// Losses left to carry forward after this year, one row per year the
+    /// loss arose in, oldest first (Schedule CFL)
+    #[serde(default)]
+    pub losses_by_year: Vec<IndianLossCarriedForward>,
+    /// Financial year of the return the user's typed-in losses came from,
+    /// when the chain started from them
+    #[serde(default)]
+    pub losses_from_return_fy: Option<i32>,
     /// Short-term capital loss brought forward from earlier years (Section 74)
     pub stcl_brought_forward: Decimal,
     /// Long-term capital loss brought forward from earlier years (Section 74)

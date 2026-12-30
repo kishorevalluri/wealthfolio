@@ -210,6 +210,8 @@ export {
   getIndianTaxSummary,
   fillMissingFmv2018,
   getIndianHarvestPlan,
+  getIndianEarlierLosses,
+  saveIndianEarlierLosses,
   getIndianReport,
   getNseCorporateActionProposals,
   getKnownMergerProposals,

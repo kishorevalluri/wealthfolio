@@ -3361,6 +3361,10 @@ export interface IndianTaxYearSummary {
   ltclBroughtForward?: string;
   stclBroughtForwardSetOff?: string;
   ltclBroughtForwardSetOff?: string;
+  /** Losses left to carry forward after the year, by the year each arose in. */
+  lossesByYear?: IndianLossCarriedForward[];
+  /** Financial year of the return the typed-in losses came from, when used. */
+  lossesFromReturnFy?: number | null;
   estimatedStcgTax: string;
   estimatedLtcgTax: string;
   healthEducationCess: string;
@@ -3373,6 +3377,38 @@ export interface IndianTaxYearSummary {
   /** ClearTax workbooks the year needs (5,000 rows per sheet per file). */
   cleartaxFiles: number;
   calculations: IndianCapitalGainCalculation[];
+}
+
+/** One earlier year's capital loss still left to carry forward (Section 74). */
+export interface IndianLossCarriedForward {
+  lossFyStartYear: number;
+  shortTerm: string;
+  longTerm: string;
+  /** Last financial year it can be set off in. */
+  lastFyStartYear: number;
+  /** Typed in from the user's return rather than worked out from sales here. */
+  fromReturn: boolean;
+}
+
+/** One earlier year's loss as typed in from Schedule CFL of a return. */
+export interface EarlierYearLoss {
+  lossFyStartYear: number;
+  shortTerm: string;
+  longTerm: string;
+}
+
+export interface EarlierYearLosses {
+  scopeKey: string;
+  /** Financial year of the return the figures were copied from. */
+  returnFyStartYear: number;
+  losses: EarlierYearLoss[];
+}
+
+/** A scope's own typed-in losses, and the ones its tax summary uses. */
+export interface EarlierYearLossesView {
+  scopeKey: string;
+  own?: EarlierYearLosses | null;
+  used?: EarlierYearLosses | null;
 }
 
 /** Result of filling missing 31 Jan 2018 values from stored prices. */

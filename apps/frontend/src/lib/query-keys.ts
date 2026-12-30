@@ -60,6 +60,7 @@ export const QueryKeys = {
 
   INDIAN_TAX_SUMMARY: "indianTaxSummary",
   INDIAN_HARVEST_PLAN: "indianHarvestPlan",
+  INDIAN_EARLIER_LOSSES: "indianEarlierLosses",
   indianHarvestPlan: (filter: unknown) => [QueryKeys.INDIAN_HARVEST_PLAN, filter],
   indianTaxSummary: (filter: unknown, financialYear?: number) => [
     QueryKeys.INDIAN_TAX_SUMMARY,

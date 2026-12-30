@@ -1774,9 +1774,16 @@ pub async fn get_indian_harvest_plan(
     filter: Option<AccountScopeInput>,
 ) -> Result<wealthfolio_core::lots::IndianHarvestPlan, String> {
     let context = state.context()?;
-    let account_ids: Vec<String> = if let Some(input) = filter {
-        let af = input.into_account_filter()?;
-        resolve_scope(&af, &context).await?.account_ids
+    let scope = filter
+        .map(AccountScopeInput::into_account_filter)
+        .transpose()?;
+    let earlier = wealthfolio_core::lots::earlier_year_losses_for_scope(
+        context.settings_service().as_ref(),
+        scope.as_ref(),
+    )
+    .map_err(|e| e.to_string())?;
+    let account_ids: Vec<String> = if let Some(af) = scope.as_ref() {
+        resolve_scope(af, &context).await?.account_ids
     } else {
         context
             .account_service()
@@ -1794,6 +1801,7 @@ pub async fn get_indian_harvest_plan(
         context.quote_service().as_ref(),
         &account_ids,
         wealthfolio_core::lots::indian_today(),
+        earlier.as_ref(),
     )
     .await
     .map_err(|e| e.to_string())
@@ -1807,9 +1815,16 @@ pub async fn get_indian_tax_summary(
 ) -> Result<IndianTaxYearSummary, String> {
     let context = state.context()?;
     debug!("Fetching Indian tax summary...");
-    let account_ids: Vec<String> = if let Some(input) = filter {
-        let af = input.into_account_filter()?;
-        let resolved = resolve_scope(&af, &context).await?;
+    let scope = filter
+        .map(AccountScopeInput::into_account_filter)
+        .transpose()?;
+    let earlier = wealthfolio_core::lots::earlier_year_losses_for_scope(
+        context.settings_service().as_ref(),
+        scope.as_ref(),
+    )
+    .map_err(|e| e.to_string())?;
+    let account_ids: Vec<String> = if let Some(af) = scope.as_ref() {
+        let resolved = resolve_scope(af, &context).await?;
         resolved.account_ids
     } else {
         context
@@ -1841,6 +1856,48 @@ pub async fn get_indian_tax_summary(
         context.account_service().as_ref(),
         &account_ids,
         fy,
+        earlier.as_ref(),
+    )
+    .await
+    .map_err(|e| e.to_string())
+}
+
+/// The capital losses of earlier years typed in from a return for a scope.
+#[tauri::command]
+pub async fn get_indian_earlier_losses(
+    state: ProfileAccess,
+    filter: Option<AccountScopeInput>,
+) -> Result<wealthfolio_core::lots::EarlierYearLossesView, String> {
+    let context = state.context()?;
+    let scope = filter
+        .map(AccountScopeInput::into_account_filter)
+        .transpose()?;
+    wealthfolio_core::lots::earlier_year_losses_view(
+        context.settings_service().as_ref(),
+        scope.as_ref(),
+    )
+    .map_err(|e| e.to_string())
+}
+
+/// Saves them; no losses clears the scope's figures.
+#[tauri::command]
+pub async fn save_indian_earlier_losses(
+    state: ProfileAccess,
+    filter: Option<AccountScopeInput>,
+    return_fy_start_year: i32,
+    losses: Vec<wealthfolio_core::lots::EarlierYearLoss>,
+) -> Result<wealthfolio_core::lots::EarlierYearLossesView, String> {
+    let context = state.context()?;
+    let scope = filter
+        .map(AccountScopeInput::into_account_filter)
+        .transpose()?;
+    wealthfolio_core::lots::save_earlier_year_losses_input(
+        context.settings_service().as_ref(),
+        wealthfolio_core::lots::EarlierYearLossesInput {
+            filter: scope,
+            return_fy_start_year,
+            losses,
+        },
     )
     .await
     .map_err(|e| e.to_string())
@@ -1852,9 +1909,16 @@ async fn indian_tax_summary_for_export(
     financial_year: Option<i32>,
 ) -> Result<Option<IndianTaxYearSummary>, String> {
     let context = state.context()?;
-    let account_ids: Vec<String> = if let Some(input) = filter {
-        let af = input.into_account_filter()?;
-        let resolved = resolve_scope(&af, &context).await?;
+    let scope = filter
+        .map(AccountScopeInput::into_account_filter)
+        .transpose()?;
+    let earlier = wealthfolio_core::lots::earlier_year_losses_for_scope(
+        context.settings_service().as_ref(),
+        scope.as_ref(),
+    )
+    .map_err(|e| e.to_string())?;
+    let account_ids: Vec<String> = if let Some(af) = scope.as_ref() {
+        let resolved = resolve_scope(af, &context).await?;
         resolved.account_ids
     } else {
         context
@@ -1886,6 +1950,7 @@ async fn indian_tax_summary_for_export(
         context.account_service().as_ref(),
         &account_ids,
         fy,
+        earlier.as_ref(),
     )
     .await
     .map(Some)
@@ -1928,9 +1993,16 @@ async fn indian_report(
     financial_year: Option<i32>,
 ) -> Result<wealthfolio_core::lots::IndianReport, String> {
     let context = state.context()?;
-    let account_ids: Vec<String> = if let Some(input) = filter {
-        let af = input.into_account_filter()?;
-        resolve_scope(&af, &context).await?.account_ids
+    let scope = filter
+        .map(AccountScopeInput::into_account_filter)
+        .transpose()?;
+    let earlier = wealthfolio_core::lots::earlier_year_losses_for_scope(
+        context.settings_service().as_ref(),
+        scope.as_ref(),
+    )
+    .map_err(|e| e.to_string())?;
+    let account_ids: Vec<String> = if let Some(af) = scope.as_ref() {
+        resolve_scope(af, &context).await?.account_ids
     } else {
         context
             .account_service()
@@ -1958,6 +2030,7 @@ async fn indian_report(
         &context.get_base_currency(),
         fy,
         wealthfolio_core::lots::indian_today(),
+        earlier.as_ref(),
     )
     .await
     .map_err(|e| e.to_string())
