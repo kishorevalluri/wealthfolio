@@ -1,3 +1,4 @@
+import { getQuoteHistory } from "@/adapters";
 import { useHoldings } from "@/hooks/use-holdings";
 import { QuoteMode } from "@/lib/constants";
 import { invalidTypeError, requiredError } from "@/lib/zod-errors";
@@ -7,7 +8,7 @@ import { Alert, AlertDescription } from "@wealthfolio/ui/components/ui/alert";
 import { Button } from "@wealthfolio/ui/components/ui/button";
 import { Icons } from "@wealthfolio/ui/components/ui/icons";
 import type { TFunction } from "i18next";
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { FormProvider, useForm, type Resolver } from "react-hook-form";
 import { useTranslation } from "react-i18next";
 import { z } from "zod";
@@ -22,6 +23,7 @@ import {
   type AccountSelectOption,
 } from "./fields";
 import { assetMetadataSchema } from "./schemas";
+import { estimateDemergerCostShare } from "../../utils/demerger-cost-share";
 
 // Translated message helper (see buy-form for rationale).
 type MsgFn = TFunction | undefined;
@@ -218,6 +220,54 @@ export function ConversionForm({
   const convertsMoreThanHeld =
     !isHoldingsLoading && !!fromAssetId && quantity > 0 && quantity > heldQuantity;
 
+  // A demerger's cost share estimated from stored prices, for the user to
+  // check against the company's announced ratio.
+  const [estimateNote, setEstimateNote] = useState<string | null>(null);
+  const [isEstimating, setIsEstimating] = useState(false);
+  const toExistingAssetId = watch("toExistingAssetId");
+  const toQuantity = watch("toQuantity");
+  const activityDate = watch("activityDate");
+  const canEstimate =
+    !!fromExistingAssetId &&
+    !!toExistingAssetId &&
+    Number(fromQuantity) > 0 &&
+    Number(toQuantity) > 0;
+  const estimateCostShare = async () => {
+    if (!fromExistingAssetId || !toExistingAssetId) return;
+    setIsEstimating(true);
+    setEstimateNote(null);
+    try {
+      const [parentQuotes, childQuotes] = await Promise.all([
+        getQuoteHistory(fromExistingAssetId),
+        getQuoteHistory(toExistingAssetId),
+      ]);
+      const date = activityDate instanceof Date ? activityDate : new Date(activityDate);
+      const day = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+      const estimate = estimateDemergerCostShare(
+        parentQuotes,
+        childQuotes,
+        Number(fromQuantity),
+        Number(toQuantity),
+        day,
+      );
+      if (estimate) {
+        form.setValue("costMovedPercent", estimate.percent, { shouldDirty: true });
+        setEstimateNote(
+          t("activity:form.demerger_estimate", {
+            percent: formatting.formatDecimal(estimate.percent),
+            date: estimate.priceDate,
+          }),
+        );
+      } else {
+        setEstimateNote(t("activity:form.demerger_estimate_none"));
+      }
+    } catch {
+      setEstimateNote(t("activity:form.demerger_estimate_none"));
+    } finally {
+      setIsEstimating(false);
+    }
+  };
+
   const handleSubmit = createValidatedSubmit(form, async (data) => {
     await onSubmit(data);
   });
@@ -278,6 +328,19 @@ export function ConversionForm({
             maxDecimalPlaces={4}
           />
           <p className="text-muted-foreground text-sm">{t("activity:form.demerger_hint")}</p>
+          {canEstimate && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={estimateCostShare}
+              disabled={isEstimating}
+            >
+              {isEstimating && <Spinner className="me-2 h-4 w-4" />}
+              {t("activity:form.button_estimate_demerger_share")}
+            </Button>
+          )}
+          {estimateNote && <p className="text-muted-foreground text-sm">{estimateNote}</p>}
         </FormSection>
 
         <NotesInput

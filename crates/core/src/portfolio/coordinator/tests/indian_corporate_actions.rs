@@ -280,6 +280,71 @@ async fn a_demerger_splits_cost_and_keeps_the_purchase_date() {
     assert_eq!(sold.sec_112a_ltcg_gross, dec!(30000));
 }
 
+/// The demerger above, of shares bought before 31 Jan 2018, with a split of
+/// the parent in between. The parent's 31 Jan 2018 value is split between
+/// the two companies in the same ratio as the cost: the new shares were not
+/// listed on 31 Jan 2018, and the parent's own price that day was for a
+/// share that still held the demerged business.
+const DEMERGER_GRANDFATHERED: &str = r#"
+id: IN-CA-04
+title: Demerger of shares held on 31 Jan 2018
+policy: { base_currency: INR, timezone: Asia/Kolkata, as_of: 2025-06-30 }
+accounts:
+  - { id: demat, name: Demat, currency: INR }
+assets:
+  - { id: parent, quote_ccy: INR }
+  - { id: child, quote_ccy: INR }
+activities:
+  - { id: dep, account: demat, type: DEPOSIT, date: 2017-05-31, amount: 100000 }
+  - { id: buy, account: demat, type: BUY, date: 2017-06-01, asset: parent, quantity: 50, unit_price: 2000, amount: 100000 }
+  - { id: split, account: demat, type: SPLIT, date: 2019-07-01, asset: parent, quantity: 2 }
+  - { id: out, account: demat, type: ADJUSTMENT, subtype: SPIN_OFF_OUT, date: 2024-05-02, asset: parent, quantity: 100, unit_price: 0.25, source_group_id: demerger }
+  - { id: in, account: demat, type: ADJUSTMENT, subtype: SPIN_OFF_IN, date: 2024-05-02, asset: child, quantity: 50, source_group_id: demerger }
+  - { id: sell-child, account: demat, type: SELL, date: 2025-06-02, asset: child, quantity: 50, unit_price: 800, amount: 40000 }
+  - { id: sell-parent, account: demat, type: SELL, date: 2025-06-03, asset: parent, quantity: 100, unit_price: 1000, amount: 100000 }
+quotes:
+  - { asset: parent, day: 2017-06-01, close: 2000 }
+  - { asset: parent, day: 2024-05-02, close: 750 }
+  - { asset: child, day: 2024-05-02, close: 500 }
+  - { asset: child, day: 2025-06-02, close: 800 }
+  - { asset: parent, day: 2025-06-03, close: 1000 }
+"#;
+
+/// 50 parent shares bought in 2017 for ₹1,00,000, worth ₹2,400 each on 31
+/// Jan 2018 (₹1,20,000). They split 2 for 1 (100 shares) and in 2024 the
+/// parent demerges one new share for every two, 25% of the cost to the new
+/// shares. The 31 Jan 2018 value splits the same way: ₹30,000 for the 50
+/// new shares (₹600 each) and ₹90,000 kept by the 100 parent shares (₹900
+/// each). The child's own price that day (none, it wasn't listed) plays no
+/// part.
+#[tokio::test]
+async fn a_demerger_splits_the_31_jan_2018_value_like_the_cost() {
+    let sold = tax_year(DEMERGER_GRANDFATHERED, &[("parent", dec!(2400))], 2025).await;
+    assert_eq!(sold.calculations.len(), 2, "{:#?}", sold.calculations);
+
+    let child = &sold.calculations[0];
+    assert_eq!(child.acquisition_date, date(2017, 6, 1));
+    assert_eq!(child.actual_cost, dec!(25000));
+    // max(25,000, min(600 x 50, 40,000))
+    assert_eq!(child.deemed_cost, dec!(30000));
+    assert_eq!(child.gross_gain, dec!(10000));
+    assert_eq!(child.workings.demerger_share, Some(dec!(0.25)));
+    assert_eq!(
+        child.workings.fmv_source_asset_id.as_deref(),
+        Some("parent")
+    );
+
+    let parent = &sold.calculations[1];
+    assert_eq!(parent.acquisition_date, date(2017, 6, 1));
+    assert_eq!(parent.actual_cost, dec!(75000));
+    // max(75,000, min(900 x 100, 1,00,000)); the parent's whole value
+    // (₹1,200 a share after the split) would wrongly make it 1,00,000.
+    assert_eq!(parent.deemed_cost, dec!(90000));
+    assert_eq!(parent.gross_gain, dec!(10000));
+    assert_eq!(parent.workings.demerger_share, Some(dec!(0.75)));
+    assert_eq!(parent.workings.fmv_source_asset_id, None);
+}
+
 const FUND_MERGER: &str = r#"
 id: IN-CA-MF-01
 title: Fund scheme merged into another after 31 Jan 2018

@@ -3227,6 +3227,8 @@ export interface IndianGainWorkings {
   fmvSourceAssetName?: string | null;
   /** That asset's id: its 31 Jan 2018 value is set on its page. */
   fmvSourceAssetId?: string | null;
+  /** After a demerger, the share of the parent's cost and 31 Jan 2018 value this lot carries. */
+  demergerShare?: string | null;
 }
 
 /** One line of the year's walk from gains to tax: one section at one rate. */

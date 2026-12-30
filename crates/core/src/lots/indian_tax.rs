@@ -395,6 +395,11 @@ pub struct IndianGainWorkings {
     pub fmv_source_asset_name: Option<String>,
     /// That asset's id: its 31 Jan 2018 value is set on its page.
     pub fmv_source_asset_id: Option<String>,
+    /// After a demerger, the share of the parent's cost and 31 Jan 2018
+    /// value this lot carries (the new shares' cost share, or the rest for
+    /// the parent's own shares).
+    #[serde(default)]
+    pub demerger_share: Option<Decimal>,
 }
 
 /// Individual lot disposal tax calculation result
@@ -745,6 +750,10 @@ pub struct LotFmv2018 {
     pub fmv_per_unit: Option<Decimal>,
     /// The asset the lot was in on 31 Jan 2018, whose value is needed.
     pub source_asset_id: String,
+    /// The share of that asset's cost and 31 Jan 2018 value the lot carries
+    /// after a demerger (Sections 49(2C), 49(2D)): the cost share for the new
+    /// company's shares, the rest for the parent's. `None` without one.
+    pub demerger_share: Option<Decimal>,
 }
 
 /// Calculates Indian capital gains for one financial year of lot disposals.
@@ -829,11 +838,16 @@ pub fn calculate_indian_capital_gains(
         } else {
             (Decimal::ZERO, Decimal::ZERO)
         };
-        let (fmv_per_unit_2018, fmv_asset_id) = match lot_fmv_2018.get(&d.lot_id) {
-            Some(carried) => (carried.fmv_per_unit, carried.source_asset_id.as_str()),
+        let (fmv_per_unit_2018, fmv_asset_id, demerger_share) = match lot_fmv_2018.get(&d.lot_id) {
+            Some(carried) => (
+                carried.fmv_per_unit,
+                carried.source_asset_id.as_str(),
+                carried.demerger_share,
+            ),
             None => (
                 asset_fmv_2018_per_unit.get(&d.asset_id).copied(),
                 d.asset_id.as_str(),
+                None,
             ),
         };
 
@@ -1019,6 +1033,7 @@ pub fn calculate_indian_capital_gains(
                         .unwrap_or_else(|| fmv_asset_id.to_string())
                 }),
                 fmv_source_asset_id: (fmv_asset_id != d.asset_id).then(|| fmv_asset_id.to_string()),
+                demerger_share,
             },
         });
     }

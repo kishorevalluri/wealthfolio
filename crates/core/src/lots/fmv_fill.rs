@@ -23,7 +23,7 @@ use crate::activities::{
 };
 use crate::assets::{Asset, AssetServiceTrait};
 use crate::errors::Result;
-use crate::quotes::{Quote, QuoteServiceTrait};
+use crate::quotes::{constants::DATA_SOURCE_NSE_BHAVCOPY, Quote, QuoteServiceTrait};
 
 /// Metadata key the asset page writes the value under.
 pub const FMV_2018_METADATA_KEY: &str = "fmv20180131";
@@ -190,17 +190,21 @@ pub fn plan_fmv_2018_fill(
             name: name.clone(),
             reason: reason.to_string(),
         };
-        if rescaled.contains(id.as_str()) {
-            plan.skipped.push(skip(
-                "split, bonus or demerger after 31 Jan 2018: enter the value per original share by hand",
-            ));
-            continue;
-        }
         let Some(quote) = quotes.get(&id) else {
             plan.skipped
                 .push(skip("no stored price on or before 31 Jan 2018"));
             continue;
         };
+        // NSE's daily price files are as traded, so their 31 Jan 2018 price
+        // is the value of a share as then held, whatever happened after.
+        // Other providers fold later splits, bonuses and demergers in.
+        let as_traded = quote.data_source == DATA_SOURCE_NSE_BHAVCOPY;
+        if rescaled.contains(id.as_str()) && !as_traded {
+            plan.skipped.push(skip(
+                "split, bonus or demerger after 31 Jan 2018: enter the value per original share by hand",
+            ));
+            continue;
+        }
         if !quote.currency.trim().eq_ignore_ascii_case("INR") {
             plan.skipped.push(skip("the stored price is not in rupees"));
             continue;
@@ -432,6 +436,32 @@ mod tests {
         assert!(skipped["stale"].contains("10 days"));
         assert!(skipped["usd"].contains("rupees"));
         assert!(skipped["none"].starts_with("no stored price"));
+    }
+
+    // NSE's daily price files are as traded: a share's 31 Jan 2018 price
+    // there is the value of a share as then held, even after a later split,
+    // bonus or demerger.
+    #[test]
+    fn as_traded_nse_prices_fill_rescaled_assets() {
+        let assets = vec![
+            asset("split", serde_json::json!({})),
+            asset("demerged", serde_json::json!({})),
+        ];
+        let lots = vec![lot("split", "2017-06-01"), lot("demerged", "2017-06-01")];
+        let activities = vec![
+            activity("split", "SPLIT", None, "2019-01-01"),
+            activity("demerged", "ADJUSTMENT", Some("SPIN_OFF_OUT"), "2021-01-01"),
+        ];
+        let nse = |id: &str| {
+            let (key, mut q) = quote(id, 31, dec!(120), "INR");
+            q.data_source = DATA_SOURCE_NSE_BHAVCOPY.to_string();
+            (key, q)
+        };
+        let quotes: HashMap<_, _> = [nse("split"), nse("demerged")].into();
+        let plan = plan_fmv_2018_fill(&assets, &lots, &activities, &quotes);
+        let filled: Vec<_> = plan.fill.iter().map(|f| f.asset_id.as_str()).collect();
+        assert_eq!(filled, vec!["demerged", "split"]);
+        assert!(plan.skipped.is_empty());
     }
 
     #[test]
