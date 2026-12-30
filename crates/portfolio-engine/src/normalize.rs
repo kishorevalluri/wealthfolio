@@ -423,7 +423,8 @@ fn tracking_mode(raw: &str) -> TrackingMode {
 /// Same-day quote precedence: a manual price is an explicit override, a
 /// provider price is the reference, a broker trade price is the fallback.
 /// Quote rows as observations: each resolved to a currency (the row's, else
-/// its asset's quote currency), non-positive and out-of-range closes dropped,
+/// its asset's quote currency), non-positive (bar a nil cost quote) and
+/// out-of-range closes dropped,
 /// one observation per asset and day. `normalize` runs it over the facts; a
 /// windowed run calls it for each window's quotes against the same assets.
 pub fn normalize_quotes(
@@ -445,8 +446,12 @@ pub fn normalize_quotes(
             continue;
         };
         // A zero or negative close is a broken row, not a price: using it
-        // would value the position at nothing while reporting Complete.
-        if quote.close <= Decimal::ZERO {
+        // would value the position at nothing while reporting Complete. The
+        // one exception is a purchase-cost quote of nil: units received at no
+        // cost (a fund's segregated portfolio carved out at nil value) really
+        // are worth nothing until their first market price.
+        let nil_cost = quote.close.is_zero() && is_cost_source(&quote.source);
+        if quote.close <= Decimal::ZERO && !nil_cost {
             diagnostics.push(Diagnostic::warning(
                 DiagnosticCode::InvalidQuote,
                 format!("{}@{}", quote.asset_id, quote.day),
@@ -488,6 +493,11 @@ pub fn normalize_quotes(
     });
     quotes.dedup_by(|later, earlier| later.asset == earlier.asset && later.day == earlier.day);
     quotes
+}
+
+/// Whether a quote is a purchase-cost quote (core's `DATA_SOURCE_COST`).
+fn is_cost_source(source: &str) -> bool {
+    source.trim().eq_ignore_ascii_case("COST")
 }
 
 fn source_rank(source: &str) -> u8 {
@@ -1026,6 +1036,31 @@ mod tests {
             is_archived: false,
             cost_basis_method: None,
         }
+    }
+
+    #[test]
+    fn only_a_purchase_cost_quote_may_be_nil() {
+        let quote = |close: Decimal, source: &str| RawQuote {
+            asset_id: "FUND-X".into(),
+            day: NaiveDate::from_ymd_opt(2025, 1, 2).unwrap(),
+            close,
+            currency: "INR".into(),
+            source: source.into(),
+        };
+        let mut diagnostics = Vec::new();
+        let kept = normalize_quotes(
+            vec![
+                quote(dec!(0), "COST"),
+                quote(dec!(0), "AMFI"),
+                quote(dec!(-1), "COST"),
+            ],
+            &BTreeMap::new(),
+            &mut diagnostics,
+        );
+        assert_eq!(kept.len(), 1);
+        assert_eq!(kept[0].close, Decimal::ZERO);
+        assert_eq!(kept[0].source, "COST");
+        assert_eq!(diagnostics.len(), 2);
     }
 
     #[test]

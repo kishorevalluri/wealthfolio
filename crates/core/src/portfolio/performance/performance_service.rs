@@ -450,8 +450,11 @@ impl PerformanceService {
             ));
         }
         let currency = quotes[0].currency.clone();
+        // A nil purchase-cost quote (units received at no value, priced at
+        // nil until the first NAV) has no return to chain from.
         let mut points: Vec<(NaiveDate, Decimal)> = quotes
             .into_iter()
+            .filter(|q| q.close > Decimal::ZERO)
             .map(|q| {
                 (
                     q.timestamp.date_naive(),
