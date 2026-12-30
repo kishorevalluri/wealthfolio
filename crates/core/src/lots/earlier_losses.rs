@@ -10,8 +10,9 @@
 //!
 //! Figures are kept per scope: one set for all accounts and, for people who
 //! track family members in separate portfolios, one per portfolio or
-//! account. A scope with no set of its own uses the all-accounts set.
-//! They live in the settings table as one small JSON value.
+//! account. Each scope uses only its own figures, so one loss is never set
+//! off in two scopes. A hand-picked set of accounts has none. They live in
+//! the settings table as one small JSON value.
 
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
@@ -23,7 +24,7 @@ use crate::settings::SettingsServiceTrait;
 /// Settings key holding every scope's figures.
 pub const EARLIER_LOSSES_SETTING_KEY: &str = "indian_earlier_year_losses";
 
-/// Scope key of the set used for all accounts, and by any scope without its own.
+/// Scope key of the set used for all accounts.
 pub const ALL_ACCOUNTS_SCOPE_KEY: &str = "all";
 
 /// Years a capital loss can be carried forward (Section 74).
@@ -54,58 +55,47 @@ pub struct EarlierYearLosses {
     pub losses: Vec<EarlierYearLoss>,
 }
 
-/// The key a scope's figures are stored under. An ad-hoc list of accounts
-/// has no key of its own and uses the all-accounts set.
-pub fn earlier_losses_scope_key(scope: Option<&AccountScope>) -> String {
+/// The key a scope's figures are stored under. A hand-picked list of
+/// accounts has none: its figures would overlap another scope's.
+pub fn earlier_losses_scope_key(scope: Option<&AccountScope>) -> Option<String> {
     match scope {
-        Some(AccountScope::Portfolio { portfolio_id }) => format!("portfolio:{portfolio_id}"),
-        Some(AccountScope::Account { account_id }) => format!("account:{account_id}"),
-        Some(AccountScope::All) | Some(AccountScope::Accounts { .. }) | None => {
-            ALL_ACCOUNTS_SCOPE_KEY.to_string()
-        }
+        Some(AccountScope::Portfolio { portfolio_id }) => Some(format!("portfolio:{portfolio_id}")),
+        Some(AccountScope::Account { account_id }) => Some(format!("account:{account_id}")),
+        Some(AccountScope::All) | None => Some(ALL_ACCOUNTS_SCOPE_KEY.to_string()),
+        Some(AccountScope::Accounts { .. }) => None,
     }
 }
 
-fn parse_all(raw: Option<&str>) -> Vec<EarlierYearLosses> {
-    raw.and_then(|value| serde_json::from_str(value).ok())
-        .unwrap_or_default()
-}
-
+/// Every scope's figures. Stored text that can't be read is an error, so a
+/// save never overwrites figures it couldn't read.
 fn load_all(settings: &dyn SettingsServiceTrait) -> Result<Vec<EarlierYearLosses>> {
-    Ok(parse_all(
-        settings
-            .get_setting_value(EARLIER_LOSSES_SETTING_KEY)?
-            .as_deref(),
-    ))
-}
-
-/// The figures the tax summary of this scope uses: its own, or else the
-/// all-accounts set.
-pub fn pick_earlier_year_losses(
-    sets: Vec<EarlierYearLosses>,
-    scope_key: &str,
-) -> Option<EarlierYearLosses> {
-    let mut all = None;
-    for set in sets {
-        if set.scope_key == scope_key {
-            return Some(set);
-        }
-        if set.scope_key == ALL_ACCOUNTS_SCOPE_KEY {
-            all = Some(set);
-        }
+    match settings.get_setting_value(EARLIER_LOSSES_SETTING_KEY)? {
+        None => Ok(Vec::new()),
+        Some(raw) if raw.trim().is_empty() => Ok(Vec::new()),
+        Some(raw) => serde_json::from_str(&raw).map_err(|e| {
+            Error::Unexpected(format!("The stored earlier-year losses can't be read: {e}"))
+        }),
     }
-    all
 }
 
-/// [`pick_earlier_year_losses`] read from the settings table.
+/// The figures of exactly this scope.
+fn pick_earlier_year_losses(
+    sets: Vec<EarlierYearLosses>,
+    scope_key: Option<&str>,
+) -> Option<EarlierYearLosses> {
+    let key = scope_key?;
+    sets.into_iter().find(|set| set.scope_key == key)
+}
+
+/// The figures the tax summary of this scope uses: its own only.
 pub fn earlier_year_losses_for_scope(
     settings: &dyn SettingsServiceTrait,
     scope: Option<&AccountScope>,
 ) -> Result<Option<EarlierYearLosses>> {
-    Ok(pick_earlier_year_losses(
-        load_all(settings)?,
-        &earlier_losses_scope_key(scope),
-    ))
+    let Some(key) = earlier_losses_scope_key(scope) else {
+        return Ok(None);
+    };
+    Ok(pick_earlier_year_losses(load_all(settings)?, Some(&key)))
 }
 
 fn invalid(message: String) -> Error {
@@ -185,14 +175,13 @@ pub async fn save_earlier_year_losses(
     Ok(saved)
 }
 
-/// What the Tax page's form shows for a scope: the figures it has of its
-/// own, and the ones its summary uses (its own, or the all-accounts set).
+/// What the Tax page's form shows for a scope: its key (none for a
+/// hand-picked set of accounts, which can't have figures) and its figures.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EarlierYearLossesView {
-    pub scope_key: String,
+    pub scope_key: Option<String>,
     pub own: Option<EarlierYearLosses>,
-    pub used: Option<EarlierYearLosses>,
 }
 
 /// [`EarlierYearLossesView`] of a scope.
@@ -201,12 +190,11 @@ pub fn earlier_year_losses_view(
     scope: Option<&AccountScope>,
 ) -> Result<EarlierYearLossesView> {
     let scope_key = earlier_losses_scope_key(scope);
-    let all = load_all(settings)?;
-    Ok(EarlierYearLossesView {
-        own: all.iter().find(|s| s.scope_key == scope_key).cloned(),
-        used: pick_earlier_year_losses(all, &scope_key),
-        scope_key,
-    })
+    let own = match scope_key.as_deref() {
+        Some(key) => pick_earlier_year_losses(load_all(settings)?, Some(key)),
+        None => None,
+    };
+    Ok(EarlierYearLossesView { scope_key, own })
 }
 
 /// The figures a user types in for a scope.
@@ -225,10 +213,17 @@ pub async fn save_earlier_year_losses_input(
     settings: &dyn SettingsServiceTrait,
     input: EarlierYearLossesInput,
 ) -> Result<EarlierYearLossesView> {
+    let scope_key = earlier_losses_scope_key(input.filter.as_ref()).ok_or_else(|| {
+        invalid(
+            "Losses from a return can be entered for all accounts, a portfolio or one account, \
+             not a hand-picked set of accounts"
+                .into(),
+        )
+    })?;
     save_earlier_year_losses(
         settings,
         EarlierYearLosses {
-            scope_key: earlier_losses_scope_key(input.filter.as_ref()),
+            scope_key,
             return_fy_start_year: input.return_fy_start_year,
             losses: input.losses,
         },
@@ -259,44 +254,52 @@ mod tests {
 
     #[test]
     fn scope_keys() {
-        assert_eq!(earlier_losses_scope_key(None), "all");
-        assert_eq!(earlier_losses_scope_key(Some(&AccountScope::All)), "all");
+        assert_eq!(earlier_losses_scope_key(None).as_deref(), Some("all"));
+        assert_eq!(
+            earlier_losses_scope_key(Some(&AccountScope::All)).as_deref(),
+            Some("all")
+        );
         assert_eq!(
             earlier_losses_scope_key(Some(&AccountScope::Portfolio {
                 portfolio_id: "p1".into()
-            })),
-            "portfolio:p1"
+            }))
+            .as_deref(),
+            Some("portfolio:p1")
         );
         assert_eq!(
             earlier_losses_scope_key(Some(&AccountScope::Account {
                 account_id: "a1".into()
-            })),
-            "account:a1"
+            }))
+            .as_deref(),
+            Some("account:a1")
         );
+        // A hand-picked set of accounts has no figures of its own.
         assert_eq!(
             earlier_losses_scope_key(Some(&AccountScope::Accounts {
                 account_ids: vec!["a1".into()]
             })),
-            "all"
+            None
         );
     }
 
+    // One loss is never set off in two scopes: a portfolio without figures
+    // of its own does not take the all-accounts set.
     #[test]
-    fn a_scope_uses_its_own_set_or_else_the_all_accounts_set() {
+    fn a_scope_uses_only_its_own_set() {
         let all = set(2023, vec![(2022, dec!(100), dec!(0))]);
         let mut own = set(2024, vec![(2024, dec!(5), dec!(0))]);
         own.scope_key = "portfolio:p1".into();
         let sets = vec![all.clone(), own.clone()];
         assert_eq!(
-            pick_earlier_year_losses(sets.clone(), "portfolio:p1"),
+            pick_earlier_year_losses(sets.clone(), Some("portfolio:p1")),
             Some(own)
         );
         assert_eq!(
-            pick_earlier_year_losses(sets.clone(), "portfolio:p2"),
-            Some(all.clone())
+            pick_earlier_year_losses(sets.clone(), Some("portfolio:p2")),
+            None
         );
-        assert_eq!(pick_earlier_year_losses(sets, "all"), Some(all));
-        assert_eq!(pick_earlier_year_losses(Vec::new(), "all"), None);
+        assert_eq!(pick_earlier_year_losses(sets.clone(), None), None);
+        assert_eq!(pick_earlier_year_losses(sets, Some("all")), Some(all));
     }
 
     #[test]
@@ -351,9 +354,104 @@ mod tests {
         assert!(normalize_earlier_year_losses(blank, 2026).is_err());
     }
 
-    #[test]
-    fn unreadable_settings_read_as_none() {
-        assert!(parse_all(Some("not json")).is_empty());
-        assert!(parse_all(None).is_empty());
+    struct StoredSettings(std::sync::Mutex<Option<String>>);
+
+    #[async_trait::async_trait]
+    impl SettingsServiceTrait for StoredSettings {
+        fn get_settings(&self) -> Result<crate::settings::Settings> {
+            Err(Error::Unexpected("not used".into()))
+        }
+        async fn update_settings(&self, _: &crate::settings::SettingsUpdate) -> Result<()> {
+            Err(Error::Unexpected("not used".into()))
+        }
+        fn get_base_currency(&self) -> Result<Option<String>> {
+            Ok(None)
+        }
+        fn is_auto_update_check_enabled(&self) -> Result<bool> {
+            Ok(false)
+        }
+        fn is_sync_enabled(&self) -> Result<bool> {
+            Ok(false)
+        }
+        fn get_setting_value(&self, key: &str) -> Result<Option<String>> {
+            assert_eq!(key, EARLIER_LOSSES_SETTING_KEY);
+            Ok(self.0.lock().expect("lock").clone())
+        }
+        async fn set_setting_value(&self, key: &str, value: &str) -> Result<()> {
+            assert_eq!(key, EARLIER_LOSSES_SETTING_KEY);
+            *self.0.lock().expect("lock") = Some(value.to_string());
+            Ok(())
+        }
+    }
+
+    fn input(
+        scope: Option<AccountScope>,
+        losses: Vec<(i32, Decimal, Decimal)>,
+    ) -> EarlierYearLossesInput {
+        let set = set(2023, losses);
+        EarlierYearLossesInput {
+            filter: scope,
+            return_fy_start_year: set.return_fy_start_year,
+            losses: set.losses,
+        }
+    }
+
+    #[tokio::test]
+    async fn saves_replace_one_scope_and_keep_the_others() {
+        let store = StoredSettings(std::sync::Mutex::new(None));
+        let portfolio = AccountScope::Portfolio {
+            portfolio_id: "p1".into(),
+        };
+        save_earlier_year_losses_input(&store, input(None, vec![(2022, dec!(100), dec!(0))]))
+            .await
+            .expect("saved");
+        let view = save_earlier_year_losses_input(
+            &store,
+            input(Some(portfolio.clone()), vec![(2021, dec!(0), dec!(40))]),
+        )
+        .await
+        .expect("saved");
+        assert_eq!(view.scope_key.as_deref(), Some("portfolio:p1"));
+        assert_eq!(view.own.expect("own").losses.len(), 1);
+
+        // Clearing the portfolio's figures leaves the all-accounts set.
+        save_earlier_year_losses_input(&store, input(Some(portfolio.clone()), vec![]))
+            .await
+            .expect("cleared");
+        assert!(earlier_year_losses_for_scope(&store, Some(&portfolio))
+            .expect("read")
+            .is_none());
+        assert!(earlier_year_losses_for_scope(&store, None)
+            .expect("read")
+            .is_some());
+
+        // A hand-picked set of accounts can't save figures or read any.
+        let picked = AccountScope::Accounts {
+            account_ids: vec!["a1".into(), "a2".into()],
+        };
+        assert!(save_earlier_year_losses_input(
+            &store,
+            input(Some(picked.clone()), vec![(2022, dec!(1), dec!(0))])
+        )
+        .await
+        .is_err());
+        assert!(earlier_year_losses_for_scope(&store, Some(&picked))
+            .expect("read")
+            .is_none());
+        assert!(earlier_year_losses_for_scope(&store, None)
+            .expect("read")
+            .is_some());
+    }
+
+    #[tokio::test]
+    async fn unreadable_stored_figures_are_not_overwritten() {
+        let store = StoredSettings(std::sync::Mutex::new(Some("not json".into())));
+        assert!(save_earlier_year_losses_input(
+            &store,
+            input(None, vec![(2022, dec!(1), dec!(0))])
+        )
+        .await
+        .is_err());
+        assert_eq!(store.0.lock().expect("lock").as_deref(), Some("not json"));
     }
 }

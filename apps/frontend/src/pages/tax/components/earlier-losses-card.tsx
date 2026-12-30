@@ -52,13 +52,37 @@ interface RowDraft {
   longTerm: string;
 }
 
+/**
+ * The return most recently filed by now: a year's return is due by 31 July
+ * after it ends, so from April to July it is usually the year before last.
+ */
+export function defaultReturnFy(currentFy: number, today: Date = new Date()): number {
+  const month = today.getMonth() + 1;
+  return month >= 4 && month <= 7 ? currentFy - 2 : currentFy - 1;
+}
+
+function hasAmount(row?: RowDraft): boolean {
+  return !!row && (row.shortTerm.trim() !== "" || row.longTerm.trim() !== "");
+}
+
 /** The figures to save from the form: each year with something in it, oldest first. */
 export function lossesFromDraft(
   returnFy: number,
   draft: Record<number, RowDraft>,
 ): { losses: EarlierYearLoss[]; error?: string } {
+  const years = lossYearsForReturn(returnFy);
+  const outside = Object.keys(draft)
+    .map(Number)
+    .filter((year) => !years.includes(year) && hasAmount(draft[year]))
+    .sort((a, b) => a - b);
+  if (outside.length) {
+    return {
+      losses: [],
+      error: `${outside.map(fyLabel).join(", ")} can't be carried forward after ${fyLabel(returnFy)}: clear ${outside.length > 1 ? "them" : "it"} or pick another return year`,
+    };
+  }
   const losses: EarlierYearLoss[] = [];
-  for (const year of lossYearsForReturn(returnFy).reverse()) {
+  for (const year of years.reverse()) {
     const row = draft[year];
     if (!row) continue;
     const st = row.shortTerm.trim().replace(/,/g, "");
@@ -77,6 +101,12 @@ export function lossesFromDraft(
   return { losses };
 }
 
+/** Tauri rejects with a string, the web adapter with an Error. */
+function errorText(e: unknown): string {
+  if (e instanceof Error) return e.message;
+  return typeof e === "string" && e ? e : "Could not save the losses";
+}
+
 function EarlierLossesDialog({
   open,
   onOpenChange,
@@ -89,7 +119,11 @@ function EarlierLossesDialog({
   currentFy: number;
 }) {
   const queryClient = useQueryClient();
-  const { data: view } = useQuery({
+  const {
+    data: view,
+    isSuccess: loaded,
+    error: loadError,
+  } = useQuery({
     queryKey: [QueryKeys.INDIAN_EARLIER_LOSSES, filter],
     queryFn: () => getIndianEarlierLosses(filter),
     enabled: open,
@@ -100,7 +134,7 @@ function EarlierLossesDialog({
   const [error, setError] = useState<string | null>(null);
 
   // Start from what's saved for this scope, or last year's return.
-  const effectiveReturnFy = returnFy ?? own?.returnFyStartYear ?? currentFy - 1;
+  const effectiveReturnFy = returnFy ?? own?.returnFyStartYear ?? defaultReturnFy(currentFy);
   const effectiveDraft: Record<number, RowDraft> =
     draft ??
     Object.fromEntries(
@@ -130,7 +164,7 @@ function EarlierLossesDialog({
       reset();
       onOpenChange(false);
     },
-    onError: (e: Error) => setError(e.message),
+    onError: (e: unknown) => setError(errorText(e)),
   });
 
   const save = () => {
@@ -170,6 +204,7 @@ function EarlierLossesDialog({
           <div className="space-y-1">
             <Label htmlFor="earlier-losses-return">Return filed for</Label>
             <Select
+              disabled={!loaded}
               value={String(effectiveReturnFy)}
               onValueChange={(value) => value && setReturnFy(parseInt(value))}
             >
@@ -196,6 +231,7 @@ function EarlierLossesDialog({
                 <span className="text-sm">{fyLabel(year)}</span>
                 <Input
                   inputMode="decimal"
+                  disabled={!loaded}
                   aria-label={`${fyLabel(year)} short-term loss`}
                   value={effectiveDraft[year]?.shortTerm ?? ""}
                   onChange={(e) => setCell(year, "shortTerm", e.target.value)}
@@ -203,6 +239,7 @@ function EarlierLossesDialog({
                 />
                 <Input
                   inputMode="decimal"
+                  disabled={!loaded}
                   aria-label={`${fyLabel(year)} long-term loss`}
                   value={effectiveDraft[year]?.longTerm ?? ""}
                   onChange={(e) => setCell(year, "longTerm", e.target.value)}
@@ -216,13 +253,24 @@ function EarlierLossesDialog({
             long-term gains. Each loss lasts eight years after the year it arose in. Leave every box
             empty and save to remove the figures.
           </p>
+          {loadError && (
+            <p className="text-destructive text-sm">
+              The saved losses could not be loaded: {errorText(loadError)}
+            </p>
+          )}
           {error && <p className="text-destructive text-sm">{error}</p>}
         </div>
         <DialogFooter>
-          <Button variant="outline" onClick={() => onOpenChange(false)}>
+          <Button
+            variant="outline"
+            onClick={() => {
+              reset();
+              onOpenChange(false);
+            }}
+          >
             Cancel
           </Button>
-          <Button onClick={save} disabled={mutation.isPending}>
+          <Button onClick={save} disabled={!loaded || mutation.isPending}>
             Save
           </Button>
         </DialogFooter>
@@ -280,6 +328,9 @@ export function EarlierLossesCard({
   const hasLosses = stcl > 0 || ltcl > 0 || stclSetOff > 0 || ltclSetOff > 0;
   const fromReturn = summary.lossesFromReturnFy;
   const section = sectionRef("74", summary.fyStartYear);
+  // A hand-picked set of accounts has no figures of its own (they would
+  // overlap a portfolio's or all accounts').
+  const canEnter = filter.type !== "accounts";
 
   return (
     <Card
@@ -292,10 +343,12 @@ export function EarlierLossesCard({
             <Icons.AlertTriangle className="text-warning h-4 w-4" />
             Capital losses carried forward ({section})
           </span>
-          <Button size="sm" variant="outline" onClick={() => setOpen(true)}>
-            <Icons.Pencil className="me-2 h-4 w-4" />
-            Enter losses from your last return
-          </Button>
+          {canEnter && (
+            <Button size="sm" variant="outline" onClick={() => setOpen(true)}>
+              <Icons.Pencil className="me-2 h-4 w-4" />
+              Enter losses from your last return
+            </Button>
+          )}
         </CardTitle>
       </CardHeader>
       <CardContent>
@@ -347,11 +400,15 @@ export function EarlierLossesCard({
               ? `Earlier losses start from the figures you copied from your ${fyLabel(fromReturn)} return; later years are worked out from the sales recorded here.`
               : "Earlier losses are worked out from the sales recorded here. If your history here starts later than your first loss, copy the losses from Schedule CFL of your last return."}{" "}
             A loss is carried forward for eight years; a long-term loss can only be set off against
-            long-term gains.
+            long-term gains.{" "}
+            {canEnter
+              ? "Figures typed in apply to this view only: all accounts, one portfolio or one account."
+              : "To use losses from your return, pick all accounts, a portfolio or one account."}
           </p>
         </div>
       </CardContent>
       <EarlierLossesDialog
+        key={JSON.stringify(filter)}
         open={open}
         onOpenChange={setOpen}
         filter={filter}

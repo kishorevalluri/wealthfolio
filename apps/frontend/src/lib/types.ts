@@ -3404,11 +3404,10 @@ export interface EarlierYearLosses {
   losses: EarlierYearLoss[];
 }
 
-/** A scope's own typed-in losses, and the ones its tax summary uses. */
+/** A scope's typed-in losses; no key for a hand-picked set of accounts. */
 export interface EarlierYearLossesView {
-  scopeKey: string;
+  scopeKey?: string | null;
   own?: EarlierYearLosses | null;
-  used?: EarlierYearLosses | null;
 }
 
 /** Result of filling missing 31 Jan 2018 values from stored prices. */
