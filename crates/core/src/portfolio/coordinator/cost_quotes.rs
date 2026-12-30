@@ -11,7 +11,9 @@
 //! demerger that moved none of the parent's cost: a mutual fund's segregated
 //! portfolio (side pocket), which the fund carves out after writing the bond
 //! down to nil, so the units are worth nothing until the fund publishes a NAV.
-//! Any other holding without a cost is left unpriced, for the user to see.
+//! The mark is per asset: once such a demerger brought an asset in, any
+//! holding of it without a cost is priced at nil. Other assets held without a
+//! cost are left unpriced, for the user to see.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -161,6 +163,7 @@ pub(super) fn plan_cost_quotes(
     assets: &dyn AssetRepositoryTrait,
     activities: &dyn ActivityRepositoryTrait,
     account_ids: &[String],
+    timezone: chrono_tz::Tz,
 ) -> Result<Vec<CostQuoteChange>> {
     let mut histories: BTreeMap<String, History<'_>> = BTreeMap::new();
     let mut unread = false;
@@ -234,7 +237,7 @@ pub(super) fn plan_cost_quotes(
         }
     }
 
-    let nil_cost = nil_cost_assets(activities, account_ids, &candidates, &histories)?;
+    let nil_cost = nil_cost_assets(activities, account_ids, &candidates, &histories, timezone)?;
 
     let mut changes = Vec::new();
     for asset_id in candidates {
@@ -285,6 +288,7 @@ fn nil_cost_assets(
     account_ids: &[String],
     candidates: &BTreeSet<String>,
     histories: &BTreeMap<String, History<'_>>,
+    timezone: chrono_tz::Tz,
 ) -> Result<BTreeSet<String>> {
     let costless = |asset_id: &&String| {
         histories.get(*asset_id).is_some_and(|history| {
@@ -302,17 +306,17 @@ fn nil_cost_assets(
     let rows: Vec<_> = activities
         .get_activities_by_account_ids(account_ids)?
         .into_iter()
-        .filter(is_conversion_row)
+        .filter(|a| a.is_posted() && is_conversion_row(a))
         .collect();
-    Ok(nil_spin_off_assets(&rows)
+    Ok(nil_spin_off_assets(&rows, timezone)
         .into_iter()
         .filter(|asset_id| wanted.contains(asset_id))
         .collect())
 }
 
 /// Assets that arrived through a spin-off whose parent row moved no cost.
-fn nil_spin_off_assets(rows: &[Activity]) -> BTreeSet<String> {
-    ConversionPairResolution::from_activities(rows, chrono_tz::UTC)
+fn nil_spin_off_assets(rows: &[Activity], timezone: chrono_tz::Tz) -> BTreeSet<String> {
+    ConversionPairResolution::from_activities(rows, timezone)
         .pairs()
         .iter()
         .filter(|pair| spin_off_cost_share(&pair.leaving).is_some_and(|share| share.is_zero()))
@@ -478,7 +482,7 @@ mod tests {
             spin_off_row("i2", "g2", "SPIN_OFF_IN", "SHARE-C", None),
         ];
         assert_eq!(
-            nil_spin_off_assets(&rows),
+            nil_spin_off_assets(&rows, chrono_tz::Asia::Kolkata),
             BTreeSet::from(["FUND-SEG".to_string()])
         );
     }

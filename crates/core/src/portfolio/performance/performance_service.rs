@@ -450,11 +450,9 @@ impl PerformanceService {
             ));
         }
         let currency = quotes[0].currency.clone();
-        // A nil purchase-cost quote (units received at no value, priced at
-        // nil until the first NAV) has no return to chain from.
         let mut points: Vec<(NaiveDate, Decimal)> = quotes
             .into_iter()
-            .filter(|q| q.close > Decimal::ZERO)
+            .filter(|q| !is_nil_cost_quote(q))
             .map(|q| {
                 (
                     q.timestamp.date_naive(),
@@ -809,5 +807,30 @@ impl PerformanceServiceTrait for PerformanceService {
             }
         }
         Ok(results)
+    }
+}
+
+/// A nil purchase-cost quote: units received at no value, priced at nil
+/// until their first market price. It is no market price, so a price return
+/// can't start from it. A manual nil price (a written-off share) stays.
+fn is_nil_cost_quote(quote: &crate::quotes::Quote) -> bool {
+    quote.close.is_zero() && quote.data_source == crate::quotes::DATA_SOURCE_COST
+}
+
+#[cfg(test)]
+mod nil_cost_quote_tests {
+    use super::*;
+
+    #[test]
+    fn only_a_nil_cost_quote_is_left_out_of_a_price_return() {
+        let quote = |close: Decimal, source: &str| crate::quotes::Quote {
+            close,
+            data_source: source.to_string(),
+            ..Default::default()
+        };
+        assert!(is_nil_cost_quote(&quote(Decimal::ZERO, "COST")));
+        // A written-off share's manual nil price is a real -100%.
+        assert!(!is_nil_cost_quote(&quote(Decimal::ZERO, "MANUAL")));
+        assert!(!is_nil_cost_quote(&quote(Decimal::ONE, "COST")));
     }
 }
