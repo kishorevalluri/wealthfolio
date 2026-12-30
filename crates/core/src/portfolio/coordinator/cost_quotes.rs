@@ -6,6 +6,14 @@
 //! it, so its cost per unit is saved as a quote of its own source. Those
 //! quotes are worked out afresh on every market sync: an edited or deleted
 //! buy changes or removes them, and a real quote for the day replaces them.
+//!
+//! Units received at no cost are priced at nil only when they came from a
+//! demerger that moved none of the parent's cost: a mutual fund's segregated
+//! portfolio (side pocket), which the fund carves out after writing the bond
+//! down to nil, so the units are worth nothing until the fund publishes a NAV.
+//! The mark is per asset: once such a demerger brought an asset in, any
+//! holding of it without a cost is priced at nil. Other assets held without a
+//! cost are left unpriced, for the user to see.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -13,7 +21,10 @@ use chrono::{NaiveDate, TimeZone, Utc};
 use log::warn;
 use rust_decimal::Decimal;
 
-use crate::activities::ActivityRepositoryTrait;
+use crate::activities::{
+    is_conversion_row, spin_off_cost_share, Activity, ActivityRepositoryTrait,
+    ConversionPairResolution,
+};
 use crate::assets::{Asset, AssetRepositoryTrait};
 use crate::errors::Result;
 use crate::portfolio::snapshot::{Position, SnapshotServiceTrait};
@@ -48,7 +59,12 @@ fn cost_quote(asset_id: &str, date: NaiveDate, price: Decimal, currency: &str) -
         currency: currency.to_string(),
         data_source: DATA_SOURCE_COST.to_string(),
         created_at: Utc::now(),
-        notes: Some("Purchase cost, used before the first market price".to_string()),
+        notes: Some(if price.is_zero() {
+            "Received at nil value (segregated portfolio), worth nothing until the first market price"
+                .to_string()
+        } else {
+            "Purchase cost, used before the first market price".to_string()
+        }),
     })
 }
 
@@ -57,13 +73,16 @@ fn cost_quote(asset_id: &str, date: NaiveDate, price: Decimal, currency: &str) -
 /// stand for every holder: accounts that paid differently, a position without
 /// a cost, an option multiplier, a short, or a cost in another currency than
 /// the asset is quoted in. Days before a split are left out, since a quote of
-/// that time would be read through the split.
+/// that time would be read through the split. With `nil_cost` (units carved
+/// out at nil, see the module notes) a holding without a cost is priced at
+/// nil.
 fn wanted_quotes(
     asset_id: &str,
     history: &History<'_>,
     first_quote: NaiveDate,
     last_split: Option<NaiveDate>,
     quote_ccy: &str,
+    nil_cost: bool,
 ) -> Vec<Quote> {
     let days: BTreeSet<NaiveDate> = history
         .values()
@@ -85,7 +104,8 @@ fn wanted_quotes(
             if position.is_alternative
                 || position.contract_multiplier != Decimal::ONE
                 || position.quantity < Decimal::ZERO
-                || position.total_cost_basis <= Decimal::ZERO
+                || position.total_cost_basis < Decimal::ZERO
+                || (position.total_cost_basis.is_zero() && !nil_cost)
                 || position.currency != quote_ccy
             {
                 return Vec::new();
@@ -143,6 +163,7 @@ pub(super) fn plan_cost_quotes(
     assets: &dyn AssetRepositoryTrait,
     activities: &dyn ActivityRepositoryTrait,
     account_ids: &[String],
+    timezone: chrono_tz::Tz,
 ) -> Result<Vec<CostQuoteChange>> {
     let mut histories: BTreeMap<String, History<'_>> = BTreeMap::new();
     let mut unread = false;
@@ -216,6 +237,8 @@ pub(super) fn plan_cost_quotes(
         }
     }
 
+    let nil_cost = nil_cost_assets(activities, account_ids, &candidates, &histories, timezone)?;
+
     let mut changes = Vec::new();
     for asset_id in candidates {
         // The first quote that is not one of ours. An asset with none is left
@@ -234,6 +257,7 @@ pub(super) fn plan_cost_quotes(
                 first,
                 splits.get(&asset_id).copied(),
                 &asset.quote_ccy,
+                nil_cost.contains(&asset_id),
             ),
             _ => Vec::new(),
         };
@@ -254,6 +278,50 @@ pub(super) fn plan_cost_quotes(
         });
     }
     Ok(changes)
+}
+
+/// The candidates held without a cost that arrived through a demerger moving
+/// none of the parent's cost (a nil-valued segregated portfolio). Activities
+/// are read only when some candidate is held at no cost.
+fn nil_cost_assets(
+    activities: &dyn ActivityRepositoryTrait,
+    account_ids: &[String],
+    candidates: &BTreeSet<String>,
+    histories: &BTreeMap<String, History<'_>>,
+    timezone: chrono_tz::Tz,
+) -> Result<BTreeSet<String>> {
+    let costless = |asset_id: &&String| {
+        histories.get(*asset_id).is_some_and(|history| {
+            history
+                .values()
+                .flat_map(|h| h.values())
+                .flatten()
+                .any(|p| p.quantity > Decimal::ZERO && p.total_cost_basis.is_zero())
+        })
+    };
+    let wanted: BTreeSet<&String> = candidates.iter().filter(costless).collect();
+    if wanted.is_empty() {
+        return Ok(BTreeSet::new());
+    }
+    let rows: Vec<_> = activities
+        .get_activities_by_account_ids(account_ids)?
+        .into_iter()
+        .filter(|a| a.is_posted() && is_conversion_row(a))
+        .collect();
+    Ok(nil_spin_off_assets(&rows, timezone)
+        .into_iter()
+        .filter(|asset_id| wanted.contains(asset_id))
+        .collect())
+}
+
+/// Assets that arrived through a spin-off whose parent row moved no cost.
+fn nil_spin_off_assets(rows: &[Activity], timezone: chrono_tz::Tz) -> BTreeSet<String> {
+    ConversionPairResolution::from_activities(rows, timezone)
+        .pairs()
+        .iter()
+        .filter(|pair| spin_off_cost_share(&pair.leaving).is_some_and(|share| share.is_zero()))
+        .filter_map(|pair| pair.arriving.asset_id.clone())
+        .collect()
 }
 
 #[cfg(test)]
@@ -277,7 +345,7 @@ mod tests {
     }
 
     fn wanted(history: &History<'_>) -> Vec<(NaiveDate, Decimal)> {
-        wanted_quotes("SHARE-X", history, day(3, 1), None, "INR")
+        wanted_quotes("SHARE-X", history, day(3, 1), None, "INR", false)
             .into_iter()
             .map(|q| (q.timestamp.date_naive(), q.close))
             .collect()
@@ -330,8 +398,93 @@ mod tests {
             "a",
             BTreeMap::from([(day(1, 1), position(dec!(10), dec!(1000)))]),
         )]);
-        let split = wanted_quotes("SHARE-X", &history, day(3, 1), Some(day(2, 1)), "INR");
+        let split = wanted_quotes(
+            "SHARE-X",
+            &history,
+            day(3, 1),
+            Some(day(2, 1)),
+            "INR",
+            false,
+        );
         assert!(split.is_empty());
+    }
+
+    #[test]
+    fn units_carved_out_at_nil_are_priced_at_nil() {
+        let history = History::from([(
+            "a",
+            BTreeMap::from([(day(1, 1), position(dec!(40), Decimal::ZERO))]),
+        )]);
+        assert!(wanted(&history).is_empty());
+        let nil = wanted_quotes("SHARE-X", &history, day(3, 1), None, "INR", true);
+        assert_eq!(nil.len(), 1);
+        assert_eq!(nil[0].close, Decimal::ZERO);
+        // A holder who did pay something makes the nil price wrong for them.
+        let mixed = History::from([
+            (
+                "a",
+                BTreeMap::from([(day(1, 1), position(dec!(40), Decimal::ZERO))]),
+            ),
+            (
+                "b",
+                BTreeMap::from([(day(1, 1), position(dec!(5), dec!(50)))]),
+            ),
+        ]);
+        assert!(wanted_quotes("SHARE-X", &mixed, day(3, 1), None, "INR", true).is_empty());
+    }
+
+    fn spin_off_row(
+        id: &str,
+        group: &str,
+        subtype: &str,
+        asset: &str,
+        price: Option<Decimal>,
+    ) -> Activity {
+        let at = Utc.with_ymd_and_hms(2025, 1, 10, 10, 0, 0).unwrap();
+        Activity {
+            id: id.into(),
+            account_id: "a".into(),
+            asset_id: Some(asset.into()),
+            activity_type: crate::activities::ACTIVITY_TYPE_ADJUSTMENT.into(),
+            activity_type_override: None,
+            source_type: None,
+            subtype: Some(subtype.into()),
+            status: crate::activities::ActivityStatus::Posted,
+            activity_date: at,
+            settlement_date: None,
+            quantity: Some(dec!(40)),
+            unit_price: price,
+            amount: None,
+            fee: None,
+            tax: None,
+            currency: "INR".into(),
+            fx_rate: None,
+            notes: None,
+            metadata: None,
+            source_system: None,
+            source_record_id: None,
+            source_group_id: Some(group.into()),
+            idempotency_key: None,
+            import_run_id: None,
+            is_user_modified: false,
+            needs_review: false,
+            created_at: at,
+            updated_at: at,
+        }
+    }
+
+    #[test]
+    fn only_a_spin_off_moving_no_cost_marks_its_new_units_nil() {
+        let rows = vec![
+            spin_off_row("o1", "g1", "SPIN_OFF_OUT", "FUND-MAIN", Some(Decimal::ZERO)),
+            spin_off_row("i1", "g1", "SPIN_OFF_IN", "FUND-SEG", None),
+            spin_off_row("o2", "g2", "SPIN_OFF_OUT", "SHARE-P", Some(dec!(0.2))),
+            spin_off_row("i2", "g2", "SPIN_OFF_IN", "SHARE-C", None),
+        ];
+        assert_eq!(
+            nil_spin_off_assets(&rows, chrono_tz::Asia::Kolkata),
+            BTreeSet::from(["FUND-SEG".to_string()])
+        );
     }
 
     #[test]

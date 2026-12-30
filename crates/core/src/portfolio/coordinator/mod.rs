@@ -386,6 +386,7 @@ impl PortfolioCoordinator {
             self.deps.sources.assets.as_ref(),
             self.deps.sources.activities.as_ref(),
             &account_ids,
+            parse_user_timezone_or_default(&self.timezone()),
         )?;
         for change in changes {
             if let Err(error) = self.apply_cost_quotes(change).await {
