@@ -136,14 +136,18 @@ quotes:
 /// holding period and Section 49(2) keeps their cost, so the first 50 are a
 /// 2017 purchase at ₹1,00,000, grandfathered at A's 31 Jan 2018 price: B
 /// did not hold them then. That price was ₹1,400 for a share of A as it then
-/// was; one B stands for two of those, so it is ₹2,800 a B. B's own price
+/// was (₹700 after the split); one B stands for four A after the split, so
+/// it is ₹2,800 a B. B's own price
 /// that day plays no part. Bonus shares cost nil and run from allotment
 /// (Section 55(2)(aa)(iiia)).
+///
+/// Like every 31 Jan 2018 value in the app, A's is entered per share as A's
+/// shares stood after its split: ₹700.
 #[tokio::test]
 async fn split_bonus_and_amalgamation_keep_dates_and_cost() {
     let summary = tax_year(
         SPLIT_BONUS_MERGER,
-        &[("a", dec!(1400)), ("b", dec!(9999))],
+        &[("a", dec!(700)), ("b", dec!(9999))],
         2025,
     )
     .await;
@@ -278,6 +282,231 @@ async fn a_demerger_splits_cost_and_keeps_the_purchase_date() {
     assert_eq!(parent.gross_gain, dec!(15000));
 
     assert_eq!(sold.sec_112a_ltcg_gross, dec!(30000));
+}
+
+/// The demerger above, of shares bought before 31 Jan 2018, with a split of
+/// the parent in between. The parent's 31 Jan 2018 value is split between
+/// the two companies in the same ratio as the cost: the new shares were not
+/// listed on 31 Jan 2018, and the parent's own price that day was for a
+/// share that still held the demerged business.
+const DEMERGER_GRANDFATHERED: &str = r#"
+id: IN-CA-04
+title: Demerger of shares held on 31 Jan 2018
+policy: { base_currency: INR, timezone: Asia/Kolkata, as_of: 2025-06-30 }
+accounts:
+  - { id: demat, name: Demat, currency: INR }
+assets:
+  - { id: parent, quote_ccy: INR }
+  - { id: child, quote_ccy: INR }
+activities:
+  - { id: dep, account: demat, type: DEPOSIT, date: 2017-05-31, amount: 100000 }
+  - { id: buy, account: demat, type: BUY, date: 2017-06-01, asset: parent, quantity: 50, unit_price: 2000, amount: 100000 }
+  - { id: split, account: demat, type: SPLIT, date: 2019-07-01, asset: parent, quantity: 2 }
+  - { id: out, account: demat, type: ADJUSTMENT, subtype: SPIN_OFF_OUT, date: 2024-05-02, asset: parent, quantity: 100, unit_price: 0.25, source_group_id: demerger }
+  - { id: in, account: demat, type: ADJUSTMENT, subtype: SPIN_OFF_IN, date: 2024-05-02, asset: child, quantity: 50, source_group_id: demerger }
+  - { id: sell-child, account: demat, type: SELL, date: 2025-06-02, asset: child, quantity: 50, unit_price: 800, amount: 40000 }
+  - { id: sell-parent, account: demat, type: SELL, date: 2025-06-03, asset: parent, quantity: 100, unit_price: 1000, amount: 100000 }
+quotes:
+  - { asset: parent, day: 2017-06-01, close: 2000 }
+  - { asset: parent, day: 2024-05-02, close: 750 }
+  - { asset: child, day: 2024-05-02, close: 500 }
+  - { asset: child, day: 2025-06-02, close: 800 }
+  - { asset: parent, day: 2025-06-03, close: 1000 }
+"#;
+
+/// 50 parent shares bought in 2017 for ₹1,00,000, worth ₹2,400 each on 31
+/// Jan 2018 (₹1,20,000). They split 2 for 1 (100 shares) and in 2024 the
+/// parent demerges one new share for every two, 25% of the cost to the new
+/// shares. The 31 Jan 2018 value splits the same way: ₹30,000 for the 50
+/// new shares (₹600 each) and ₹90,000 kept by the 100 parent shares (₹900
+/// each). The child's own price that day (none, it wasn't listed) plays no
+/// part. The value is entered per share after the split: ₹1,200.
+#[tokio::test]
+async fn a_demerger_splits_the_31_jan_2018_value_like_the_cost() {
+    let sold = tax_year(DEMERGER_GRANDFATHERED, &[("parent", dec!(1200))], 2025).await;
+    assert_eq!(sold.calculations.len(), 2, "{:#?}", sold.calculations);
+
+    let child = &sold.calculations[0];
+    assert_eq!(child.acquisition_date, date(2017, 6, 1));
+    assert_eq!(child.actual_cost, dec!(25000));
+    // max(25,000, min(600 x 50, 40,000))
+    assert_eq!(child.deemed_cost, dec!(30000));
+    assert_eq!(child.gross_gain, dec!(10000));
+    assert_eq!(child.workings.demerger_share, Some(dec!(0.25)));
+    assert!(child.workings.demerger_received);
+    assert_eq!(
+        child.workings.fmv_source_asset_id.as_deref(),
+        Some("parent")
+    );
+
+    let parent = &sold.calculations[1];
+    assert_eq!(parent.acquisition_date, date(2017, 6, 1));
+    assert_eq!(parent.actual_cost, dec!(75000));
+    // max(75,000, min(900 x 100, 1,00,000)); the parent's whole value
+    // (₹1,200 a share after the split) would wrongly make it 1,00,000.
+    assert_eq!(parent.deemed_cost, dec!(90000));
+    assert_eq!(parent.gross_gain, dec!(10000));
+    assert_eq!(parent.workings.demerger_share, Some(dec!(0.75)));
+    assert_eq!(parent.workings.fmv_source_asset_id, None);
+}
+
+/// A demerger scenario: 100 parent shares bought in 2017 for ₹1,00,000,
+/// worth ₹1,20,000 on 31 Jan 2018; in May 2024 the parent demerges one new
+/// share for every two, 25% of the cost to the new shares. `then` adds the
+/// rows after the demerger and the quotes they need.
+fn demerger_then(id: &str, extra_assets: &str, then: &str) -> String {
+    format!(
+        r#"
+id: {id}
+title: Demerger, then more
+policy: {{ base_currency: INR, timezone: Asia/Kolkata, as_of: 2025-12-31 }}
+accounts:
+  - {{ id: demat, name: Demat, currency: INR }}
+  - {{ id: other, name: Other demat, currency: INR }}
+assets:
+  - {{ id: parent, quote_ccy: INR }}
+  - {{ id: child, quote_ccy: INR }}
+{extra_assets}
+activities:
+  - {{ id: dep, account: demat, type: DEPOSIT, date: 2017-05-31, amount: 100000 }}
+  - {{ id: buy, account: demat, type: BUY, date: 2017-06-01, asset: parent, quantity: 100, unit_price: 1000, amount: 100000 }}
+  - {{ id: out, account: demat, type: ADJUSTMENT, subtype: SPIN_OFF_OUT, date: 2024-05-02, asset: parent, quantity: 100, unit_price: 0.25, source_group_id: demerger }}
+  - {{ id: in, account: demat, type: ADJUSTMENT, subtype: SPIN_OFF_IN, date: 2024-05-02, asset: child, quantity: 50, source_group_id: demerger }}
+{then}"#
+    )
+}
+
+fn calculation<'a>(
+    summary: &'a IndianTaxYearSummary,
+    asset_id: &str,
+) -> &'a crate::lots::IndianCapitalGainCalculation {
+    summary
+        .calculations
+        .iter()
+        .find(|c| c.asset_id == asset_id)
+        .unwrap_or_else(|| panic!("no sale of {asset_id}: {:#?}", summary.calculations))
+}
+
+/// Both companies split after the demerger: the parent 2 for 1 (200 shares),
+/// the new company 5 for 1 (250 shares). The parent's value per share after
+/// its split is ₹600. The ₹1,20,000 still splits ₹30,000 to the new shares
+/// and ₹90,000 to the parent's.
+#[tokio::test]
+async fn splits_after_a_demerger_keep_the_split_of_value() {
+    let yaml = demerger_then(
+        "IN-CA-05",
+        "",
+        r#"  - { id: split-p, account: demat, type: SPLIT, date: 2024-08-01, asset: parent, quantity: 2 }
+  - { id: split-c, account: demat, type: SPLIT, date: 2024-09-02, asset: child, quantity: 5 }
+  - { id: sell-c, account: demat, type: SELL, date: 2025-06-02, asset: child, quantity: 250, unit_price: 200, amount: 50000 }
+  - { id: sell-p, account: demat, type: SELL, date: 2025-06-03, asset: parent, quantity: 200, unit_price: 600, amount: 120000 }
+quotes:
+  - { asset: parent, day: 2017-06-01, close: 1000 }
+  - { asset: parent, day: 2024-05-02, close: 750 }
+  - { asset: child, day: 2024-05-02, close: 500 }
+  - { asset: child, day: 2025-06-02, close: 200 }
+  - { asset: parent, day: 2025-06-03, close: 600 }
+"#,
+    );
+    let sold = tax_year(&yaml, &[("parent", dec!(600))], 2025).await;
+    let child = calculation(&sold, "child");
+    assert_eq!(child.quantity, dec!(250));
+    assert_eq!(child.deemed_cost, dec!(30000));
+    let parent = calculation(&sold, "parent");
+    assert_eq!(parent.quantity, dec!(200));
+    assert_eq!(parent.deemed_cost, dec!(90000));
+}
+
+/// A second demerger in November 2024: 20% of the parent's remaining cost to
+/// 40 shares of a second company. The second company carries 20% of the
+/// parent's 75%, 15% of the ₹1,20,000 (₹18,000), and the parent keeps 60%
+/// (₹72,000).
+#[tokio::test]
+async fn two_demergers_in_a_row_multiply_the_shares() {
+    let yaml = demerger_then(
+        "IN-CA-06",
+        "  - { id: second, quote_ccy: INR }",
+        r#"  - { id: out2, account: demat, type: ADJUSTMENT, subtype: SPIN_OFF_OUT, date: 2024-11-04, asset: parent, quantity: 100, unit_price: 0.2, source_group_id: demerger2 }
+  - { id: in2, account: demat, type: ADJUSTMENT, subtype: SPIN_OFF_IN, date: 2024-11-04, asset: second, quantity: 40, source_group_id: demerger2 }
+  - { id: sell-c, account: demat, type: SELL, date: 2025-06-02, asset: child, quantity: 50, unit_price: 800, amount: 40000 }
+  - { id: sell-s, account: demat, type: SELL, date: 2025-06-02, asset: second, quantity: 40, unit_price: 1000, amount: 40000 }
+  - { id: sell-p, account: demat, type: SELL, date: 2025-06-03, asset: parent, quantity: 100, unit_price: 1200, amount: 120000 }
+quotes:
+  - { asset: parent, day: 2017-06-01, close: 1000 }
+  - { asset: parent, day: 2024-05-02, close: 750 }
+  - { asset: child, day: 2024-05-02, close: 500 }
+  - { asset: second, day: 2024-11-04, close: 400 }
+  - { asset: child, day: 2025-06-02, close: 800 }
+  - { asset: second, day: 2025-06-02, close: 1000 }
+  - { asset: parent, day: 2025-06-03, close: 1200 }
+"#,
+    );
+    let sold = tax_year(&yaml, &[("parent", dec!(1200))], 2025).await;
+    let child = calculation(&sold, "child");
+    assert_eq!(child.deemed_cost, dec!(30000));
+    let second = calculation(&sold, "second");
+    assert_eq!(second.actual_cost, dec!(15000));
+    assert_eq!(second.deemed_cost, dec!(18000));
+    assert_eq!(second.workings.demerger_share, Some(dec!(0.15)));
+    assert!(second.workings.demerger_received);
+    let parent = calculation(&sold, "parent");
+    assert_eq!(parent.actual_cost, dec!(60000));
+    assert_eq!(parent.deemed_cost, dec!(72000));
+    assert_eq!(parent.workings.demerger_share, Some(dec!(0.60)));
+    assert!(!parent.workings.demerger_received);
+}
+
+/// After the demerger the parent's 100 shares move to another demat and are
+/// sold there: they keep the ₹90,000 share of the value.
+#[tokio::test]
+async fn parent_shares_moved_after_a_demerger_keep_their_share_of_value() {
+    let yaml = demerger_then(
+        "IN-CA-07",
+        "",
+        r#"  - { id: move-out, account: demat, type: TRANSFER_OUT, date: 2024-08-01, asset: parent, quantity: 100, unit_price: 750, amount: 75000, source_group_id: move }
+  - { id: move-in, account: other, type: TRANSFER_IN, date: 2024-08-01, asset: parent, quantity: 100, unit_price: 750, amount: 75000, source_group_id: move }
+  - { id: sell-p, account: other, type: SELL, date: 2025-06-03, asset: parent, quantity: 100, unit_price: 1200, amount: 120000 }
+quotes:
+  - { asset: parent, day: 2017-06-01, close: 1000 }
+  - { asset: parent, day: 2024-05-02, close: 750 }
+  - { asset: child, day: 2024-05-02, close: 500 }
+  - { asset: parent, day: 2025-06-03, close: 1200 }
+"#,
+    );
+    let sold = tax_year(&yaml, &[("parent", dec!(1200))], 2025).await;
+    let parent = calculation(&sold, "parent");
+    assert_eq!(parent.actual_cost, dec!(75000));
+    assert_eq!(parent.deemed_cost, dec!(90000));
+}
+
+/// After the demerger the parent merges into another company, one new share
+/// for two: the 50 new shares carry the parent's ₹90,000.
+#[tokio::test]
+async fn a_merger_after_a_demerger_keeps_the_parents_share_of_value() {
+    let yaml = demerger_then(
+        "IN-CA-08",
+        "  - { id: newco, quote_ccy: INR }",
+        r#"  - { id: m-out, account: demat, type: ADJUSTMENT, subtype: CONVERSION_OUT, date: 2024-08-01, asset: parent, quantity: 100, source_group_id: merger }
+  - { id: m-in, account: demat, type: ADJUSTMENT, subtype: CONVERSION_IN, date: 2024-08-01, asset: newco, quantity: 50, source_group_id: merger }
+  - { id: sell-n, account: demat, type: SELL, date: 2025-06-03, asset: newco, quantity: 50, unit_price: 2400, amount: 120000 }
+quotes:
+  - { asset: parent, day: 2017-06-01, close: 1000 }
+  - { asset: parent, day: 2024-05-02, close: 750 }
+  - { asset: child, day: 2024-05-02, close: 500 }
+  - { asset: newco, day: 2024-08-01, close: 1500 }
+  - { asset: newco, day: 2025-06-03, close: 2400 }
+"#,
+    );
+    let sold = tax_year(&yaml, &[("parent", dec!(1200))], 2025).await;
+    let newco = calculation(&sold, "newco");
+    assert_eq!(newco.actual_cost, dec!(75000));
+    assert_eq!(newco.deemed_cost, dec!(90000));
+    assert_eq!(newco.workings.demerger_share, Some(dec!(0.75)));
+    assert!(!newco.workings.demerger_received);
+    assert_eq!(
+        newco.workings.fmv_source_asset_id.as_deref(),
+        Some("parent")
+    );
 }
 
 const FUND_MERGER: &str = r#"
